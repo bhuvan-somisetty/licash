@@ -61,6 +61,7 @@ mod parts;
 mod payment_note;
 mod payouts;
 mod receive_owners;
+mod remove;
 mod reshape;
 mod selection;
 mod silent;
@@ -469,6 +470,9 @@ enum Keep {
     /// As it was kept; a hub new to the wallet trusted, as one the owner
     /// named.
     Refresh,
+    /// As [`Keep::Refresh`], of a hub trusted already: refused for any
+    /// other, one visited, removed or new, and so never trusting one.
+    Trusted,
 }
 
 /// What the wallet holds at one hub.
@@ -1150,25 +1154,37 @@ impl<T: Transport> Wallet<T> {
     /// same hub there is reached there from then on, and still known at
     /// the other URL.
     pub async fn add_hub(&self, url: &str) -> Result<Info, Error> {
-        self.add_hub_at(self.new_hub_url(url)?).await
+        self.add_hub_at(self.new_hub_url(url)?, Keep::Add).await
+    }
+
+    /// Learn again what the hub at `url` says of itself, as
+    /// [`Wallet::add_hub`] does, but only of a hub trusted already: refused
+    /// for one visited, removed or unknown, which it never trusts, over
+    /// HTTPS as well.
+    pub async fn relearn_hub(&self, url: &str) -> Result<Info, Error> {
+        let url = self.plain_hub_url(url)?;
+        if !self.trusts(&url)? {
+            return Err(Error::Invalid(format!("hub {url} is not one added")));
+        }
+        self.add_hub_at(url, Keep::Trusted).await
     }
 
     /// [`Wallet::add_hub`], `url` a hub's that the wallet of the extra
     /// code this wallet is of trusts already: reached at once over plain
     /// HTTP if that wallet reaches it so.
     pub(crate) async fn add_trusted_hub(&self, url: &str) -> Result<Info, Error> {
-        self.add_hub_at(self.plain_hub_url(url)?).await
+        self.add_hub_at(self.plain_hub_url(url)?, Keep::Add).await
     }
 
-    async fn add_hub_at(&self, url: String) -> Result<Info, Error> {
-        let refreshed = self.learn(&url, Keep::Add).await;
+    async fn add_hub_at(&self, url: String, keep: Keep) -> Result<Info, Error> {
+        let refreshed = self.learn(&url, keep).await;
         let hub = match &refreshed {
             Ok((hub, _)) => Some(*hub),
             Err(Error::Unavailable { .. }) => self.hub(&url).ok().map(|(hub, _)| hub),
             Err(_) => None,
         };
         if let Some(info) = match hub {
-            Some(hub) => self.secure(hub).await,
+            Some(hub) => self.secure(hub, keep).await,
             None => None,
         } {
             return Ok(info);
@@ -1456,8 +1472,9 @@ impl<T: Transport> Wallet<T> {
 
     /// The hub `hub` asked over HTTPS, at most once since the wallet was
     /// opened, if reached over plain HTTP: what it says there, if it is
-    /// the same hub, reached there from now on.
-    async fn secure(&self, hub: i64) -> Option<Info> {
+    /// the same hub, reached there from now on. Kept as `keep` says, which
+    /// is [`Keep::Trusted`] for a hub only asked again: it trusts none.
+    async fn secure(&self, hub: i64, keep: Keep) -> Option<Info> {
         let reached = self.reached(hub).ok()?;
         let url = secure_url(&reached)?;
         if !self.asked_secure.lock().ok()?.insert(hub) {
@@ -1481,8 +1498,7 @@ impl<T: Transport> Wallet<T> {
             tracing::warn!(%url, http = %reached, "another hub over HTTPS than over HTTP");
             return None;
         }
-        // Only adding a hub asks: the owner's.
-        match self.keep_info(&url, &info, Keep::Add) {
+        match self.keep_info(&url, &info, keep) {
             Ok(kept) if kept == hub => Some(info),
             Ok(_) => None,
             Err(e) => {
@@ -1551,10 +1567,26 @@ impl<T: Transport> Wallet<T> {
                     others.push(other);
                 }
             }
+            // Decided where it is kept, in this transaction: a hub removed
+            // or visited meanwhile is not trusted by what asks again.
+            if keep == Keep::Trusted {
+                let candidate = match (known, others.as_slice()) {
+                    (Some(hub), _) => Some(hub),
+                    (None, [(hub, _)]) => Some(*hub),
+                    _ => None,
+                };
+                let trusted = match candidate {
+                    Some(hub) => kept_hub(tx, hub)?.0,
+                    None => false,
+                };
+                if !trusted {
+                    return Err(Error::Invalid(format!("hub {url} is not one added")));
+                }
+            }
             // A hub visited, the same, at a URL the owner adds or another
             // code names: reached there from now on, its identity proven.
             let adopted = match (known, others.as_slice()) {
-                (None, [(hub, _)]) if keep != Keep::Refresh => {
+                (None, [(hub, _)]) if matches!(keep, Keep::Add | Keep::Visit(_)) => {
                     let (trusted, kept) = kept_hub(tx, *hub)?;
                     !trusted && HubId::of(&kept.address) == HubId::of(&info.address)
                 }
@@ -1589,7 +1621,7 @@ impl<T: Transport> Wallet<T> {
             // A hub disputed is added no more, nor trusted anew; visited,
             // to pay a payee there, it may still be.
             let trusting = !matches!(keep, Keep::Visit(_));
-            if trusting && keep != Keep::Refresh && disputes::disputed_in(tx, &info.address)? {
+            if keep == Keep::Add && disputes::disputed_in(tx, &info.address)? {
                 return Err(disputes::refused(url));
             }
             let hub = match known {

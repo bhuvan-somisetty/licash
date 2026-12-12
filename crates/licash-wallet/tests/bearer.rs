@@ -101,6 +101,16 @@ fn text_of(bearer: &licash_wallet::Bearer) -> BearerNote {
 }
 
 #[tokio::test]
+async fn a_pending_bearer_note_prevents_removing_its_hub_even_with_no_balance() {
+    let Pair { alice, .. } = pair().await;
+    let made = alice.make_bearer(HUB, Msat::sats(99)).await.unwrap();
+    assert_eq!(made.state, BearerState::Pending);
+    assert_eq!(held(&alice), Msat::ZERO);
+    assert!(matches!(alice.remove_hub(HUB), Err(Error::Invalid(_))));
+    assert_eq!(alice.hubs().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn bob_takes_what_alice_made_and_she_finds_it_claimed_and_cannot_recover_it() {
     let Pair { alice, bob, .. } = pair().await;
     let made = alice.make_bearer(HUB, Msat::sats(20)).await.unwrap();

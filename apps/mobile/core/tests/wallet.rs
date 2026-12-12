@@ -459,6 +459,19 @@ fn invalid(result: Result<impl std::fmt::Debug, LicashError>) -> String {
 }
 
 /// What `wallet` holds in notes, in msat.
+fn mainnet_code() -> String {
+    licash_wallet::LicashCode {
+        network: licash::spend::ChainProfile::Core30Mainnet,
+        address: licash::address::OwnerKeys::from_seed(&[1; 32])
+            .unwrap()
+            .address(),
+        mailbox: None,
+        hubs: vec![licash_wallet::HubId([1; 16])],
+        locations: vec![],
+    }
+    .to_string()
+}
+
 fn notes(wallet: &Wallet) -> u64 {
     wallet.balance().unwrap().notes_msat
 }
@@ -599,9 +612,9 @@ fn a_phone_refuses_what_it_cannot_do_and_retries_an_uncertain_broadcast() {
     // Codes and payments it cannot take.
     assert!(invalid(alice.scanned("garbage".into())).contains("neither"));
     let elsewhere = Wallet::create(net.dir("mainnet"), Network::Bitcoin, 0, None).unwrap();
-    let mainnet = elsewhere.payment_code(None).unwrap();
-    assert!(invalid(alice.scanned(mainnet.text.clone())).contains("not on"));
-    assert!(invalid(alice.pay(mainnet.text, Some(10_000), None, None)).contains("not on"));
+    assert!(invalid(elsewhere.payment_code(None)).contains("add a hub"));
+    assert!(invalid(alice.scanned(mainnet_code())).contains("not on"));
+    assert!(invalid(alice.pay(mainnet_code(), Some(10_000), None, None)).contains("not on"));
     assert!(!invalid(alice.pay("garbage".into(), Some(10_000), None, None)).is_empty());
     let bob = net.wallet("bob", 0);
     let asking = bob.payment_code(Some(500_000)).unwrap();
@@ -1458,9 +1471,7 @@ fn a_phone_keeps_contacts_by_name_one_to_each_wallet() {
     // Codes paying on Bitcoin only, or on another chain: no contacts.
     let address = bob.bitcoin_address().unwrap();
     assert!(invalid(alice.save_contact("Dan".into(), address)).contains("paid in notes"));
-    let elsewhere = Wallet::create(net.dir("mainnet"), Network::Bitcoin, 0, None).unwrap();
-    let mainnet = elsewhere.payment_code(None).unwrap();
-    assert!(invalid(alice.save_contact("Eve".into(), mainnet.text)).contains("not on"));
+    assert!(invalid(alice.save_contact("Eve".into(), mainnet_code())).contains("not on"));
     assert!(
         invalid(alice.save_contact(" ".into(), carol.payment_code(None).unwrap().text))
             .contains("a name")

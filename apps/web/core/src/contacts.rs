@@ -111,9 +111,14 @@ mod tests {
     }
 
     fn code_of(wallet: &Wallet<Fake>) -> String {
-        let mut code = wallet.payment_code(&[]).unwrap();
-        code.amount = None;
-        code.to_string()
+        licash_wallet::LicashCode {
+            network: wallet.network(),
+            address: wallet.address(),
+            mailbox: None,
+            hubs: vec![licash_wallet::HubId([1; 16])],
+            locations: vec![],
+        }
+        .to_string()
     }
 
     /// The settings file of a wallet: its `contacts` key is the contacts.

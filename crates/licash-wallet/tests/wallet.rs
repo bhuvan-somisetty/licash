@@ -861,6 +861,63 @@ async fn a_hub_visited_proves_it_is_the_one_a_code_names_and_is_not_trusted() {
 }
 
 #[tokio::test]
+async fn a_hub_asked_again_is_one_trusted_already_never_one_visited_or_unknown() {
+    const OTHER: &str = "http://other.test";
+    const STRANGER: &str = "http://stranger.test";
+    let net = network();
+    net.start(OTHER, FEE);
+    net.start(STRANGER, FEE);
+    net.alias("https://other.test", OTHER);
+    let bob = party(&net, 2).await;
+    let urls = |w: &Wallet<Link>| -> Vec<String> {
+        w.hubs().unwrap().into_iter().map(|(url, _)| url).collect()
+    };
+    let before = urls(&bob);
+    let other = HubId::of(&net.hub(OTHER).advertise().unwrap().address);
+
+    // Unknown: refused, nothing kept.
+    let unknown = bob.relearn_hub(STRANGER).await;
+    assert!(matches!(&unknown, Err(Error::Invalid(_))), "{unknown:?}");
+    assert!(bob.hub_urls(STRANGER).unwrap().is_empty());
+    assert!(bob.visited().unwrap().is_empty());
+
+    // Visited: refused, still only visited, at either of its URLs.
+    bob.visit(OTHER, other).await.unwrap();
+    for url in [OTHER, "https://other.test"] {
+        let visited = bob.relearn_hub(url).await;
+        assert!(matches!(&visited, Err(Error::Invalid(_))), "{visited:?}");
+    }
+    assert_eq!(urls(&bob), before);
+    assert_eq!(bob.visited().unwrap()[0].0, OTHER);
+    assert_eq!(bob.visited_balance().unwrap().len(), 1);
+
+    // Trusted: learned again as ever, and asked over HTTPS once opened.
+    let info = bob.relearn_hub(HUB).await.unwrap();
+    assert_eq!(info.address, bob.hubs().unwrap()[0].1.address);
+    assert_eq!(urls(&bob), before);
+
+    // Added explicitly still works for what was visited.
+    bob.add_hub(OTHER).await.unwrap();
+    assert!(bob.visited().unwrap().is_empty());
+    bob.relearn_hub(OTHER).await.unwrap();
+    assert_eq!(bob.hubs().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_hub_trusted_asked_again_is_reached_over_https_once_it_answers_the_same_there() {
+    const SECURE: &str = "https://hub.test";
+    let net = network();
+    let bob = party(&net, 2).await;
+    net.alias(SECURE, HUB);
+    let path = bob._dir.path().join("w.sqlite");
+    let again = Wallet::open_with_seed(&path, &[2; 32], Link(net.clone())).unwrap();
+    again.relearn_hub(HUB).await.unwrap();
+    let hubs = again.hubs().unwrap();
+    assert_eq!((hubs.len(), hubs[0].0.as_str()), (1, SECURE));
+    assert_eq!(again.hub_urls(HUB).unwrap(), [SECURE, HUB]);
+}
+
+#[tokio::test]
 async fn a_hub_visited_is_added_at_the_url_the_owner_gives() {
     const OTHER: &str = "http://other.test";
     const MIRROR: &str = "http://mirror.test";

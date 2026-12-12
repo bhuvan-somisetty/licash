@@ -425,6 +425,14 @@ fn wallet(net: &std::sync::Arc<Net>, dir: &tempfile::TempDir, seed: u8) -> Walle
     Wallet::create(&path, &[seed; 32], REGTEST, Link(net.clone())).unwrap()
 }
 
+#[test]
+fn no_licash_address_without_a_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let alice = wallet(&Net::new(), &dir, 1);
+    assert!(matches!(alice.payment_code(&[]), Err(Error::Invalid(_))));
+    assert!(alice.onchain_code(false).unwrap().licash.is_none());
+}
+
 #[tokio::test]
 async fn payers_pay_at_a_hub_the_code_names_that_they_trust_and_hold_enough_at() {
     let net = Net::new();

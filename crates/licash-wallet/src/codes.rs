@@ -121,6 +121,7 @@ impl<T: Transport> Wallet<T> {
     /// wallet's are, as nothing was paid to it before.
     pub async fn add_code(&self, label: &str) -> Result<ExtraCode, Error> {
         let label = code_label(label)?;
+        let _alone = self.code_wallets.lock().await;
         let index = self.store.write(|tx| {
             if !writable(tx)? {
                 return Err(Error::Invalid(
@@ -169,10 +170,9 @@ impl<T: Transport> Wallet<T> {
         let Some(_once) = Once::take(&self.collecting_codes) else {
             return Ok(collected);
         };
-        let hubs = self.hubs()?;
         for code in self.codes()? {
             let index = code.index;
-            if let Err(e) = self.collect_code(index, &hubs, &mut collected).await {
+            if let Err(e) = self.collect_code(index, &mut collected).await {
                 tracing::warn!(index, "extra code not collected: {e}");
                 collected.failed.push((index, e.to_string()));
             }
@@ -191,6 +191,7 @@ impl<T: Transport> Wallet<T> {
         payment: &licash_api::Payment,
     ) -> Result<(u32, Received), Error> {
         // Under a keyset of a hub trusted here: its URL as this wallet has it.
+        let _alone = self.code_wallets.lock().await;
         let url = self.open_payment(payment)?.url;
         for code in self.codes()? {
             let wallet = self.code_wallet(code.index)?;
@@ -209,19 +210,14 @@ impl<T: Transport> Wallet<T> {
         Err(Error::PaysNothing)
     }
 
-    async fn collect_code(
-        &self,
-        index: u32,
-        hubs: &[(String, licash_api::Info)],
-        collected: &mut CodesCollected,
-    ) -> Result<(), Error> {
+    async fn collect_code(&self, index: u32, collected: &mut CodesCollected) -> Result<(), Error> {
         let _alone = self.code_wallets.lock().await;
         let wallet = self.code_wallet(index)?;
         // Its payments to this wallet under way, first: their notes held
         // until done. In a lane of their own, as each payment on.
         in_lane(Lane::Fresh, wallet.resume()).await?;
         let added: Vec<String> = wallet.hubs()?.into_iter().map(|(url, _)| url).collect();
-        for (url, _) in hubs {
+        for (url, _) in &self.hubs()? {
             if !added.contains(url) {
                 if let Err(e) = wallet.add_trusted_hub(url).await {
                     tracing::warn!(%url, index, "a hub of an extra code not added yet: {e}");
@@ -290,8 +286,10 @@ impl<T: Transport> Wallet<T> {
         }
         let url = hub_url(url)?;
         // A hub of this wallet's, trusted here.
-        self.hub(&url)?;
         let _alone = self.code_wallets.lock().await;
+        if !self.trusts(&url)? {
+            return Err(Error::UnknownHub(url));
+        }
         let wallet = self.code_wallet(index)?;
         if !wallet.hubs()?.iter().any(|(u, _)| *u == url) {
             wallet.add_trusted_hub(&url).await?;
@@ -379,6 +377,47 @@ impl<T: Transport> Wallet<T> {
         let mut dir = self.store.path().as_os_str().to_owned();
         dir.push(".codes");
         PathBuf::from(dir).join(format!("{index}.sqlite"))
+    }
+
+    pub(super) fn remove_code_hub(
+        &self,
+        tx: &Transaction<'_>,
+        codes: &[ExtraCode],
+        url: &str,
+    ) -> Result<(), Error> {
+        match component_version(tx)? {
+            None => return Ok(()),
+            Some(VERSION) => (),
+            Some(_) => {
+                return Err(Error::Invalid(
+                    "update the wallet to check its extra codes".into(),
+                ))
+            }
+        }
+        let urls = {
+            let mut query = tx.prepare(
+                "SELECT url FROM hub_urls WHERE hub = (SELECT hub FROM hub_urls WHERE url = ?1)",
+            )?;
+            let rows = query.query_map([url], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        // The parent stays trusted until every child is done. If interrupted,
+        // the next collection adds the parent's hubs back to its children.
+        for code in codes {
+            if !licash_store::exists(&self.code_file(code.index)) {
+                continue;
+            }
+            self.code_wallet(code.index)?.store.write(|tx| {
+                for url in &urls {
+                    if let Some(hub) = crate::remove::removable(tx, url)? {
+                        tx.execute("UPDATE hubs SET trusted = 0 WHERE id = ?1", [hub])?;
+                        break;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     /// The wallet of extra code `index`, reaching its hubs by this

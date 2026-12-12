@@ -640,8 +640,9 @@ impl<T: Transport> Wallet<T> {
             }
             relays |= !info.mailbox_relays(self.network).is_empty();
         }
-        if let (true, Some(e)) = (ids.is_empty(), disputed) {
-            return Err(e);
+        if ids.is_empty() {
+            return Err(disputed
+                .unwrap_or_else(|| Error::Invalid("add a hub to get a Licash address".into())));
         }
         let mailbox =
             (mailbox && relays).then(|| self.keys.mailbox.x_only_public_key(&Secp256k1::new()).0);

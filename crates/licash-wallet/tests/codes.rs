@@ -91,6 +91,37 @@ async fn an_extra_code_shares_nothing_with_the_wallets_own_and_comes_again_from_
 }
 
 #[tokio::test]
+async fn removing_a_hub_is_persistent_and_stops_collecting_its_extra_codes() {
+    let Pair {
+        net,
+        dir,
+        alice,
+        bob,
+    } = pair().await;
+    bob.add_code("shop").await.unwrap();
+    let previous = code(&bob, 1);
+    assert!(matches!(alice.remove_hub(HUB), Err(Error::Invalid(_))));
+    assert_eq!(alice.hubs().unwrap().len(), 1);
+    bob.remove_hub(HUB).unwrap();
+    drop(bob);
+    let bob = Wallet::open(&dir.path().join("bob.sqlite"), Link(net.clone())).unwrap();
+    assert!(bob.hubs().unwrap().is_empty());
+    assert_eq!(bob.visited().unwrap().len(), 1);
+    assert!(bob.extra_code(1, &[]).is_err());
+    alice
+        .pay_code(HUB, &previous, Msat::sats(10))
+        .await
+        .unwrap();
+    let stopped = bob.collect_codes().await.unwrap();
+    assert!(stopped.failed.is_empty() && stopped.received.is_empty());
+    assert!(bob.relearn_hub(HUB).await.is_err());
+    assert!(bob.hubs().unwrap().is_empty());
+    bob.add_hub(HUB).await.unwrap();
+    assert!(bob.extra_code(1, &[HUB.into()]).is_ok());
+    assert_eq!(bob.collect_codes().await.unwrap().received.len(), 1);
+}
+
+#[tokio::test]
 async fn what_an_extra_code_is_paid_is_collected_and_paid_on_to_the_wallet_less_its_fee() {
     let Pair { alice, bob, .. } = pair().await;
     let pseudonym = bob.add_code("Bob online").await.unwrap();

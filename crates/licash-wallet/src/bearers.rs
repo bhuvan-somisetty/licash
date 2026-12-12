@@ -1168,6 +1168,19 @@ fn component_version(c: &Connection) -> Result<Option<i64>, Error> {
     licash_store::component_version(c, COMPONENT).map_err(stored)
 }
 
+pub(super) fn needs_hub(tx: &Transaction<'_>, hub: i64) -> Result<bool, Error> {
+    match component_version(tx)? {
+        None => Ok(false),
+        Some(VERSION) => Ok(tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM bearers WHERE state IN ('making', 'pending', 'taking')
+             AND url IN (SELECT url FROM hub_urls WHERE hub = ?1))",
+            [hub],
+            |r| r.get(0),
+        )?),
+        Some(_) => Ok(true),
+    }
+}
+
 /// Make the bearer notes' table in `tx`, if none: whether this build
 /// writes it.
 fn writable(tx: &Transaction) -> Result<bool, Error> {
