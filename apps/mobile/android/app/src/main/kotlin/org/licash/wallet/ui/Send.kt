@@ -1,5 +1,6 @@
 package org.licash.wallet.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -226,6 +227,7 @@ fun Send(
     var cameraDenied by remember { mutableStateOf(false) }
     // The first step's other mode: bearer notes, in place of paying someone.
     var bearerMode by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = scanning && step == Step.Looking && !bearerMode) { scanning = false }
     // Protection offered, the balance being too little to pay.
     var protecting by remember { mutableStateOf(false) }
     // None offered unasked yet (looked for now and then, or declined): a
