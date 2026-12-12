@@ -17,7 +17,7 @@ use licash_contracts::holder::recovery::{self, Stage};
 use licash_wallet::Transport;
 
 #[cfg(feature = "native")]
-use super::Wallet;
+use super::{deep, Wallet};
 use crate::LicashError;
 #[cfg(feature = "native")]
 use crate::{chain::Chain, ChainSource};
@@ -720,7 +720,7 @@ impl Wallet {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let chain = Chain(chain, self.wallet.network());
-        self.operation(force_close(&self.wallet, &chain, &id, trial))
+        deep(|| self.operation(force_close(&self.wallet, &chain, &id, trial)))
     }
 
     /// The fees of forcing contract `id` (in hex) closed, checked before she
@@ -769,7 +769,7 @@ impl Wallet {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let chain = Chain(chain, self.wallet.network());
-        self.operation(close(&self.wallet, &chain, &id))
+        deep(|| self.operation(close(&self.wallet, &chain, &id)))
     }
 
     /// The contracts forced closed, the oldest first, as last seen.
@@ -836,14 +836,16 @@ impl Wallet {
     /// made. One not paid out is left
     /// to her coins, as are its fees; nothing else held up.
     pub(super) fn fund_recoveries(&self, chain: &Chain) {
-        self.runtime
-            .block_on(fund_recoveries(&self.wallet, chain, &Announced(self)));
+        deep(|| {
+            self.runtime
+                .block_on(fund_recoveries(&self.wallet, chain, &Announced(self)))
+        });
     }
 
     /// Carry every forced close on as far as `chain` lets it, the wallet
     /// contracting: one that cannot go on holds up nothing else.
     pub(super) fn advance_recoveries(&self, chain: &Chain) {
-        if let Err(e) = self.runtime.block_on(advance(&self.wallet, chain)) {
+        if let Err(e) = deep(|| self.runtime.block_on(advance(&self.wallet, chain))) {
             tracing::warn!("forced closes not carried on: {e:#}");
         }
     }

@@ -14,7 +14,7 @@ use licash_contracts::holder::Chain as HolderChain;
 use licash_wallet::Transport;
 
 #[cfg(feature = "native")]
-use super::Wallet;
+use super::{deep, Wallet};
 use crate::LicashError;
 #[cfg(feature = "native")]
 use crate::{chain::Chain, ChainSource};
@@ -242,8 +242,10 @@ impl Wallet {
         };
         let chain = Chain(chain, self.wallet.network());
         let cash_out = Discovered(self);
-        self.runtime
-            .block_on(drive(&self.wallet, &chain, &cash_out, exit_margin))
+        deep(|| {
+            self.runtime
+                .block_on(drive(&self.wallet, &chain, &cash_out, exit_margin))
+        })
     }
 }
 

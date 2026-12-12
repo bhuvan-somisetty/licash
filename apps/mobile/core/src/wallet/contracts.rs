@@ -254,7 +254,7 @@ impl Wallet {
         }
         let ticketed = self.ticketed(&quote.payout)?;
         let paid = holder::paid::pay(&self.wallet, self.wallet.path(), &coin, &ticketed);
-        let paid = self.operation(paid).map_err(unavailable)?;
+        let paid = deep(|| self.operation(paid)).map_err(unavailable)?;
         tracing::info!(ticket = %paid.ticket, %hub, value = paid.value, "paying for a contract's coin");
         Ok(PaidContract {
             ticket: paid.ticket,
