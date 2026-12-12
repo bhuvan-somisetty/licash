@@ -306,7 +306,7 @@ fn redirect_to(url: &reqwest::Url) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolves a host's name for a direct request: to the addresses it may
+/// Resolves a destination here, directly or for SOCKS: to the addresses it may
 /// be reached at ([`licash_api::host::vetted`]), once, those connected to.
 /// A redirect's host is resolved so too. An IP address is not resolved,
 /// connected to as given.
@@ -316,8 +316,7 @@ impl reqwest::dns::Resolve for Vetted {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let found = lookup_but_onion(&host, || system_lookup(&host)).await?;
-            let vetted = licash_api::host::vetted(&host, found)?;
+            let vetted = vetted_lookup(&host, || system_lookup(&host)).await?;
             Ok(Box::new(vetted.into_iter()) as reqwest::dns::Addrs)
         })
     }
@@ -342,10 +341,18 @@ where
     Ok(lookup().await?)
 }
 
-/// Resolves a host's name as the system does, for a `socks5://` or
-/// `socks4://` proxy, which leaves the name to the client: but never an
-/// onion service's, which no system resolver knows, and which a lookup would
-/// tell the network the name of.
+async fn vetted_lookup<F, Fut>(host: &str, lookup: F) -> Found
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<Vec<std::net::SocketAddr>>>,
+{
+    Ok(licash_api::host::vetted(
+        host,
+        lookup_but_onion(host, lookup).await?,
+    )?)
+}
+
+/// Resolves only the operator's proxy when it resolves destinations itself.
 struct Local;
 
 impl reqwest::dns::Resolve for Local {
@@ -424,8 +431,12 @@ impl Http {
         client = match proxy {
             Some(proxy) => {
                 let proxy = reqwest::Proxy::all(proxy).context("the proxy URL")?;
-                // Used for the names a socks5:// proxy leaves to the client.
-                client.proxy(proxy).dns_resolver(Local)
+                let client = client.proxy(proxy);
+                if local_names {
+                    client.dns_resolver(Vetted)
+                } else {
+                    client.dns_resolver(Local)
+                }
             }
             None => client.no_proxy().dns_resolver(Vetted),
         };
@@ -1206,6 +1217,23 @@ mod tests {
         let found = lookup_but_onion("hub.example", counting).await.unwrap();
         assert_eq!(found, vec!["192.0.2.1:0".parse().unwrap()]);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn destinations_resolved_here_for_socks_or_directly_are_vetted() {
+        let public = "1.1.1.1:0".parse().unwrap();
+        for address in [
+            "127.0.0.1:0",
+            "10.0.0.1:0",
+            "[fec0::1]:0",
+            "[64:ff9b:1::1]:0",
+        ] {
+            let private = address.parse().unwrap();
+            let refused = vetted_lookup("hub.example", || async { Ok(vec![private]) }).await;
+            assert!(refused.is_err(), "{address}");
+            let mixed = vetted_lookup("hub.example", || async { Ok(vec![private, public]) }).await;
+            assert_eq!(mixed.unwrap(), vec![public]);
+        }
     }
 
     /// Both resolvers the client may be given refuse an onion name, as a

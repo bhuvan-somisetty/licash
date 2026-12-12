@@ -493,7 +493,10 @@ first 8 of them only and, outside regtest, reach those among them that are
 a relay directly (not through Tor or a proxy), a wallet resolves a public
 name once and connects only to its public addresses, so a name cannot lead
 it to its own machine or network once resolved; an IP address, or a local
-name such as `localhost`, is reached as given.
+name such as `localhost`, is reached as given. The same address check
+applies to HTTP destinations and redirects the wallet resolves for a
+`socks4` or `socks5` proxy. With `socks5h`, the proxy resolves the name
+and must enforce that policy itself.
 
 `/v1/info` tells the version of the Licash protocol the hub speaks
 (`protocol`, `licash_api::PROTOCOL`, 1 now), for any implementation to
