@@ -8,7 +8,8 @@ import { useState } from "preact/hooks";
 import { useCore } from "./app";
 import { failureOf } from "./core";
 import { FeeLine } from "./fee-sheet";
-import { feeOf, host, msat, shortHost } from "./format";
+import { feeOf, host, msat } from "./format";
+import { called } from "./prefs";
 import { amountOf, feeRose, moveFee, tried } from "./move-logic";
 import { Button, Field, Group, Problem, Say, Sheet } from "./parts";
 import { explain } from "./send-logic";
@@ -72,12 +73,12 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
   };
 
   return (
-    <Sheet title={`Move from ${shortHost(from.hub)}`} close={props.close} busy={busy}>
+    <Sheet title={`Move from ${called(from.hub)}`} close={props.close} busy={busy}>
       {offers === null ? (
         <>
           <Group title="To">
             {others.map((o) => (
-              <Choice key={o.hub} name="move-to" on={to === o.hub} title={shortHost(o.hub)} value={msat(o.available_msat)} pick={() => setTo(o.hub)} testid="move-to" />
+              <Choice key={o.hub} name="move-to" on={to === o.hub} title={called(o.hub)} value={msat(o.available_msat)} pick={() => setTo(o.hub)} testid="move-to" />
             ))}
           </Group>
           <Field label="Amount (sat)" hint={`All ${msat(from.available_msat)} if empty`}>

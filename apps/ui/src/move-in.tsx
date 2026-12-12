@@ -33,7 +33,7 @@ import {
 import { Actions, Button, Problem, Say, Sheet, Waited } from "./parts";
 import { explain } from "./send-logic";
 import { anyNoReserve, sameHub, hubCover } from "./vault-logic";
-import { shortHost } from "./format";
+import { called } from "./prefs";
 import type { Activity, Contract, ContractQuote, Holding, Hub, SendableCoin } from "./types";
 
 export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void; moved: (activity: Activity) => void }) {
@@ -160,13 +160,13 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
                   onClick={() => (setHubUrl(h.url), setPicked(null))}
                   data-testid="move-hub-choice"
                 >
-                  {shortHost(h.url)}
+                  {called(h.url)}
                 </button>
               ))}
             </div>
           </div>
         ) : hub ? (
-          <Say text={`At ${shortHost(hub.url)}`} />
+          <Say text={`At ${called(hub.url)}`} />
         ) : null}
         {/* Two to choose from once a contract can be opened with it and adding is possible: else the one there is. */}
         {offer === "both" ? (

@@ -4,6 +4,7 @@
 // Activity lines of a donation.
 
 import { msat, msatDigits, shortHost } from "./format";
+import { called } from "./prefs";
 import type { Bridge, BridgeLine, Dust } from "./types";
 
 export const DUST_MEANS = "Too little to send or withdraw. You can donate it to the hub, or to the bridge's operator, to empty your wallet.";
@@ -13,7 +14,7 @@ export const DUST_CHANGED = "The balance changed, so nothing was donated. The li
 const trimmed = (url: string) => url.replace(/\/+$/, "");
 
 /** The hub by its host as hubs are named everywhere, the bridge by its name. */
-export const dustName = (d: Dust): string => (d.place === "hub" ? shortHost(d.url) : d.name);
+export const dustName = (d: Dust): string => (d.place === "hub" ? called(d.url) : d.name);
 
 export const dustRole = (d: Pick<Dust, "place">): string => (d.place === "hub" ? "hub" : "bridge operator");
 

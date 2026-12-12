@@ -697,7 +697,9 @@ test("8. hubs are found announced on Nostr", async () => {
   await c.getByTestId("find-hubs").click();
   await expect(c.getByTestId("add-found")).toHaveCount(1, { timeout: MINUTE });
   await expect(c.getByTestId("add-found")).toContainText("hub2");
-  await expect(c.getByText("hub1")).toHaveCount(0);
+  await expect(c.getByTestId("add-found").filter({ hasText: "hub1" })).toHaveCount(0);
+  // Named as it announced itself, as Android's list does.
+  await expect(c.getByTestId("hub")).toContainText("hub1");
 
   // The last hub is removed, empty: back on the list, which has none.
   await c.getByTestId("hub").click();

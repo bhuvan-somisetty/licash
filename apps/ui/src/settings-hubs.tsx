@@ -5,13 +5,13 @@
 
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
-import { useAnswer, useCore, useHostState } from "./app";
+import { pokeAnswers, useAnswer, useCore, useHostState } from "./app";
 import { canShare, saveFile, shareFile } from "./files";
 import { RAISED_MEANS } from "./fees";
 import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, span } from "./format";
 import { wayRows, outLine } from "./hub-ways-logic";
 import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
-import { useAdvanced } from "./prefs";
+import { called, pageStore, readHubName, useAdvanced, writeHubName } from "./prefs";
 import { useRouter } from "./router";
 import { blockSeconds, blocksSpan } from "./vault-logic";
 import { ScanSheet } from "./scanner";
@@ -60,16 +60,17 @@ export function Hubs(props: { open: (sub: string) => void }) {
     <>
       {hubs?.length ? (
         <Group>
-          {hubs.map((h) => (
-            <Entry
-              key={h.url}
-              title={shortHost(h.url)}
-              tooltip={host(h.url)}
-              sub={raised?.some((r) => r.hub === h.url) ? "Raised its fees: approve to pay there" : h.mailbox ? `Mailbox · ${aboutHub(h)}` : aboutHub(h)}
-              onClick={() => props.open(hubSub(h.url))}
-              testid="hub"
-            />
-          ))}
+          {hubs.map((h) => {
+            const announced = readHubName(pageStore(), h.url);
+            const sub = raised?.some((r) => r.hub === h.url)
+              ? "Raised its fees: approve to pay there"
+              : announced !== null
+                ? shortHost(h.url)
+                : h.mailbox
+                  ? `Mailbox · ${aboutHub(h)}`
+                  : aboutHub(h);
+            return <Entry key={h.url} title={announced ?? shortHost(h.url)} tooltip={host(h.url)} sub={sub} onClick={() => props.open(hubSub(h.url))} testid="hub" />;
+          })}
         </Group>
       ) : hubs ? (
         <Group>
@@ -166,6 +167,8 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
             label="Add hub"
             onClick={async () => {
               if ((await join.run(() => core.call("add_hub", { url: picked.hub.url }))) !== undefined) {
+                writeHubName(pageStore(), picked.hub.url, picked.name);
+                pokeAnswers();
                 setJoined(picked.name ?? shortHost(picked.hub.url));
                 setPicked(null);
               }
@@ -295,7 +298,7 @@ export function HubPage(props: { url: string }) {
         {listed ? <Entry title="Remove hub" danger onClick={() => { remove.clear(); setSheet("remove"); }} testid="remove-hub" /> : null}
       </Group>
       {sheet === "remove" ? (
-        <Sheet title={`Remove ${shortHost(props.url)}?`} close={() => setSheet(null)} busy={removing}>
+        <Sheet title={`Remove ${called(props.url)}?`} close={() => setSheet(null)} busy={removing}>
           <Say text="You’ll stop receiving payments at this hub. Share a new Licash address after removing it." />
           {remove.failure ? <Problem title="Couldn't remove hub" failure={remove.failure} /> : null}
           <Button label="Remove hub" kind="danger" testid="remove-confirm" onClick={async () => {

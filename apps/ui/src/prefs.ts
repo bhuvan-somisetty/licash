@@ -3,6 +3,7 @@
 // those testing or running a node (Android's "Advanced mode").
 
 import { useEffect, useState } from "preact/hooks";
+import { shortHost } from "./format";
 
 export const ADVANCED_KEY = "licash.advanced";
 
@@ -213,3 +214,37 @@ export function writeNotifyAsked(store: Store | null): void {
     // No storage (a private window): asked again next time.
   }
 }
+
+// ---- The name a hub announced (Prefs.kt `hubName`, Hubs.kt `shownName`, Money.kt `called`) ----
+
+const hubNameKey = (hub: string) => `licash.hub-name:${hub.replace(/\/+$/, "")}`;
+
+/** A name a hub announced, as shown: its words one space apart, at most 40 characters, without control or formatting ones, none if blank. */
+export function shownName(announced: string): string | null {
+  const plain = announced.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (/[\t-\r\x1c-\x1f]/.test(c) ? c : ""));
+  const words = plain.split(/[ \t\n\v\f\r]+/).filter((w) => w !== "");
+  return words.join(" ").slice(0, 40).replace(/^[\s\x1c-\x1f]+|[\s\x1c-\x1f]+$/g, "") || null;
+}
+
+/** The name the hub at `url` announced itself under when it was added from those found, if it was. */
+export function readHubName(store: Store | null, url: string): string | null {
+  try {
+    return store?.getItem(hubNameKey(url)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps what the hub announced, as shown; a blank or no name keeps nothing. */
+export function writeHubName(store: Store | null, url: string, announced: string | null | undefined): void {
+  const name = announced ? shownName(announced) : null;
+  if (name === null) return;
+  try {
+    store?.setItem(hubNameKey(url), name);
+  } catch {
+    // No storage (a private window): the address names it.
+  }
+}
+
+/** A hub of the wallet's, by the name it announced when added, else by its address (Android's `called`). */
+export const called = (url: string, store: Store | null = pageStore()): string => readHubName(store, url) ?? shortHost(url);

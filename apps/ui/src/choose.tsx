@@ -54,7 +54,8 @@ import { failureOf } from "./core";
 import { ContractFlowPicture, offerFlow } from "./contract-flow";
 import { unwatchedSays } from "./keep-open-logic";
 import { openVault, useStorageAsk } from "./storage-banner";
-import { sat, shortHost } from "./format";
+import { sat } from "./format";
+import { called } from "./prefs";
 import { Button, Info, Line, More, Notice, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useRouter } from "./router";
 import { blockSeconds, blocksSpan, heldSub, hubCover, openFailure, type HubCover } from "./vault-logic";
@@ -460,7 +461,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; coin?: stri
   const fits = useFitting(q);
   const said = act.failure ? openFailure(act.failure.message) : null;
   if (!range || !fits || fits.length === 0) return null;
-  const name = shortHost(q.hub);
+  const name = called(q.hub);
   const cover = hubCover(q.hub, holdings?.find((h) => h.hub.replace(/\/+$/, "") === q.hub.replace(/\/+$/, "")), contracts ?? [], []);
   return (
     <>

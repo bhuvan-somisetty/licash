@@ -1,5 +1,6 @@
 import { configured, type Known, type Recommended } from "./recommended-hubs";
 import { failureOf, type Core } from "./core";
+import { pageStore, writeHubName } from "./prefs";
 import { explain } from "./send-logic";
 import type { Network } from "./types";
 
@@ -17,6 +18,7 @@ export async function addRecommended(core: Pick<Core, "call">, hubs: Known[]): P
     seen.add(key);
     try {
       await core.call("add_hub", { url });
+      writeHubName(pageStore(), url, name);
     } catch (e) {
       problems.push(`${name}: ${explain(failureOf(e))}`);
     }

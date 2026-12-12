@@ -2,10 +2,11 @@
 // restored, the 24 words written down, a hub added.
 
 import { useEffect, useState } from "preact/hooks";
-import { useCore, useHostState } from "./app";
+import { pokeAnswers, useCore, useHostState } from "./app";
 import { addRecommended, recommendedHubs } from "./first-hub-logic";
 import { failureOf } from "./core";
 import { host, shortHost } from "./format";
+import { called, pageStore, writeHubName } from "./prefs";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { BACKUP_BOTH, BACKUP_SYNC } from "./backup-says";
@@ -270,10 +271,12 @@ export function AddHub(props: { onDone: () => void; back?: () => void; problem?:
   const [looking, setLooking] = useState(false);
   const [searchFailure, setSearchFailure] = useState<Failure | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const add = async (to: string) => {
+  const add = async (to: string, announced?: string | null) => {
     setFailure(null);
     try {
       const hub = await core.call<Hub>("add_hub", { url: to.trim() });
+      writeHubName(pageStore(), hub.url, announced);
+      pokeAnswers();
       setAdded((hubs) => [...hubs.filter((h) => h.url !== hub.url), hub]);
       setUrl("");
     } catch (e) {
@@ -318,7 +321,7 @@ export function AddHub(props: { onDone: () => void; back?: () => void; problem?:
       {props.problem ? <Problem title="Couldn't use that hub" failure={props.problem} /> : null}
       <Group>
         {shown?.map((f) => (
-          <Entry key={f.hub.url} title={f.name ?? shortHost(f.hub.url)} tooltip={host(f.hub.url)} sub={aboutHub(f.hub)} onClick={() => add(f.hub.url)} testid="add-found" />
+          <Entry key={f.hub.url} title={f.name ?? shortHost(f.hub.url)} tooltip={host(f.hub.url)} sub={aboutHub(f.hub)} onClick={() => add(f.hub.url, f.name)} testid="add-found" />
         ))}
         {shown && shown.length === 0 ? <Entry title={added.length ? "None more" : "No hubs available"} testid="none-found" /> : null}
         <div class="stack">
@@ -341,7 +344,7 @@ export function AddHub(props: { onDone: () => void; back?: () => void; problem?:
       {added.length ? (
         <Group title="Added">
           {added.map((h) => (
-            <Entry key={h.url} title={shortHost(h.url)} tooltip={host(h.url)} testid="hub-added" />
+            <Entry key={h.url} title={called(h.url)} tooltip={host(h.url)} testid="hub-added" />
           ))}
         </Group>
       ) : null}

@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { Cheer } from "./cheer";
 import { amountText, host, middle, msatDigits, shortHost, splitFraction } from "./format";
+import { called } from "./prefs";
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
 import { hubTrouble, isLicashCode, shortCode } from "./send-logic";
@@ -138,11 +139,11 @@ export function Line(props: { label: ComponentChildren; value: ComponentChildren
   );
 }
 
-/** A hub or provider by its short name, the whole host in a tooltip. */
-export function Host(props: { url: string }) {
+/** A hub (by the name it announced when added, else its short address) or provider by its short name, the whole host in a tooltip. */
+export function Host(props: { url: string; hub?: boolean }) {
   return (
     <span class="host" title={host(props.url)}>
-      {shortHost(props.url)}
+      {props.hub ? called(props.url) : shortHost(props.url)}
     </span>
   );
 }

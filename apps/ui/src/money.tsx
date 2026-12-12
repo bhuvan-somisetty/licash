@@ -11,7 +11,7 @@ import { failureOf } from "./core";
 import { RESERVE_MEANS } from "./fees";
 import { exposed, keyOf, percent, protection } from "./everyday";
 import { OPENING_ROW, onTheWay, onchainRows, openingHub, safeSplit, settingUpContract } from "./home-logic";
-import { digits, msat, msatDigits, msatGroup, sat, shortHost } from "./format";
+import { digits, msat, msatDigits, msatGroup, sat } from "./format";
 import { DUST_MEANS, dustName, dustRole } from "./dust-logic";
 import { DonateSheet } from "./dust";
 import { Icon, type IconName } from "./icons";
@@ -24,7 +24,7 @@ import { CoverBar, OfferSheet, useFitting } from "./choose";
 import { NoteList } from "./notes";
 import { MoveSheet } from "./move";
 import { AFTER_OPENING, CASH_OUT_LEAST, canCashOut, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectedNow, protectLabel, smallestContract, suggestProtecting } from "./vault-logic";
-import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
+import { called, pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
 import type { Balance, Contract, ContractOffer, ContractQuote, Dust, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
@@ -205,7 +205,7 @@ function Summary() {
           return (
             <div key={h.hub}>
               <Entry
-                title={<Host url={h.hub} />}
+                title={<Host url={h.hub} hub />}
                 value={said[i]}
                 sub={core.caps.vaults && sub ? sub : undefined}
                 onClick={() => router.push({ page: "money", sub: heldSub(h.hub) })}
@@ -230,7 +230,7 @@ function Summary() {
       {visited && visited.length ? (
         <Group title="Not in your balance">
           {visited.map((h, i) => (
-            <Entry key={h.hub} title={<Host url={h.hub} />} value={visitedSaid[i]} onClick={() => setAdding(h.hub)} testid="visited" />
+            <Entry key={h.hub} title={<Host url={h.hub} hub />} value={visitedSaid[i]} onClick={() => setAdding(h.hub)} testid="visited" />
           ))}
         </Group>
       ) : null}
@@ -356,7 +356,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
   const canMove = core.caps.advanced && advanced && (holdings ?? []).length >= 2 && available > 0 && !!holding;
   return (
     <main class="page hub-held" data-testid="money-hub">
-      <TopBar title={shortHost(props.url)} back={back} />
+      <TopBar title={called(props.url)} back={back} />
       {incoming > 0 ? (
         <>
           <div class="figures heading projected" data-testid="hub-projected">
@@ -397,7 +397,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
       {suggest ? (
         <Group title="Not protected">
           <div class="stack">
-            <p data-testid="unprotected">{`${sat(cover.exposed)} at ${shortHost(props.url)} is not protected. Protect it, or cash part of it out onchain.`}</p>
+            <p data-testid="unprotected">{`${sat(cover.exposed)} at ${called(props.url)} is not protected. Protect it, or cash part of it out onchain.`}</p>
             <Button label="Cash out part" kind="quiet" onClick={() => cashOut(cover.exposed)} testid="suggest-cash-out" />
             <Button
               label="Not now"
