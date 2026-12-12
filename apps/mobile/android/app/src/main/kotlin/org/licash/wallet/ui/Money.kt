@@ -162,8 +162,7 @@ private fun Summary(
     Text(figureFraction(msat(b.total)), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("wallet-total"), style = Heading)
     if (b.total > 0uL) {
         val coming = onTheWay(b, settingUpContract(ui.opening != null, ui.contracts))
-        val contracts = minOf(b.coveredMsat, b.notesMsat)
-        val exposed = b.notesMsat - contracts
+        val (contracts, exposed) = licashShares(b)
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(10.dp).clip(RoundedCornerShape(5.dp))
                 .background(colors.surfaceContainerHighest),

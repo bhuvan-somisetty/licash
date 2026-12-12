@@ -205,6 +205,17 @@ fun licashProtection(balance: Balance): Protection {
 }
 
 /**
+ * What the Balance page says of what is available in Licash, in msat: what
+ * contracts protect, then what is not. What is not covered and under
+ * [LEAST_PAYOUT] beside a cover reads as protected, in the first, as Home
+ * says it ([Protection.exposed]).
+ */
+fun licashShares(balance: Balance): Pair<ULong, ULong> {
+    val share = licashProtection(balance)
+    return (share.protected + share.open - share.exposed) to share.exposed
+}
+
+/**
  * The protection Home says beside what is available in Licash
  * ([licashProtection]): none while one is being set up (`opening`), which
  * Home says instead, so it never says both.

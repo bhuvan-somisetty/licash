@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { msatDigits } from "../src/format";
 import { OPENING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { exposed, percent, protection } from "../src/everyday";
+import { hubCover } from "../src/vault-logic";
 import { balance, contract, history } from "./fixtures";
 import type { Activity, Balance, Contract } from "../src/types";
 
@@ -59,6 +61,19 @@ describe("the total and how much of it is protected", () => {
     expect(shieldOf({ protected: 0, open: 511_000 })).toBe("none");
     expect(protectionLabel(held(b({ notes_msat: 511_000 })))).toBe("Not protected");
     expect(protectionLabel(held(b({ onchain: 500_000, notes_msat: 511_000 })))).toBe("Protected");
+  });
+
+  test("110,533.936 sat held with 110,532 covered leaves nothing said not protected", () => {
+    const bal = b({ notes_msat: 110_533_936, covered_msat: 110_532_000 });
+    const h = held(bal);
+    expect(h.open).toBe(1_936);
+    expect(shieldOf(h)).toBe("all");
+    expect(percentOf(h)).toBe(100);
+    expect(protectionLabel(h)).toBe("Protected");
+    const p = protection(bal);
+    expect(exposed(p)).toBe(0);
+    expect(percent(p)).toBe(100);
+    expect(hubCover("h", { hub: "h", available_msat: 110_533_936, pending_msat: 0 }, [vault({ type: "protecting" }, { hub: "h", cap: 200_000, covers_msat: 110_532_000 })], []).exposed).toBe(0);
   });
 
   test("never 0% with some protected, nor 100% with some not", () => {

@@ -110,6 +110,22 @@ class WordsTest {
     }
 
     @Test
+    fun the_balance_page_says_nothing_not_protected_under_the_least_payout_beside_a_cover() {
+        val held = balance(notes = 110_533_936uL, covered = 110_532_000uL)
+        assertEquals(110_533_936uL to 0uL, licashShares(held))
+        assertEquals("Protected", homeProtection(held, opening = false)?.label)
+        assertEquals(1_000_000uL to 0uL, licashShares(balance(notes = 1_000_000uL, covered = 489_000uL)))
+    }
+
+    @Test
+    fun the_balance_page_says_the_least_payout_and_more_not_protected_and_all_of_it_with_no_cover() {
+        assertEquals(488_000uL to 512_000uL, licashShares(balance(notes = 1_000_000uL, covered = 488_000uL)))
+        assertEquals(0uL to 511_000uL, licashShares(balance(notes = 511_000uL)))
+        assertEquals(0uL to 1_936uL, licashShares(balance(notes = 1_936uL, onchain = 50_000uL)))
+        assertEquals(1_000_000uL to 0uL, licashShares(balance(notes = 1_000_000uL, covered = 4_000_000uL, pending = 9_000_000uL)))
+    }
+
+    @Test
     fun home_says_held_onchain_for_bitcoin_alone_and_nothing_for_an_empty_wallet() {
         val only = homeProtection(balance(onchain = 500_000uL), opening = false)!!
         assertEquals(HELD_ONCHAIN, only.label)
