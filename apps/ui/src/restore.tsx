@@ -10,7 +10,7 @@ import { NetworkChoices } from "./network-choices";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { failureOf } from "./core";
 import { useCore } from "./app";
-import { PickFile, readFile } from "./files";
+import { PickFile, readFile, readFiles } from "./files";
 import { canReadFolder, chooseBackupFolder } from "./folder-read";
 import { Actions, Button, Entry, Field, Group, Problem, Say, TopBar } from "./parts";
 import { when } from "./settings-backup";
@@ -192,8 +192,8 @@ export function Restore(
             multiple
             chosen={async (picked) => {
               setFound(null);
-              const most = await core.call<number>("backup_file_most").catch(() => undefined);
-              const read = await picking.run(() => Promise.all(picked.map((file) => readFile(file, most))));
+              const most = await core.call<number>("backup_file_most").catch(() => 64 * 1024 * 1024);
+              const read = await picking.run(() => readFiles(picked, most));
               if (read) (setFiles(read), setFolderRead(false));
             }}
           />

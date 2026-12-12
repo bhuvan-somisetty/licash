@@ -5,6 +5,7 @@
 import { useRef } from "preact/hooks";
 import { Button } from "./parts";
 import { toBase64 } from "./bytes";
+import { MOST_FILES, readWithinBudget } from "./folder-read";
 import type { Staged } from "./types";
 
 export { fromBase64, saveFile, toBase64 } from "./bytes";
@@ -14,6 +15,17 @@ export { canShare, shareFile, shareText } from "./share";
 export async function readFile(file: File, most?: number): Promise<Staged> {
   if (most !== undefined && file.size > most) throw { kind: "failed", message: `${file.name} is too big (at most ${most} bytes).` };
   return { name: file.name, base64: toBase64(new Uint8Array(await file.arrayBuffer())) };
+}
+
+/**
+ * Files chosen together, each at most `most` bytes, read whole one after the
+ * other. Fails, before any is read, if there are more than `MOST_FILES` or
+ * they are more than the folder's total in all, as the host would refuse them.
+ */
+export async function readFiles(files: File[], most: number): Promise<Staged[]> {
+  if (files.length > MOST_FILES) throw { kind: "failed", message: `More than ${MOST_FILES} files were chosen: choose the backups only.` };
+  for (const file of files) if (file.size > most) throw { kind: "failed", message: `${file.name} is too big (at most ${most} bytes).` };
+  return readWithinBudget(files);
 }
 
 /** A button opening the file chooser; `chosen` is given the files picked. */

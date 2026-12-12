@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Core } from "../src/core";
-import { MOST_FILES, canReadFolder, chooseBackupFolder, isBackupFile, isBackupFolder, readBackupFolder, type Entry } from "../src/folder-read";
+import { MOST_BYTES, MOST_FILES, canReadFolder, chooseBackupFolder, isBackupFile, isBackupFolder, readBackupFolder, type Entry } from "../src/folder-read";
 import { parsePhrase, phraseCopy } from "../src/backup-says";
 import { SECRET_KEPT_MS, URI_COPIED, WORDS_COPIED, copySecret, type Board } from "../src/secret-copy";
 
@@ -44,6 +44,25 @@ describe("reading the folder the backups are kept in", () => {
   test("a folder of more files than backups are is not one of them", async () => {
     const many = dir("Sync", ...Array.from({ length: MOST_FILES + 1 }, (_, i) => file(`f${i}.txt`, "")));
     await expect(readBackupFolder(many, 10)).rejects.toMatchObject({ message: expect.stringContaining("more than 4096") });
+  });
+  const sized = (name: string, size: number, reads: string[]): Entry => ({ kind: "file", name, getFile: async () => ({ size, arrayBuffer: async () => (reads.push(name), new ArrayBuffer(1)) }) });
+  test("exactly the most bytes in all are read, one file at a time", async () => {
+    const reads: string[] = [];
+    const root = dir("Sync", sized("s-1-ab12.lcb", MOST_BYTES / 2, reads), sized("s-2-ab12.lcb", MOST_BYTES / 2, reads));
+    expect((await readBackupFolder(root, MOST_BYTES)).map((f) => f.name)).toEqual(["s-1-ab12.lcb", "s-2-ab12.lcb"]);
+    expect(reads).toEqual(["s-1-ab12.lcb", "s-2-ab12.lcb"]);
+  });
+  test("one byte over the most in all reads nothing and returns nothing", async () => {
+    const reads: string[] = [];
+    const root = dir("Sync", sized("s-1-ab12.lcb", MOST_BYTES / 2, reads), sized("s-2-ab12.lcb", MOST_BYTES / 2 + 1, reads));
+    await expect(readBackupFolder(root, MOST_BYTES)).rejects.toMatchObject({ message: expect.stringContaining("128 MB") });
+    expect(reads).toEqual([]);
+  });
+  test("files left for their size do not count toward the most in all", async () => {
+    const reads: string[] = [];
+    const root = dir("Sync", sized("s-1-ab12.lcb", MOST_BYTES, reads), sized("s-2-ab12.lcb", 5, reads));
+    expect((await readBackupFolder(root, 10)).map((f) => f.name)).toEqual(["s-2-ab12.lcb"]);
+    expect(reads).toEqual(["s-2-ab12.lcb"]);
   });
   test("an empty folder reads none", async () => {
     expect(await readBackupFolder(dir("Sync"), 10)).toEqual([]);

@@ -14,6 +14,9 @@ import { supportsFolder } from "./web-folder";
 /** The most files read (Folder.kt `MOST_BACKUP_FILES`): a folder with more is not one of backups. */
 export const MOST_FILES = 4096;
 
+/** The most bytes of files read in all (the host's `READ_BYTES_MOST`): more is not a set of backups. */
+export const MOST_BYTES = 128 * 1024 * 1024;
+
 /** A folder or file as far as reading backups needs. */
 export interface Entry {
   kind: "file" | "directory";
@@ -29,12 +32,33 @@ export const isBackupFile = (name: string): boolean => /^[sb]-[0-9a-zA-Z_-]+\.lc
 export const isBackupFolder = (name: string): boolean => /^Licash-[0-9a-f]+$/.test(name);
 
 /**
+ * Files read whole as base64, one after the other so that only one is held
+ * as bytes at a time. Their sizes are summed first: more than `MOST_BYTES` in
+ * all fails before any is read, and a file that turns out larger than it said
+ * stops the reading, so nothing is returned of a partial read.
+ */
+export async function readWithinBudget(files: { name: string; size: number; arrayBuffer(): Promise<ArrayBuffer> }[]): Promise<Staged[]> {
+  const tooMany = { kind: "failed", message: `The files are more than ${MOST_BYTES / (1024 * 1024)} MB in all: choose fewer.` };
+  if (files.reduce((sum, f) => sum + f.size, 0) > MOST_BYTES) throw tooMany;
+  const out: Staged[] = [];
+  let read = 0;
+  for (const file of files) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    read += bytes.length;
+    if (read > MOST_BYTES) throw tooMany;
+    out.push({ name: file.name, base64: toBase64(bytes) });
+  }
+  return out;
+}
+
+/**
  * The backup files in `root` and in its folders named as a backup's, each at
  * most `most` bytes (a larger one is not a backup's, as the host would refuse
- * it) read whole as base64. Fails if the folder holds more than `MOST_FILES`.
+ * it) read whole as base64. Fails if the folder holds more than `MOST_FILES`
+ * entries or the files are more than `MOST_BYTES` in all.
  */
 export async function readBackupFolder(root: Entry, most: number): Promise<Staged[]> {
-  const out: Staged[] = [];
+  const found: { name: string; size: number; arrayBuffer(): Promise<ArrayBuffer> }[] = [];
   let seen = 0;
   const visit = async (dir: Entry, folders: boolean): Promise<void> => {
     for await (const entry of dir.values?.() ?? []) {
@@ -44,13 +68,13 @@ export async function readBackupFolder(root: Entry, most: number): Promise<Stage
       } else if (isBackupFile(entry.name) && entry.getFile) {
         const file = await entry.getFile();
         if (file.size > most) continue;
-        out.push({ name: entry.name, base64: toBase64(new Uint8Array(await file.arrayBuffer())) });
+        found.push({ name: entry.name, size: file.size, arrayBuffer: () => file.arrayBuffer() });
       }
     }
   };
   // A wallet's own folder, chosen itself, holds no other.
   await visit(root, !isBackupFolder(root.name));
-  return out;
+  return readWithinBudget(found);
 }
 
 interface Tauri {
