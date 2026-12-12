@@ -64,7 +64,7 @@ describe("what a watching app tells of, out of sight, in Android's words", () =>
   });
   test("what a watching app does for her is told too, which an open one shows", () => {
     expect(closingNotices([exit("cashing_out")], [], true).map((n) => n.text)).toEqual(["Paying out 42,000 sat to your address as their contract ends"]);
-    expect(closingNotices([exit("folding")], [], true)[0]!.text).toContain("a contract closed with its hub");
+    expect(closingNotices([exit("folding")], [], true)[0]!.text).toContain("Contract paid out and closed");
     expect(closingNotices([exit("cashing_out"), exit("folding")], [])).toEqual([]);
     expect(closingNotices([exit("cashing_out", { error: "x" })], [], true)).toEqual([]);
   });

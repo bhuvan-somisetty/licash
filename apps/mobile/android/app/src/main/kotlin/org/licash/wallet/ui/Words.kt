@@ -546,15 +546,18 @@ fun endedSays(held: ULong): String =
  */
 data class Forcing(val stands: String, val says: String?, val revocable: Boolean, val failed: Boolean)
 
+/** What a contract closed with its hub says while its return is not seen onchain. */
+const val COMING_BACK = "Your money is coming back onchain"
+
 /** `recovery`, in words, at the chain's `height`. */
 fun forcing(recovery: Recovery, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SECONDS): Forcing {
     val wait = recovery.nextAt?.takeIf { height > 0 }?.let { span(it.toLong() - height, blockSecs) }
     val revocable = recovery.stage == RecoveryStage.CLAIMED && !recovery.irrevocable
     val (stands, says) = when (recovery.stage) {
         RecoveryStage.FOLDING -> "Closing with the hub" to if (recovery.reserve == 0uL) {
-            "Waiting for the hub. If it is late, it needs coins of yours onchain to go on"
+            "$COMING_BACK. If the hub is late, it needs coins of yours onchain to go on"
         } else {
-            "Waiting for the hub. Back onchain once it confirms"
+            COMING_BACK
         }
         RecoveryStage.CLAIMED -> "Forcing closed" to wait?.let { "Final in $it: it can be given up until then" }
         RecoveryStage.REQUESTING -> "Requesting" to "Asking onchain for what the hub holds"

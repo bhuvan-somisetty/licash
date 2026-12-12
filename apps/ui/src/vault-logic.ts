@@ -310,6 +310,9 @@ export function stepDetail(step: RecoveryStep, height: number, blockSecs: number
 
 const owed = (r: Recovery): string => (r.corrected !== null ? `The hub says ${sat(r.corrected)} is owed` : "The hub answered");
 
+/** What a contract closed with its hub says while its return is not seen onchain (Words.kt `COMING_BACK`). */
+export const COMING_BACK = "Your money is coming back onchain";
+
 /** A forced close in words, at the chain's `height` (Words.kt `forcing`). */
 export function forcing(r: Recovery, height: number, blockSecs = 600): Forcing {
   const wait = r.next_at !== null && height > 0 ? blocksSpan(r.next_at - height, blockSecs) : null;
@@ -317,7 +320,7 @@ export function forcing(r: Recovery, height: number, blockSecs = 600): Forcing {
   const [stands, says]: [string, string | null] = (() => {
     switch (r.stage) {
       case "folding":
-        return ["Closing with the hub", r.reserve === 0 ? "Waiting for the hub. If it is late, it needs coins of yours onchain to go on" : "Waiting for the hub. Back onchain once it confirms"];
+        return ["Closing with the hub", r.reserve === 0 ? `${COMING_BACK}. If the hub is late, it needs coins of yours onchain to go on` : COMING_BACK];
       case "claimed":
         return ["Forcing closed", wait ? `Final in ${wait}: it can be given up until then` : null];
       case "requesting":

@@ -2185,6 +2185,9 @@ textarea:focus {
   gap: 8px;
   padding-top: 8px;
 }
+.vault > .vault-foot {
+  padding: 0 16px 8px;
+}
 .bar {
   width: calc(100% - 32px);
   margin: 0 16px 8px;

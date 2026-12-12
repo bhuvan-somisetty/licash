@@ -244,13 +244,10 @@ class WatchTest {
             assertTrue(exitNotices(listOf(exit(reserve)), emptyList())[0].text.contains("and its reserve are on their way back"))
         }
         assertEquals(
-            "Paid out, a contract closed with its hub: what was left of your notes is on its way back",
+            "Contract paid out and closed: what was left is on its way back onchain",
             exitNotices(listOf(exit(0uL)), emptyList())[0].text,
         )
-        assertEquals("Closed with the hub: your notes come back onchain once its transaction confirms", closedWithHub(0uL))
-        for (reserve in listOf(null, 25_000uL)) {
-            assertEquals("Closed with the hub: your notes and reserve come back onchain once its transaction confirms", closedWithHub(reserve))
-        }
+    }
     }
 
     @Test

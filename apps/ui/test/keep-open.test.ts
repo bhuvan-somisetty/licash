@@ -125,7 +125,7 @@ describe("what is told out of sight (Watch.kt exitNotices)", () => {
     const told = (reserve?: number | null) => closingNotices([exit("folding", { reserve })], [], true)[0]!.text;
     expect(told(25_000)).toContain("and its reserve are on their way back");
     expect(told(null)).toContain("and its reserve are on their way back");
-    expect(told(0)).toBe("Paid out, a contract closed with its hub: what was left of your notes is on its way back");
+    expect(told(0)).toBe("Contract paid out and closed: what was left is on its way back onchain");
   });
   test("nothing for what waits, covers or pays; a hub is never named", () => {
     expect(closingNotices([exit("waiting"), exit("covered"), exit("paying"), exit("cashing_out")], [recovery("requested")])).toEqual([]);

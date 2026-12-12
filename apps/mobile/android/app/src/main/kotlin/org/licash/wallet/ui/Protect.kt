@@ -109,6 +109,7 @@ internal fun CoverRow(
     val blockSecs = LocalBlockSeconds.current
     val cover = cover(c, height, blockSecs)
     val forcing = recovery?.let { forcing(it, height, blockSecs) }
+    val closing = recovery?.stage == RecoveryStage.FOLDING
     var open by rememberSaveable(c.id) { mutableStateOf(false) }
     var plan by remember(c.id) { mutableStateOf<ContractSafety?>(null) }
     var details by remember(c.id) { mutableStateOf<ContractInspection?>(null) }
@@ -145,7 +146,7 @@ internal fun CoverRow(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Up to ${sat(c.cap)}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                (forcing?.says ?: step?.let { timeLeft(c) } ?: cover.left)?.let {
+                (if (closing) null else forcing?.says ?: step?.let { timeLeft(c) } ?: cover.left)?.let {
                     Text(
                         it,
                         modifier = if (step != null) Modifier.testTag("contract-step") else Modifier,
@@ -191,12 +192,33 @@ internal fun CoverRow(
             )
         }
         if (cover.runs && recovery == null) Worth(c.mock)
+        if (closing) {
+            forcing?.says?.let {
+                Text(
+                    it,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("contract-closing"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        if (recovery == null && cover.held && c.state != ContractState.Ending) {
+            val waiting = notesPending(c)
+            if (waiting) {
+                Text(
+                    NOTES_UNRECEIVED,
+                    modifier = Modifier.testTag("close-waits"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = end, enabled = !waiting, modifier = Modifier.testTag("close-contract")) { Text("Close contract") }
+        }
         AnimatedVisibility(open) {
             Column {
                 if (recovery != null) {
                     Forced(recovery, c.reserve, developer, giveUp, allowFee, height, copy, link, view)
                 } else {
-                    Unfolded(c, cover, developer, end, forceClose, plan, height, network, copy, held, readiness)
+                    Unfolded(c, cover, developer, forceClose, plan, height, network, copy, held, readiness)
                 }
                 details?.let { ContractLayout(it, explorer, ended = !(cover.held || cover.runs), copy = copy) }
             }
@@ -312,13 +334,12 @@ internal const val OUTPUT_MEANS = "A claim through a dispute is paid in outputs 
 internal const val CLAIM_MEANS = "The most a recovery claims, inside the pool, not extra bitcoin. " +
     "The recovery outcome decides how the pool and reserves are paid."
 
-/** A protection's row unfolded: what it covers and costs; closing it with its hub, forcing it closed in advanced mode. */
+/** A protection's row unfolded: what it covers and costs; forcing it closed (its close with the hub is on its folded card). */
 @Composable
 private fun Unfolded(
     c: Contract,
     cover: Cover,
     developer: Boolean,
-    end: () -> Unit,
     forceClose: () -> Unit,
     safety: ContractSafety?,
     height: Int,
@@ -390,16 +411,6 @@ private fun Unfolded(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     } else if (cover.held) {
-        // Closing before the notes funded with it are received would lose them: it waits, and says so.
-        val waiting = notesPending(c)
-        if (waiting) {
-            Text(
-                NOTES_UNRECEIVED,
-                modifier = Modifier.testTag("close-waits"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         if (cover.on && readiness != null) {
             Text(
                 readiness,
@@ -408,16 +419,13 @@ private fun Unfolded(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Row {
-            TextButton(onClick = end, enabled = !waiting, modifier = Modifier.testTag("close-contract")) { Text("Close contract") }
-            // Its hub silent: what it holds claimed on Bitcoin, unilaterally, after the sheet's confirmation.
-            if (cover.on) {
-                TextButton(onClick = forceClose, modifier = Modifier.testTag("force-close")) {
-                    if (developer) {
-                        Text("Force close contract", color = MaterialTheme.colorScheme.error)
-                    } else {
-                        Text("Hub not responding?")
-                    }
+        // Its hub silent: what it holds claimed on Bitcoin, unilaterally, after the sheet's confirmation.
+        if (cover.on) {
+            TextButton(onClick = forceClose, modifier = Modifier.testTag("force-close")) {
+                if (developer) {
+                    Text("Force close contract", color = MaterialTheme.colorScheme.error)
+                } else {
+                    Text("Hub not responding?")
                 }
             }
         }

@@ -216,7 +216,7 @@ function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[
     } else if (e.step === "cashing_out" && done) {
       told.push({ key, text: `Paying out ${sat(e.uncovered)} to your address as their contract ends` });
     } else if (e.step === "folding" && done) {
-      told.push({ key, text: e.reserve === 0 ? "Paid out, a contract closed with its hub: what was left of your notes is on its way back" : "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back" });
+      told.push({ key, text: e.reserve === 0 ? "Contract paid out and closed: what was left is on its way back onchain" : "Contract paid out and closed: what was left and its reserve are on their way back onchain" });
     } else if (e.step === "force_closing") {
       told.push(done ? { key, text: "Not paid out in time: a contract forced closed. Keep Licash online until it is done." } : { key: `${key} failed`, text: "A contract ending could not be forced closed. Open Licash to try again." });
     }

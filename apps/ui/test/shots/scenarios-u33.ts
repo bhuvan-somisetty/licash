@@ -142,14 +142,14 @@ export const scenariosU33: Record<string, Scenario> = {
       if (!says.includes("Contract not opened. This hub can't open new contracts right now. Try later, or use another hub.")) throw new Error(`it says: ${says}`);
     },
   }),
-  // A vault closed with its hub: said, as Android's notice is.
+  // A vault closed with its hub: told by its card, which keeps saying it, and by no notice.
   "vault-closed-said": from("vault-close", {
     answers: () => ({ close_contract: {} }),
     script: async (page) => {
       await scenarios["vault-close"]!.script!(page);
       await page.getByTestId("end-close").click();
-      await banner(page).waitFor();
-      if (!(await banner(page).innerText()).includes("Closed with the hub: your notes and reserve come back onchain once its transaction confirms")) throw new Error(`it says: ${await banner(page).innerText()}`);
+      await page.waitForTimeout(500);
+      if (await banner(page).count()) throw new Error(`it says: ${await banner(page).innerText()}`);
     },
   }),
   // A screen coming in: the stage says which way for a moment, and nothing makes the window scroll sideways.

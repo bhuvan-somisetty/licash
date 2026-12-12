@@ -164,7 +164,7 @@ describe("the end of an action", () => {
     expect(FELT.has("adopt_bridge")).toBe(true);
     expect(FELT.has("balance")).toBe(false);
   });
-  test("a vault closed, forced closed or paid for is said in Android's words, once", async () => {
+  test("a vault forced closed or paid for is said in Android's words, once; a close with the hub is not told, its card says it", async () => {
     const said: string[] = [];
     const stop = onTold((t) => void said.push(t.text));
     await withOutcomes(core(async () => ({}))).call("close_contract", { id: "c" });
@@ -172,28 +172,10 @@ describe("the end of an action", () => {
     await withOutcomes(core(async () => ({}))).call("open_paid_contract", { quote: { hub: "https://hub.example.org" } });
     stop();
     expect(said).toEqual([
-      "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
       "Forcing closed: 80,000 sat claimed onchain",
       "Paying for a contract at hub.example.org: it opens once its coin is onchain",
     ]);
     expect(saysOf("add_hub", {}, {})).toBeNull();
-  });
-  test("a vault closed with the hub says its reserve comes back only if it holds one", async () => {
-    const said: string[] = [];
-    const stop = onTold((t) => void said.push(t.text));
-    const closing = (reserve: number | null) => withOutcomes(core(async (method) => (method === "contracts" ? [{ id: "c", reserve }] : {})));
-    await closing(0).call("close_contract", { id: "c" });
-    await closing(25_000).call("close_contract", { id: "c" });
-    await closing(null).call("close_contract", { id: "c" });
-    await closing(0).call("close_contract", { id: "other" });
-    stop();
-    expect(said).toEqual([
-      "Closed with the hub: your notes come back onchain once its transaction confirms",
-      "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
-      "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
-      "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
-    ]);
-    expect(saysOf("close_contract", {}, {}, 0)).toBe("Closed with the hub: your notes come back onchain once its transaction confirms");
   });
   test("a forced close says when its request must confirm, and warns past the margin, in Android's words", () => {
     const forced = { claimed: 80_000, request_deadline: 10_000, request_blocks_left: 3_000 };

@@ -2400,8 +2400,9 @@ class Engine(context: Context) {
     /**
      * Close contract `id` early with its hub, in the background: what it
      * holds at the hub, up to its cap, and its reserve, back on Bitcoin
-     * in the hub's transaction. Told once it is signed, or why not. The
-     * result is for whoever waits on it, as [forceClose]'s.
+     * in the hub's transaction. Told only if it fails: a signed close
+     * shows on its card. The result is for whoever waits on it, as
+     * [forceClose]'s.
      */
     fun closeContract(id: String): Deferred<Result<Unit>> {
         val light = light
@@ -2414,7 +2415,6 @@ class Engine(context: Context) {
             try {
                 val fold = local { it.closeContract(GoChain(light), id) }
                 AppLog.info("contract $id closed early by $fold")
-                notices.tryEmit(Event(closedWithHub(state.value.contracts.firstOrNull { it.id == id }?.reserve)))
                 Result.success(Unit)
             } catch (e: Exception) {
                 AppLog.warn("closing contract $id early", e)

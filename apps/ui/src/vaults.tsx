@@ -352,6 +352,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const holdings = useAnswer<Holding[]>("holdings");
   const heldSat = Math.floor((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000);
   const forced = props.recovery ? forcing(props.recovery, height, secs) : null;
+  const closing = recovery?.stage === "folding";
   const step = c.step && (c.seconds_left ?? 0) > 0 ? c.step : null;
   const left = step ? contractTimeLeft(c) : null;
   const plan = useAnswer<ContractSafety>("contract_safety", { id: c.id }, open && !recovery ? 1 : 0);
@@ -379,7 +380,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
         </span>
         <span class="entry-text">
           <span class="entry-title">Up to {sat(c.cap)}</span>
-          {(forced?.says ?? left ?? here.left) ? (
+          {(closing ? null : (forced?.says ?? left ?? here.left)) ? (
             <span class="entry-sub wrap" data-testid={step ? "contract-step" : undefined}>
               {forced?.says ?? left ?? here.left}
             </span>
@@ -399,6 +400,23 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
           {forced?.stands ?? here.stands}
         </span>
       </button>
+      {closing && forced?.says ? (
+        <p class="vault-note" data-testid="contract-closing">
+          {forced.says}
+        </p>
+      ) : null}
+      {!recovery && here.held && c.state.type !== "ending" ? (
+        <>
+          {notesPending(c) ? (
+            <p class="hint vault-note" data-testid="close-waits">
+              {NOTES_UNRECEIVED}
+            </p>
+          ) : null}
+          <div class="vault-actions vault-foot">
+            <Button label="Close contract" kind="quiet" small disabled={notesPending(c)} onClick={() => setSheet("end")} testid="close-contract" />
+          </div>
+        </>
+      ) : null}
       {step ? <progress class="bar" value={openingBar(c)} max={1} aria-label="Setting up" /> : null}
       {step && !forced ? <PreparingHelp id={c.id} step={c.step} /> : null}
       {step && !forced && unwatched ? <Notice {...settingUpSays(core.kind === "web")} testid="setting-up-open" /> : null}
@@ -455,20 +473,14 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                   {c.funding ? <Copy compact label="Funding" text={c.funding} testid="contract-funding" /> : null}
                 </>
               ) : null}
-              {here.held && notesPending(c) ? (
-                <p class="hint" data-testid="close-waits">
-                  {NOTES_UNRECEIVED}
-                </p>
-              ) : null}
               <Copy compact label="Vault id" text={c.id} testid="contract-id" />
               {c.state.type === "ending" ? (
                 <p class="hint" data-testid="ended-says">
                   {endedSays(heldSat)}
                 </p>
-              ) : here.held ? (
+              ) : here.held && advanced && here.on ? (
                 <div class="vault-actions">
-                  <Button label="Close contract" kind="quiet" small disabled={notesPending(c)} onClick={() => setSheet("end")} testid="close-contract" />
-                  {advanced && here.on ? <Button label="Force close contract" kind="danger" small onClick={() => setSheet("force")} testid="force-close" /> : null}
+                  <Button label="Force close contract" kind="danger" small onClick={() => setSheet("force")} testid="force-close" />
                 </div>
               ) : null}
             </>

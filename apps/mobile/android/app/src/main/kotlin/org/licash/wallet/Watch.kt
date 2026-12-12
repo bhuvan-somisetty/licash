@@ -162,20 +162,12 @@ internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>):
     return told + disputed + capped
 }
 
-/** What a close with the hub, once signed, says comes back onchain: its reserve only if the contract holds one of hers (0: none; not known: as with one). */
-internal fun closedWithHub(reserve: ULong?): String =
-    if (reserve == 0uL) {
-        "Closed with the hub: your notes come back onchain once its transaction confirms"
-    } else {
-        "Closed with the hub: your notes and reserve come back onchain once its transaction confirms"
-    }
-
 /** What a contract closed with its hub after its notes were paid out says comes back: its reserve only if it holds one of hers (0: none; not known: as with one). */
 internal fun paidOutAndClosed(reserve: ULong?): String =
     if (reserve == 0uL) {
-        "Paid out, a contract closed with its hub: what was left of your notes is on its way back"
+        "Contract paid out and closed: what was left is on its way back onchain"
     } else {
-        "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back"
+        "Contract paid out and closed: what was left and its reserve are on their way back onchain"
     }
 
 /** What a forced close held back by its claim's fee says pays it, by its contract's reserve (0: none, her own coins; not known: as with one). */
