@@ -233,7 +233,7 @@ impl<T: Transport> Provider<T> {
             .map(|(url, key)| (url, Some(key)));
         let mut failed = Vec::new();
         for (url, key) in named.chain(learned) {
-            let answered = match self.wallet.provider_info(&url).await {
+            let answered = match self.wallet.provider_info_unkept(&url).await {
                 Ok(info) if info.address == self.wallet.address() => {
                     Err("it is this provider".to_owned())
                 }

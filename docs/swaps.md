@@ -503,7 +503,11 @@ what it pays every 5 minutes (again after 30 seconds, then twice as long
 each time, while one does not answer), and at most 2 nodes of each are
 paid through. The announced are those announced and unexpired at each
 round, at most 64: those that answered rightly before first, then the
-newest; one no longer announced is not paid through.
+newest; one no longer announced is not paid through. A peer's answer about
+itself is read up to 128 KiB (the same limit the wallet reads any
+provider's terms to); one of more is no answer, so the peer is not paid
+through. A peer's terms are held by the provider's chain routing only, not
+in its wallet's kept terms.
 A peer's node is taken on its word, unproved: a peer naming a node not its
 own has the provider pay that node's invoices through it, which it cannot
 pay, so the client's lock and the provider's to the peer are refunded once

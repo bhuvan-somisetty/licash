@@ -54,6 +54,82 @@ pub const SWAP_WINDOW: u32 = 24;
 /// (every few minutes), shorter than a provider's terms are worth trusting.
 pub const TERMS_FRESH: Duration = Duration::from_secs(10 * 60);
 
+/// The most bytes a provider's terms are read from: an answer of more is
+/// unavailable, whatever it holds, and nothing of it is kept.
+pub const TERMS_MAX_BYTES: usize = 128 * 1024;
+
+/// The most providers whose terms are kept at once: the oldest asked go.
+const TERMS_KEPT: usize = 64;
+
+/// The most bytes of terms kept at once, a provider's URL and its answer
+/// counted: the oldest asked go.
+const TERMS_KEPT_BYTES: usize = 4 * 1024 * 1024;
+
+/// The terms swap providers answered, by URL: at most [`TERMS_KEPT`] of
+/// them, and [`TERMS_KEPT_BYTES`] between them, whoever asks.
+#[derive(Default)]
+pub(crate) struct KeptTerms {
+    by_url: std::collections::HashMap<String, Kept>,
+    bytes: usize,
+}
+
+struct Kept {
+    info: swaps::Info,
+    at: web_time::Instant,
+    cost: usize,
+}
+
+impl KeptTerms {
+    /// The terms of `url` answered within `fresh`.
+    fn fresh(&self, url: &str, fresh: Duration) -> Option<swaps::Info> {
+        let kept = self.by_url.get(url).filter(|k| k.at.elapsed() < fresh)?;
+        Some(kept.info.clone())
+    }
+
+    /// Every terms answered within `fresh`.
+    fn all_fresh(&self, fresh: Duration) -> Vec<swaps::Info> {
+        (self.by_url.values())
+            .filter(|k| k.at.elapsed() < fresh)
+            .map(|k| k.info.clone())
+            .collect()
+    }
+
+    fn remove(&mut self, url: &str) {
+        if let Some(gone) = self.by_url.remove(url) {
+            self.bytes -= gone.cost;
+        }
+    }
+
+    /// Keep `info`, answered by `url` in `size` bytes, after those older
+    /// than `horizon` and, while the bounds are over, the oldest asked.
+    fn insert(&mut self, url: &str, info: swaps::Info, size: usize, horizon: Duration) {
+        self.remove(url);
+        let expired: Vec<String> = (self.by_url.iter())
+            .filter(|(_, k)| k.at.elapsed() >= horizon)
+            .map(|(url, _)| url.clone())
+            .collect();
+        for url in expired {
+            self.remove(&url);
+        }
+        let cost = url.len() + size;
+        if cost > TERMS_KEPT_BYTES {
+            return;
+        }
+        while self.by_url.len() >= TERMS_KEPT || self.bytes + cost > TERMS_KEPT_BYTES {
+            let Some(oldest) = (self.by_url.iter())
+                .min_by_key(|(_, k)| k.at)
+                .map(|(url, _)| url.clone())
+            else {
+                break;
+            };
+            self.remove(&oldest);
+        }
+        self.bytes += cost;
+        let at = web_time::Instant::now();
+        self.by_url.insert(url.to_owned(), Kept { info, at, cost });
+    }
+}
+
 /// Blocks a provider's lock leaves at least before it expires, for the
 /// wallet to claim it and the provider to follow it: a swap that leaves
 /// fewer is refused before the wallet locks anything.
@@ -836,10 +912,7 @@ impl<T: Transport> Wallet<T> {
         let fresh = self.terms_for.load(std::sync::atomic::Ordering::Relaxed);
         let fresh = Duration::from_secs(fresh);
         let kept = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
-        (kept.values())
-            .filter(|(_, at)| at.elapsed() < fresh)
-            .map(|(info, _)| info.clone())
-            .collect()
+        kept.all_fresh(fresh)
     }
 
     /// What `judge` makes of the terms of the provider at `provider`, a
@@ -859,8 +932,7 @@ impl<T: Transport> Wallet<T> {
         let fresh = Duration::from_secs(fresh);
         let kept = {
             let kept = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
-            let kept = kept.get(provider).filter(|(_, at)| at.elapsed() < fresh);
-            kept.map(|(info, _)| info.clone())
+            kept.fresh(provider, fresh)
         };
         if let Some(info) = kept {
             if let Ok(judged) = judge(&info) {
@@ -874,20 +946,44 @@ impl<T: Transport> Wallet<T> {
 
     /// The terms of the provider at `provider`, a URL as [`hub_url`] makes
     /// it, asked now: kept for quotes as answered, forgotten if it did not
-    /// answer them, so that no quote offers it until it answers again.
+    /// answer them, so that no quote offers it until it answers again. Kept
+    /// even when quotes read none ([`Wallet::keep_terms`] is zero), for an
+    /// app that asks ahead and keeps terms after: those older than
+    /// [`TERMS_FRESH`] go then, as the oldest do past 64 providers or 4 MiB.
+    /// An answer of more than [`TERMS_MAX_BYTES`] is no answer.
     pub(crate) async fn fresh_terms(&self, provider: &str) -> Result<swaps::Info, Error> {
-        let asked = self.get::<swaps::Info>(provider, swaps::SWAPS_INFO).await;
-        {
-            let mut kept = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
-            match &asked {
-                Ok(info) => kept.insert(
-                    provider.to_owned(),
-                    (info.clone(), web_time::Instant::now()),
-                ),
-                Err(_) => kept.remove(provider),
-            };
+        let asked = self.provider_terms(provider).await;
+        let mut kept = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
+        match asked {
+            Ok((info, size)) => {
+                let fresh = self.terms_for.load(std::sync::atomic::Ordering::Relaxed);
+                let horizon = match fresh {
+                    0 => TERMS_FRESH,
+                    secs => Duration::from_secs(secs),
+                };
+                kept.insert(provider, info.clone(), size, horizon);
+                Ok(info)
+            }
+            Err(e) => {
+                kept.remove(provider);
+                Err(e)
+            }
         }
-        asked
+    }
+
+    /// What the swap provider at `provider` says of itself and of the swaps
+    /// and payouts it makes, asked now and not kept: for an app that learns of providers it may never use.
+    /// Read only up to [`TERMS_MAX_BYTES`], as kept terms are.
+    pub async fn provider_info_unkept(&self, provider: &str) -> Result<swaps::Info, Error> {
+        Ok(self.provider_terms(&hub_url(provider)?).await?.0)
+    }
+
+    /// The terms of the provider at `provider` and the bytes they were
+    /// read from.
+    async fn provider_terms(&self, provider: &str) -> Result<(swaps::Info, usize), Error> {
+        let path = swaps::SWAPS_INFO;
+        self.exchange_within(provider, path, None, TERMS_MAX_BYTES)
+            .await
     }
 
     /// Ask the hub at `url`, added, what it says of itself again, and keep

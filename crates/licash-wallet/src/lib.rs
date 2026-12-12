@@ -144,7 +144,7 @@ pub use silent::{
 use store::{msat, now, sql, Owner, Store};
 pub use swaps::{
     Swap, SwapLimits, SwapQuote, SwapState, SWAP_CEILING, SWAP_ROOM, SWAP_SPARE, SWAP_WINDOW,
-    TERMS_FRESH,
+    TERMS_FRESH, TERMS_MAX_BYTES,
 };
 pub use target::Target;
 pub use txclaims::{TxClaim, TxEvidence, TxWatch};
@@ -720,8 +720,8 @@ pub struct Wallet<T> {
     advancing: Mutex<HashMap<[u8; 32], std::sync::Arc<tokio::sync::Mutex<()>>>>,
     /// Each swap provider's terms as it last answered, and when, by URL:
     /// what quotes read for as long as they are kept ([`Wallet::keep_terms`]),
-    /// in memory only.
-    terms: Mutex<HashMap<String, (licash_api::swaps::Info, web_time::Instant)>>,
+    /// in memory only, and bounded ([`swaps::KeptTerms`]).
+    terms: Mutex<swaps::KeptTerms>,
     /// How long quotes read terms kept, in seconds: 0, asked each time,
     /// unless the application keeps them.
     terms_for: std::sync::atomic::AtomicU64,
@@ -1788,11 +1788,30 @@ impl<T: Transport> Wallet<T> {
         path: &str,
         body: Option<Vec<u8>>,
     ) -> Result<A, Error> {
+        Ok(self.exchange_within(hub, path, body, usize::MAX).await?.0)
+    }
+
+    /// [`Wallet::exchange`], with the bytes of the answer: unavailable, and
+    /// not read, if it is of more than `most`.
+    async fn exchange_within<A: DeserializeOwned>(
+        &self,
+        hub: &str,
+        path: &str,
+        body: Option<Vec<u8>>,
+        most: usize,
+    ) -> Result<(A, usize), Error> {
         let response = self
             .transport
             .request(&format!("{hub}{path}"), body)
             .await
             .map_err(|reason| unavailable(hub, reason))?;
+        let size = response.body.len();
+        if size > most {
+            return Err(unavailable(
+                hub,
+                format!("{path}: an answer of {size} bytes, more than the {most} read"),
+            ));
+        }
         match answer(hub, path, &response) {
             Err(Error::Refused {
                 hub: at,
@@ -1801,7 +1820,7 @@ impl<T: Transport> Wallet<T> {
                 problem.message.push_str(&self.unlike(hub));
                 Err(Error::Refused { hub: at, problem })
             }
-            answered => answered,
+            answered => answered.map(|answered| (answered, size)),
         }
     }
 

@@ -22,7 +22,7 @@ use licash_api::{
 use licash_hub::Timing;
 use licash_lightning::fake::Fake;
 use licash_swaps::{Config, Provider, ReceiveTerms, Stage};
-use licash_wallet::{LockState, Response, Transport, Wallet};
+use licash_wallet::{LockState, Response, Transport, Wallet, TERMS_FRESH};
 use net::{Net, TIMING};
 
 const A: &str = "http://a.test";
@@ -32,6 +32,8 @@ const T: &str = "http://t.test";
 /// The provider whose node made the invoice, at B.
 const R: &str = "http://r.test";
 /// The Nostr key R answers as.
+/// A provider at a URL whose answer about itself is far too large.
+const BIG: &str = "http://big.test";
 const R_KEY: &str = "7272727272727272727272727272727272727272727272727272727272727272";
 const FEE: SpendFee = SpendFee {
     base: Msat::sats(1),
@@ -131,6 +133,11 @@ impl Transport for Routes {
                             info.nostr = Some(R_KEY.to_owned());
                         }
                         info.lightning = provider.lightning_now().await;
+                        if url.starts_with(BIG) {
+                            info.nostr = Some(R_KEY.to_owned());
+                            info.features
+                                .push("x".repeat(licash_wallet::TERMS_MAX_BYTES));
+                        }
                         Ok(serde_json::to_vec(&info).unwrap())
                     }
                     (swaps::LIGHTNING_QUOTE, Some(_))
@@ -711,4 +718,36 @@ async fn a_peer_named_stays_through_a_round_that_announces_nothing() {
     eco.t().learn_peers(&[r_announced()]);
     eco.t().learn_peers(&[]);
     assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
+}
+
+#[tokio::test]
+async fn peers_asked_are_not_kept_in_the_wallets_terms() {
+    let eco = Eco::new(None).await;
+    eco.t().wallet().keep_terms(TERMS_FRESH);
+    eco.t().learn_peers(&[r_announced()]);
+    assert!(eco.t().refresh_peers().await.is_empty());
+    assert!(eco.t().wallet().kept_providers().is_empty());
+    assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
+}
+
+#[tokio::test]
+async fn a_peer_answering_with_oversized_terms_is_not_known_or_paid_through() {
+    let eco = Eco::new(None).await;
+    let r = eco.r();
+    eco.served.lock().unwrap().insert(BIG, r);
+    eco.t().learn_peers(&[(BIG.to_owned(), R_KEY.to_owned())]);
+    let failed = eco.t().refresh_peers().await;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, BIG);
+    assert!(failed[0].1.contains("bytes"), "{failed:?}");
+    assert!(eco.t().lightning_now().await.unwrap().notes.is_empty());
+}
+
+#[tokio::test]
+async fn a_peer_named_answering_with_oversized_terms_is_not_paid_through() {
+    let eco = Eco::new(Some(BIG)).await;
+    let r = eco.r();
+    eco.served.lock().unwrap().insert(BIG, r);
+    assert_eq!(eco.t().refresh_peers().await.len(), 1);
+    assert!(eco.t().lightning_now().await.unwrap().notes.is_empty());
 }
