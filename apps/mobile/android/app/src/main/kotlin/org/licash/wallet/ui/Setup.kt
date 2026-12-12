@@ -545,7 +545,7 @@ private fun ColumnScope.Fund(
         }
         // What a deposit is seen by, and a vault opened after.
         FirstCatchUp(engine, ui)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(FUND_END_PAD))
     }
     // A wallet in use, guided because it asked: the guide hidden for good. Else left for now, Home leading back.
     val hides = leavingEnds(ui, at, hide = true)
@@ -554,6 +554,9 @@ private fun ColumnScope.Fund(
     }
     Spacer(Modifier.height(8.dp))
 }
+
+/** Room at the end of the funding page's scroll, so what an opened fold adds (the code, the address, Copy) ends clear of the footer. */
+private val FUND_END_PAD = 32.dp
 
 /** What leaving the funding at `at` is called: `hides`, if it ends the guide ([leavingEnds]). */
 internal fun leaveWords(at: FundingStage, hides: Boolean): String = when {
