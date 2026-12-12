@@ -571,8 +571,10 @@ them: once the notes exceed the threshold, `cold run` draws a wait and an
 amount, kept until a payout to the next address is recorded, and
 withdraws that amount once the wait is over. By default it waits 1 to 24
 hours and draws three quarters to 39/40 of the threshold over `--keep`
-(less where the fee limit would not fit under it), and skips the wait,
-withdrawing all but `--keep`, once more than twice the threshold is held
+(less where the fee limit would not fit under it; none, all but
+`--keep`, if `--keep` is more than half the threshold), and skips the
+wait, withdrawing all but `--keep` (the amount drawn if no hub holds
+that), once more than twice the threshold is held
 beyond what the wallet's contracts can recover. `--delay MIN-MAX` sets
 the wait in hours (`--delay 0`, none), `--amount LOW-HIGH` the amount in
 sat (`--amount all`, all but `--keep`), and `--ceiling SAT` the

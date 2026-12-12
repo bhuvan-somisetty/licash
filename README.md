@@ -14,7 +14,9 @@ to cold storage when your spending balance exceeds 1,000,000 sat, aiming
 to keep 200,000 sat before fees. Each withdrawal uses a fresh address
 and waits for an available swap within your fee limit. Turn on "Vary
 timing and amounts" and each withdrawal waits a random 1 to 24 hours and
-sends a varying amount, so it is harder to link to your paycheck.
+sends a varying amount, so it is harder to link to your paycheck. It
+still withdraws at once when more than twice the threshold sits
+unprotected.
 
 [Try the Mutinynet beta](#try-it) · [Android wallet](docs/android.md) · [Paper](paper/licash.pdf)
 

@@ -366,13 +366,15 @@ address shown in Receive.
 to the payments that caused them. Once the notes exceed the threshold, the
 wallet draws a wait of 1 to 24 hours and an amount between three quarters
 and 39/40 of the threshold over what is kept (less where the fee limit
-would not fit under it), and withdraws that amount once the wait is over,
-the fees never taking from what is kept. The plan is kept across restarts
+would not fit under it; with more than half the threshold kept, no amount
+is drawn and all but what is kept goes), and withdraws that amount once
+the wait is over, the fees never taking from what is kept. The plan is kept across restarts
 and syncs, dropped if the notes fall back to the threshold, and drawn
 anew for each withdrawal. A withdrawal can still start only on a sync, so
 a wallet that is not running withdraws later. Should more than twice the
 threshold be held beyond what contracts can recover, the wait is skipped
-and all but what is kept is withdrawn, as without the switch. Smaller
+and all but what is kept is withdrawn, as without the switch (the amount
+drawn, if no hub holds that much). Smaller
 withdrawals mean more of them, and more in fees. The page shows the
 ranges and, while one waits, the next withdrawal and its time. The ranges
 are the wallet's own; those set with `licash-wallet cold set` are kept
