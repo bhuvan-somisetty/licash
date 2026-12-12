@@ -4541,28 +4541,18 @@ mod tests {
         assert_eq!((back.amount, back.fold_height), (5_000, Some(100)));
         assert_eq!(back.folds, signed.folds);
     }
-    /// A fold signed pays her wallet her claim and her reserve, by its txid, until
-    /// a scan finds its coin: with no claim only the reserve, and none of a
-    /// contract not folded, nor of one whose fold pays nothing.
-    #[test]
-    fn a_fold_signed_pays_her_claim_and_her_reserve_by_its_txid() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = crate::testing::wallet_file(dir.path());
+    fn folding_store(dir: &std::path::Path, n: usize) -> (std::path::PathBuf, Store) {
+        let file = crate::testing::wallet_file(dir);
         let store = Store::open(&file).unwrap();
-        let ids = [[1; 32], [2; 32], [3; 32]];
-        for (n, id) in ids.iter().enumerate() {
-            let state: &[u8] = match n {
-                2 => b"of a later version",
-                _ => &crate::testing::opened().holder,
-            };
+        for i in 0..n {
             store
                 .insert(&super::super::store::New {
-                    id: *id,
+                    id: [i as u8 + 1; 32],
                     hub: "http://hub.example",
                     mock: true,
                     deposit: bitcoin::OutPoint {
                         txid: Txid::all_zeros(),
-                        vout: n as u32,
+                        vout: i as u32,
                     },
                     value: 60_000,
                     price: 23_000,
@@ -4570,33 +4560,100 @@ mod tests {
                     assert_height: 300,
                     close_height: 500,
                     since: 0,
-                    state,
+                    state: &crate::testing::opened().holder,
                 })
                 .unwrap();
         }
-        let claimed = Txid::from_byte_array([7; 32]);
-        let unclaimed = Txid::from_byte_array([8; 32]);
-        let nothing = Txid::from_byte_array([9; 32]);
-        let owed = || super::super::fold_returns(&file, &store.list().unwrap()).unwrap();
-        assert!(owed().is_empty());
+        (file, store)
+    }
+    fn start_folding(store: &Store, id: &[u8; 32]) {
+        let state = State {
+            amount: 5_000,
+            ..State::default()
+        };
         store
-            .start_recovery(
-                &ids[0],
-                FORMAT,
-                Stage::Folding.as_str(),
-                &State {
-                    amount: 5_000,
-                    ..State::default()
-                }
-                .encode(),
-            )
+            .start_recovery(id, FORMAT, Stage::Folding.as_str(), &state.encode())
             .unwrap();
-        fold_signing(&store, &ids[0], &claimed).unwrap();
-        store.fold(&ids[1], &unclaimed).unwrap();
-        store.fold(&ids[2], &nothing).unwrap();
-        let mut got = owed();
-        got.sort();
-        assert_eq!(got, vec![(claimed, 25_000), (unclaimed, 20_000)]);
+    }
+    fn fold_tx(n: u32) -> Transaction {
+        Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::from_consensus(n),
+            input: vec![],
+            output: vec![],
+        }
+    }
+    /// A fold marked signing, whose signature never came, pays her nothing, nor
+    /// does one folded with no claim, which keeps no signed transaction.
+    #[test]
+    fn a_fold_never_signed_by_the_hub_is_not_returning() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, store) = folding_store(dir.path(), 2);
+        let ids = [[1; 32], [2; 32]];
+        let owed = || super::super::fold_returns(&file, &store.list().unwrap()).unwrap();
+        start_folding(&store, &ids[0]);
+        fold_signing(&store, &ids[0], &Txid::from_byte_array([7; 32])).unwrap();
+        store
+            .fold(&ids[1], &Txid::from_byte_array([8; 32]))
+            .unwrap();
+        assert!(owed().is_empty());
+    }
+    /// A fold the hub signed pays her wallet her claim and her reserve once, by
+    /// its txid, and none of a contract folded by another transaction.
+    #[test]
+    fn a_fold_signed_pays_her_claim_and_her_reserve_once_by_its_txid() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, store) = folding_store(dir.path(), 2);
+        let ids = [[1; 32], [2; 32]];
+        let owed = || super::super::fold_returns(&file, &store.list().unwrap()).unwrap();
+        let fold = fold_tx(1);
+        start_folding(&store, &ids[0]);
+        fold_signing(&store, &ids[0], &fold.compute_txid()).unwrap();
+        fold_signed(&store, &ids[0], &fold).unwrap();
+        fold_signed(&store, &ids[0], &fold).unwrap();
+        assert_eq!(owed(), vec![(fold.compute_txid(), 25_000)]);
+        start_folding(&store, &ids[1]);
+        fold_signing(&store, &ids[1], &Txid::from_byte_array([9; 32])).unwrap();
+        fold_signed(&store, &ids[1], &fold).unwrap();
+        assert_eq!(owed(), vec![(fold.compute_txid(), 25_000)]);
+    }
+    /// A recovery that moved on to claim the notes on another path has no
+    /// fold coming.
+    #[test]
+    fn a_recovery_that_moved_on_from_its_fold_is_not_returning() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, store) = folding_store(dir.path(), 1);
+        let id = [1; 32];
+        let fold = fold_tx(1);
+        start_folding(&store, &id);
+        fold_signing(&store, &id, &fold.compute_txid()).unwrap();
+        fold_signed(&store, &id, &fold).unwrap();
+        let owed = || super::super::fold_returns(&file, &store.list().unwrap()).unwrap();
+        assert_eq!(owed().len(), 1);
+        for stage in [Stage::Claimed, Stage::Lost] {
+            let row = store.recovery(&id).unwrap().unwrap();
+            assert!(store
+                .save_recovery(
+                    &id,
+                    (&row.stage, &row.state),
+                    stage.as_str(),
+                    true,
+                    &row.state
+                )
+                .unwrap());
+            assert!(owed().is_empty(), "{stage:?}");
+            let row = store.recovery(&id).unwrap().unwrap();
+            store
+                .save_recovery(
+                    &id,
+                    (&row.stage, &row.state),
+                    Stage::Folding.as_str(),
+                    true,
+                    &row.state,
+                )
+                .unwrap();
+            assert_eq!(owed().len(), 1);
+        }
     }
     #[test]
     fn a_publication_fee_allowed_is_written_only_once_set() {

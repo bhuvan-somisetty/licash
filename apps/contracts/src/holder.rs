@@ -649,10 +649,12 @@ pub fn reserved(
 
 /// What each fold of `contracts` of `wallet_file` pays her wallet, in sat, by
 /// the fold's txid: her claim (the notes it retired) and her reserve, whatever
-/// the fee, which the hub pays. Of the contracts whose fold is signed, which
-/// [`Contract::over`] counts as closed and [`reserved`] stops holding: the
-/// money is hers on Bitcoin from then on, though no coin of it is seen until a
-/// scan finds the fold. None of a fold that pays her nothing.
+/// the fee, which the hub pays. Of the contracts whose fold the hub signed,
+/// which her recovery keeps ([`recovery::Recovery::fold`], the txid the
+/// contract was folded by) while it still folds or is done: a fold only begun,
+/// whose signature never came, pays nothing, nor does a close that moved on.
+/// The money is hers on Bitcoin from then on, though no coin of it is seen
+/// until a scan finds the fold. None of a fold that pays her nothing.
 pub fn fold_returns(
     wallet_file: &Path,
     contracts: &[Contract],
@@ -664,20 +666,26 @@ pub fn fold_returns(
     if folded.is_empty() {
         return Ok(Vec::new());
     }
-    let owned: Vec<Contract> = folded.iter().map(|(c, _)| (*c).clone()).collect();
-    let reserves = reserves(wallet_file, &owned)?;
-    let claims: HashMap<[u8; 32], u64> = recovery::recoveries(wallet_file)?
+    let signed: HashMap<[u8; 32], (bitcoin::Txid, u64)> = recovery::recoveries(wallet_file)?
         .into_iter()
         .filter(|r| {
             r.irrevocable && matches!(r.stage, recovery::Stage::Folding | recovery::Stage::Done)
         })
-        .map(|r| (r.id, r.claimed))
+        .filter_map(|r| r.fold.map(|txid| (r.id, (txid, r.claimed))))
         .collect();
-    Ok(folded
-        .into_iter()
-        .map(|(c, txid)| {
-            let claim = claims.get(&c.id).copied().unwrap_or(0);
-            (txid, claim + reserves.get(&c.id).copied().unwrap_or(0))
+    let owned: Vec<Contract> = (folded.iter())
+        .filter(|(c, txid)| signed.get(&c.id).is_some_and(|(fold, _)| fold == txid))
+        .map(|(c, _)| (*c).clone())
+        .collect();
+    if owned.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reserves = reserves(wallet_file, &owned)?;
+    Ok(owned
+        .iter()
+        .filter_map(|c| {
+            let (txid, claim) = signed.get(&c.id).copied()?;
+            Some((txid, claim + reserves.get(&c.id).copied().unwrap_or(0)))
         })
         .filter(|(_, sat)| *sat > 0)
         .collect())
