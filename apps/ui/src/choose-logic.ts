@@ -8,7 +8,7 @@
 
 import { sat } from "./format";
 import { FIXED_PART } from "./send-logic";
-import { coverAfter, type HubCover } from "./vault-logic";
+import { SETUP_TAKES, coverAfter, type HubCover } from "./vault-logic";
 import type { ContractFee, ContractFit, ContractQuote, ContractRange, DepositCoin } from "./types";
 
 // ---- The core's pricing, asked ----
@@ -332,8 +332,7 @@ export const exitWarning = (blocks: number, blockSecs: number): string | null =>
 export const EXIT_MEANS =
   "Should the hub stop answering, your wallet claims your money onchain. Each hub chooses how long it gets to respond and prove its side: longer suits a hub that may be down a while, shorter brings your money back sooner. This is the most it can take, counted from your claim.";
 export const MOCK = "This contract is a test one: it protects nothing.";
-/** How long opening a contract is said to take before its own pace says more: the core's first estimate, `FIRST_GUESS` (Protect.kt `SETUP_TAKES`). */
-export const SETUP_TAKES = "About 15 min";
+export { SETUP_TAKES };
 
 /** `bytes` in megabytes, to a tenth below 10: `0.4 MB`, `12 MB` (Words.kt `megabytes`). */
 const megabytes = (bytes: number): string => {

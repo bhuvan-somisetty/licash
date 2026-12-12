@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { birthdayHint, birthdayOk } from "../src/backup-says";
 import { behindBitcoin } from "../src/home-logic";
-import { quietStep } from "../src/vault-logic";
+import { CHECKING, fundSays, fundTitle, quietStep, stageSays } from "../src/vault-logic";
 import { stepWords } from "../src/vaults";
 import type { Connection, Scan } from "../src/types";
 
@@ -38,6 +38,36 @@ describe("the setup card checks for payments while the wallet is behind (Funding
     expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 1, scan: scan(901, 900) })).toBe(false);
     expect(behindBitcoin({ connections: bitcoin("trying"), hubs: 1, scan: scan(901, 900) })).toBe(true);
     expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 0, scan: null })).toBe(false);
+  });
+});
+
+describe("the first funding's page (Funding.kt stageSays, fundTitle, fundSays)", () => {
+  test("a test network sends test bitcoin, with no exchange", () => {
+    expect(stageSays("waiting", 0)).toBe("Send bitcoin to this address, from any wallet or exchange.");
+    expect(stageSays("waiting", 0, true)).toBe("Send test bitcoin to this address.");
+  });
+  test("a block's time is the network's own", () => {
+    expect(stageSays("seen", 50_000)).toBe("50,000 sat on its way. One block is enough, about 10 min.");
+    expect(stageSays("seen", 50_000, true, 30)).toBe("50,000 sat on its way. One block is enough, about 30 sec.");
+  });
+  test("opening says the core's first estimate", () => {
+    expect(stageSays("opening", 0)).toBe("This takes about 15 min. You can leave the app.");
+    expect(stageSays("opening", 0)).not.toContain("few minutes");
+  });
+  test("behind with nothing seen, it checks for payments as Home's card does", () => {
+    const titles = { waiting: "Waiting", seen: "Seen", in_block: "In a block", opening: "Opening contract", ready: "Ready" } as const;
+    expect(fundTitle("waiting", true, titles)).toBe(CHECKING);
+    expect(fundTitle("waiting", true, titles)).toBe(stepWords({ type: "fund", behind: true }).title);
+    expect(fundSays("waiting", 0, true, false, 600)).toBe(stepWords({ type: "fund", behind: true }).line);
+    expect(fundTitle("waiting", false, titles)).toBe("Fund your contract");
+    expect(fundTitle("seen", true, titles)).toBe("Seen");
+    expect(fundSays("seen", 1, true, false, 600)).toBe(stageSays("seen", 1));
+  });
+  test("the words are Android's", async () => {
+    const kotlin = await Bun.file(`${ANDROID}/Funding.kt`).text();
+    for (const words of ["Send test bitcoin to this address.", "Send bitcoin to this address, from any wallet or exchange.", "Fund your contract", "Checking for payments"]) {
+      expect(kotlin).toContain(`"${words}"`);
+    }
   });
 });
 

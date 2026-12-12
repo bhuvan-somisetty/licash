@@ -621,21 +621,41 @@ export function markOf(step: FundingStage, at: FundingStage): "done" | "now" | "
   return step === "in_block" || step === "ready" ? "done" : "now";
 }
 
-/** What a stage says under its title, `coming` sat on their way. */
-export function stageSays(stage: FundingStage, coming: number): string {
+/** How long opening a contract is said to take before its own pace says more: the core's first estimate, `FIRST_GUESS` (Protect.kt `SETUP_TAKES`). */
+export const SETUP_TAKES = "About 15 min";
+
+/**
+ * What a stage says under its title, `coming` sat on their way (Funding.kt
+ * `stageSays`). On a `test` network bitcoin is test bitcoin, sent from no
+ * exchange; `blockSecs` is what a block takes there.
+ */
+export function stageSays(stage: FundingStage, coming: number, test = false, blockSecs = 600): string {
   return {
-    waiting: "Send bitcoin to this address, from any wallet or exchange.",
-    seen: `${sat(coming)} on its way. One block is enough, about 10 minutes.`,
+    waiting: test ? "Send test bitcoin to this address." : "Send bitcoin to this address, from any wallet or exchange.",
+    seen: `${sat(coming)} on its way. One block is enough, about ${blocksSpan(1, blockSecs)}.`,
     in_block: "Your bitcoin is here. Open your contract to use it in Licash.",
-    opening: "This takes a few minutes. You can leave the app.",
+    opening: `This takes ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. You can leave the app.`,
     ready: "Protected. Pay and receive in a tap.",
   }[stage];
 }
+
+/** What the first funding's page is titled at `at`: checking for payments while `behind` Bitcoin with nothing seen (Funding.kt `fundTitle`). */
+export function fundTitle(at: FundingStage, behind: boolean, titles: Record<FundingStage, string>): string {
+  if (at !== "waiting") return titles[at];
+  return behind ? CHECKING : "Fund your contract";
+}
+
+/** What the first funding's page says under its title: `stageSays`, but `ALREADY_SENT` while checking for payments (Funding.kt `fundSays`). */
+export const fundSays = (at: FundingStage, coming: number, behind: boolean, test: boolean, blockSecs: number): string =>
+  at === "waiting" && behind ? ALREADY_SENT : stageSays(at, coming, test, blockSecs);
 
 // ---- Home's next step ----
 
 /** Said on Home's card while the wallet is behind Bitcoin with nothing seen yet (Funding.kt `ALREADY_SENT`). */
 export const ALREADY_SENT = "Already sent bitcoin? No need to send it again.";
+
+/** What Home's card and the first funding's page are titled while the wallet is behind Bitcoin with nothing seen yet (Funding.kt `CHECKING`). */
+export const CHECKING = "Checking for payments";
 
 export const RENEW_BLOCKS = 2016;
 

@@ -76,7 +76,6 @@ import {
   openingBar,
   stepNumber,
   contractTimeLeft,
-  stageSays,
   stepDetail,
   stepTitle,
   suggestProtecting,
@@ -84,6 +83,9 @@ import {
   quietStep,
   vaultStep,
   ALREADY_SENT,
+  CHECKING,
+  fundSays,
+  fundTitle,
   type FundingStage,
   type Next,
 } from "./vault-logic";
@@ -175,7 +177,7 @@ export function useVaultStep(): Next | null {
 export function stepWords(next: Next): { title: string; line: string; action: string } {
   switch (next.type) {
     case "fund":
-      if (next.behind && !next.coming) return { title: "Checking for payments", line: ALREADY_SENT, action: "Show address" };
+      if (next.behind && !next.coming) return { title: CHECKING, line: ALREADY_SENT, action: "Show address" };
       // Where the funding stands, as Android's setup card says it (Funding.kt `setupWords`): the stages a card with nothing held yet can be at.
       return { title: "Set up your contract", line: next.coming ? "Your bitcoin is on its way." : "Send bitcoin to open it. It protects what you hold.", action: "Continue" };
     case "confirm":
@@ -1025,6 +1027,7 @@ function Fund(props: { hint: string | null }) {
   const deposit = FIRST_DEPOSIT;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
   const at: FundingStage = fundingStage(contracts ?? [], balance, coming, false);
+  const behind = behindBitcoin({ connections: state?.connections ?? [], hubs: hubCount, scan: state?.scan ?? null });
   // Felt when the funding moves on to seeing the bitcoin, opening the vault, and ready (Setup.kt), not at the first look.
   const was = useRef<FundingStage | null>(null);
   useEffect(() => {
@@ -1080,8 +1083,8 @@ function Fund(props: { hint: string | null }) {
         <Info title="Contract" text={VAULT_MEANS} />
       </TopBar>
       <div class="fund-head">
-        <h1 data-testid="funding-title">{at === "waiting" ? "Fund your contract" : STAGE_TITLES[at]}</h1>
-        <p class="fund-says">{stageSays(at, coming)}</p>
+        <h1 data-testid="funding-title">{fundTitle(at, behind, STAGE_TITLES)}</h1>
+        <p class="fund-says">{fundSays(at, coming, behind, !!state?.network && state.network !== "bitcoin", blockSeconds(state?.network ?? null))}</p>
         {props.hint ? <p class="fund-hint" data-testid="setup-hint">{props.hint}</p> : null}
       </div>
       {at === "waiting" ? (

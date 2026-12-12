@@ -77,14 +77,38 @@ internal fun markOf(step: FundingStage, at: FundingStage): Mark = when {
     else -> Mark.NOW
 }
 
-/** What `stage` says under its title, once at it: `coming`, the sat on their way. */
-internal fun stageSays(stage: FundingStage, coming: ULong): String = when (stage) {
-    FundingStage.WAITING -> "Send bitcoin to this address, from any wallet or exchange."
-    FundingStage.SEEN -> "${sat(coming)} on its way. One block is enough, about 10 minutes."
+/**
+ * What `stage` says under its title, once at it: `coming`, the sat on their
+ * way. On a `test` network bitcoin is test bitcoin, sent from no exchange;
+ * `blockSecs` is what a block takes there.
+ */
+internal fun stageSays(
+    stage: FundingStage,
+    coming: ULong,
+    test: Boolean = false,
+    blockSecs: UInt = BITCOIN_BLOCK_SECONDS,
+): String = when (stage) {
+    FundingStage.WAITING ->
+        if (test) "Send test bitcoin to this address." else "Send bitcoin to this address, from any wallet or exchange."
+    FundingStage.SEEN -> "${sat(coming)} on its way. One block is enough, about ${span(1, blockSecs)}."
     FundingStage.IN_BLOCK -> "Your bitcoin is here. Open your contract to use it in Licash."
-    FundingStage.OPENING -> "This takes a few minutes. You can leave the app."
+    FundingStage.OPENING -> "This takes ${opensIn()}. You can leave the app."
     FundingStage.READY -> "Protected. Pay and receive in a tap."
 }
+
+/** How long opening a contract takes, mid-sentence: `about 15 min`. */
+private fun opensIn(): String = SETUP_TAKES.replaceFirstChar { it.lowercase() }
+
+/** What the first funding's page is titled at `at`: checking for payments while `behind` Bitcoin with nothing seen. */
+internal fun fundTitle(at: FundingStage, behind: Boolean): String = when {
+    at == FundingStage.WAITING && behind -> CHECKING
+    at == FundingStage.WAITING -> "Fund your contract"
+    else -> at.title
+}
+
+/** What the first funding's page says under its title: [stageSays], but [ALREADY_SENT] while checking for payments. */
+internal fun fundSays(at: FundingStage, coming: ULong, behind: Boolean, test: Boolean, blockSecs: UInt): String =
+    if (at == FundingStage.WAITING && behind) ALREADY_SENT else stageSays(at, coming, test, blockSecs)
 
 /**
  * What a first deposit is asked to be, at least, in sat: one figure, the
@@ -148,20 +172,23 @@ internal const val NO_VAULT_YET = "No contract fits it yet. Send more, or see it
 /** Said on Home's card while the wallet is behind Bitcoin with nothing seen yet: a payment already sent may not show before it catches up. */
 internal const val ALREADY_SENT = "Already sent bitcoin? No need to send it again."
 
+/** What Home's card and the first funding's page are titled while the wallet is behind Bitcoin with nothing seen yet. */
+internal const val CHECKING = "Checking for payments"
+
 /**
  * Home's card back to the guide, the funding at `at`. While `behind` Bitcoin
  * and nothing is seen yet, it checks for payments rather than inviting one
  * again, its button still going to the address.
  */
 internal fun setupWords(at: FundingStage, behind: Boolean = false): StepWords {
-    if (behind && at == FundingStage.WAITING) return StepWords("Checking for payments", ALREADY_SENT, "Show address")
+    if (behind && at == FundingStage.WAITING) return StepWords(CHECKING, ALREADY_SENT, "Show address")
     return StepWords(
         if (at == FundingStage.OPENING) "Opening your contract" else "Set up your contract",
         when (at) {
             FundingStage.WAITING -> "Send bitcoin to open it. It protects what you hold."
             FundingStage.SEEN -> "Your bitcoin is on its way."
             FundingStage.IN_BLOCK -> "Your bitcoin arrived. Open your contract."
-            FundingStage.OPENING -> "A few minutes. You can leave the app."
+            FundingStage.OPENING -> "$SETUP_TAKES. You can leave the app."
             FundingStage.READY -> "Your contract is ready."
         },
         // While it opens there is nothing to do: the card is the way to its progress, with no button.

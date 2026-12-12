@@ -52,10 +52,12 @@ import kotlinx.coroutines.launch
 import org.licash.core.Activity
 import org.licash.core.Contract
 import org.licash.core.Kind
+import org.licash.core.Network
 import org.licash.core.OpeningStep
 import org.licash.wallet.Engine
 import org.licash.wallet.HUB_NO_ROOM
 import org.licash.wallet.Ui
+import org.licash.wallet.behind
 import org.licash.wallet.sat
 import org.licash.wallet.MSAT_PER_SAT
 
@@ -387,6 +389,7 @@ private fun ColumnScope.Fund(
         }
     }
     val vault = guidedVault(ui, ui.guideSince)
+    val behind = behind(ui)
     // Coins on their way: whole sat, as on Bitcoin.
     val coming = ui.incoming.sumOf { it.amountMsat } / MSAT_PER_SAT
     // The one a vault takes whole: else there is none to open yet.
@@ -397,12 +400,12 @@ private fun ColumnScope.Fund(
     ) {
         Spacer(Modifier.height(16.dp))
         Text(
-            if (at == FundingStage.WAITING) "Fund your contract" else at.title,
+            fundTitle(at, behind),
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.testTag("funding-title"),
         )
         Text(
-            stageSays(at, coming),
+            fundSays(at, coming, behind, ui.network != Network.BITCOIN, LocalBlockSeconds.current),
             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,

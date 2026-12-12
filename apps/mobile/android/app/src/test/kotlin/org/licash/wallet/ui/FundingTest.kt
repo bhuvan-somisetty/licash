@@ -66,8 +66,37 @@ class FundingTest {
         assertEquals(FundingStage.OPENING, stage(fresh.copy(balance = balance(onchain = 50_000uL), opening = "https://hub.example")))
         assertEquals(listOf("Waiting", "Seen", "In a block", "Opening contract", "Ready"), FundingStage.entries.map { it.title })
         // One block is all a deposit is said to need: how deep it is, under its details.
-        assertEquals("50,000 sat on its way. One block is enough, about 10 minutes.", stageSays(FundingStage.SEEN, 50_000uL))
+        assertEquals("50,000 sat on its way. One block is enough, about 10 min.", stageSays(FundingStage.SEEN, 50_000uL))
         assertFalse(FundingStage.entries.any { stageSays(it, 1uL).contains("confirmation", ignoreCase = true) })
+    }
+
+    @Test
+    fun the_guide_speaks_of_test_bitcoin_and_a_blocks_own_time_on_a_test_network() {
+        assertEquals("Send bitcoin to this address, from any wallet or exchange.", stageSays(FundingStage.WAITING, 0uL))
+        val test = stageSays(FundingStage.WAITING, 0uL, test = true)
+        assertEquals("Send test bitcoin to this address.", test)
+        assertFalse(test.contains("exchange"))
+        assertEquals(
+            "50,000 sat on its way. One block is enough, about 30 sec.",
+            stageSays(FundingStage.SEEN, 50_000uL, test = true, blockSecs = 30u),
+        )
+        assertEquals("This takes about 15 min. You can leave the app.", stageSays(FundingStage.OPENING, 0uL))
+        assertEquals("About 15 min. You can leave the app.", setupWords(FundingStage.OPENING).line)
+        assertFalse(FundingStage.entries.any { stageSays(it, 1uL, test = true).contains("few minutes") })
+    }
+
+    @Test
+    fun the_funding_page_checks_for_payments_while_behind_as_home_does() {
+        val sent = fundSays(FundingStage.WAITING, 0uL, behind = true, test = false, blockSecs = 600u)
+        assertEquals(CHECKING, fundTitle(FundingStage.WAITING, behind = true))
+        assertEquals(setupWords(FundingStage.WAITING, behind = true).title, fundTitle(FundingStage.WAITING, behind = true))
+        assertEquals(setupWords(FundingStage.WAITING, behind = true).line, sent)
+        assertEquals("Fund your contract", fundTitle(FundingStage.WAITING, behind = false))
+        assertEquals("Send test bitcoin to this address.", fundSays(FundingStage.WAITING, 0uL, behind = false, test = true, blockSecs = 600u))
+        for (at in FundingStage.entries - FundingStage.WAITING) {
+            assertEquals("$at", at.title, fundTitle(at, behind = true))
+            assertEquals("$at", stageSays(at, 1uL), fundSays(at, 1uL, behind = true, test = false, blockSecs = 600u))
+        }
     }
 
     @Test
