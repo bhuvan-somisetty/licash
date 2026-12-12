@@ -1727,14 +1727,16 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "visited" false () => licash_mobile::holdings::visited(w()?.as_ref()).map_err(Failure::from)?;
         "notes" false () => licash_mobile::holdings::notes(w()?.as_ref()).map_err(Failure::from)?;
         "cold" false () => cold::show(w()?.as_ref())?;
-        "set_cold" true (key: String, script: Option<String>, threshold: u64, keep: u64, max_fee_percent: f64, birthday: Option<u32>) => {
+        "set_cold" true (key: String, script: Option<String>, threshold: u64, keep: u64, max_fee_percent: f64, birthday: Option<u32>, privacy: Option<bool>) => {
             // Looked for from where the chain stands, unless a block is named.
             let birthday = match birthday {
                 Some(block) => block,
                 None => licash_wallet::Blocks::height(&chain_source()?).await.map_err(Failure::unavailable)?,
             };
-            let rules = licash_wallet::ColdRules { threshold, keep, max_fee_percent };
-            cold::set(w()?.as_ref(), &key, script, rules, birthday)?
+            let wallet = w()?;
+            let rules = licash_mobile::cold::rules_of(wallet.as_ref(), threshold, keep, max_fee_percent, privacy.unwrap_or(false))
+                .map_err(Failure::from)?;
+            cold::set(wallet.as_ref(), &key, script, rules, birthday)?
         };
         "clear_cold" true () => cold::clear(w()?.as_ref())?;
         "run_cold" true () => cold::run(w()?.as_ref(), &chain_source()?, &providers()).await?;

@@ -3206,6 +3206,8 @@ fn cold_storage_is_set_shown_looked_for_and_cleared() {
         "{shown}"
     );
     assert_eq!(shown["scanned"], serde_json::Value::Null);
+    assert_eq!(shown["privacy"], serde_json::Value::Null);
+    assert_eq!(shown["plan"], serde_json::Value::Null);
     let looked = json(&alice, &["cold", "--chain", &chain, "show"]);
     assert_eq!(looked["scanned"], hub.height());
     assert_eq!(
@@ -3217,6 +3219,81 @@ fn cold_storage_is_set_shown_looked_for_and_cleared() {
     assert_eq!(ran["withdrawn"], serde_json::Value::Null);
     ok(wallet(&alice, &["cold", "clear"], None));
     failed(wallet(&alice, &["cold", "show"], None), 1, "cold set");
+}
+
+/// Cold storage with privacy: suggested values, or those given; a range
+/// that is not one is refused.
+#[test]
+fn cold_storage_privacy_is_suggested_or_given() {
+    use bitcoin::bip32::{Xpriv, Xpub};
+    let hub = Server::with_tweaks(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", Some(&hub));
+    let secp = bitcoin::secp256k1::Secp256k1::new();
+    let master = Xpriv::new_master(bitcoin::NetworkKind::Test, &[0xc0; 32]).unwrap();
+    let tpub = Xpub::from_priv(&secp, &master).to_string();
+    let set = |extra: &[&str]| {
+        let mut args = vec![
+            "cold",
+            "set",
+            &tpub,
+            "--threshold",
+            "100000",
+            "--keep",
+            "10000",
+            "--max-fee-percent",
+            "2",
+            "--birthday",
+            "0",
+            "--script",
+            "tr",
+        ];
+        args.extend(extra);
+        args.into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    let run = |extra: &[&str]| {
+        let args = set(extra);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        json(&alice, &args)
+    };
+    let suggested = run(&["--privacy"]);
+    assert_eq!(
+        suggested["privacy"],
+        serde_json::json!({
+            "min_delay_secs": 3_600, "max_delay_secs": 86_400,
+            "min_amount": 67_500, "max_amount": 87_750, "ceiling": 200_000,
+        })
+    );
+    assert_eq!(suggested["plan"], serde_json::Value::Null);
+    let given = run(&["--privacy", "--delay", "2-6", "--amount", "all"]);
+    assert_eq!(
+        given["privacy"],
+        serde_json::json!({
+            "min_delay_secs": 7_200, "max_delay_secs": 21_600,
+            "min_amount": null, "max_amount": null, "ceiling": 200_000,
+        })
+    );
+    let amount = run(&["--amount", "50000-80000", "--ceiling", "300000"]);
+    assert_eq!(amount["privacy"]["min_amount"], 50_000);
+    assert_eq!(amount["privacy"]["max_delay_secs"], 86_400);
+    assert_eq!(amount["privacy"]["ceiling"], 300_000);
+    let none = run(&["--delay", "0"]);
+    assert_eq!(none["privacy"]["min_delay_secs"], serde_json::Value::Null);
+    assert_eq!(run(&[])["privacy"], serde_json::Value::Null);
+    let text = |extra: &[&str]| {
+        let args = set(extra);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        wallet(&alice, &args, None)
+    };
+    for (extra, why) in [
+        (&["--amount", "5"][..], "--amount"),
+        (&["--amount", "9-3"], "its low end at most its high"),
+        (&["--delay", "6-2"], "shortest wait"),
+        (&["--delay", "0", "--amount", "all"], "a wait or an amount"),
+        (&["--amount", "50000-95000"], "fit under the threshold"),
+    ] {
+        failed(text(extra), 1, why);
+    }
 }
 
 /// The coins listed with a chain to read are looked for first: no scan

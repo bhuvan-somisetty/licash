@@ -1156,8 +1156,17 @@ impl Host {
                 threshold: u64,
                 keep: u64,
                 max_fee_percent: f64,
-                birthday: Option<u32>
-            ) => w.set_cold(key, script, threshold, keep, max_fee_percent, birthday);
+                birthday: Option<u32>,
+                privacy: Option<bool>
+            ) => w.set_cold(
+                key,
+                script,
+                threshold,
+                keep,
+                max_fee_percent,
+                birthday,
+                privacy.unwrap_or(false)
+            );
             "clear_cold" true () => w.clear_cold();
             "run_cold" true () => chain().and_then(|c| w.run_cold(c));
             "pairing_code" false () => w.pairing_code();

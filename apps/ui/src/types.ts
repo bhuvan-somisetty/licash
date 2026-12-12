@@ -794,6 +794,21 @@ export interface ContractExit {
 
 // ---- Cold storage ----
 
+/** How withdrawals to cold storage vary, in sat and seconds: null bounds are open. `ceiling` is what may sit unprotected before waiting is skipped. */
+export interface ColdPrivacySettings {
+  min_delay_secs: number | null;
+  max_delay_secs: number | null;
+  min_amount: number | null;
+  max_amount: number | null;
+  ceiling: number;
+}
+
+/** The next withdrawal drawn: when (unix seconds) and how much, null for all but what is kept. */
+export interface ColdPlanned {
+  due_at: number;
+  amount: number | null;
+}
+
 export interface ColdStorage {
   key: string;
   script: string;
@@ -806,6 +821,8 @@ export interface ColdStorage {
   coins: number;
   next: string;
   pending: string | null;
+  privacy: ColdPrivacySettings | null;
+  plan: ColdPlanned | null;
 }
 
 // ---- Backups: files go in and out as base64, never as paths ----

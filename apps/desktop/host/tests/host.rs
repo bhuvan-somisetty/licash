@@ -735,6 +735,14 @@ fn cold_storage_is_set_and_cleared() {
     let set = call(&host, "set_cold", args(&tpub));
     assert!(set["next"].as_str().unwrap().starts_with("bcrt1p"), "{set}");
     assert_eq!(call(&host, "cold", Value::Null)["key"], tpub.as_str());
+    assert!(set["privacy"].is_null(), "{set}");
+    let mut private = args(&tpub);
+    private["privacy"] = json!(true);
+    let set = call(&host, "set_cold", private);
+    assert_eq!(set["privacy"]["min_delay_secs"], 3_600, "{set}");
+    assert_eq!(set["privacy"]["max_delay_secs"], 86_400, "{set}");
+    assert_eq!(set["privacy"]["ceiling"], 100_000, "{set}");
+    assert!(set["plan"].is_null(), "{set}");
     call(&host, "clear_cold", Value::Null);
     assert!(call(&host, "cold", Value::Null).is_null());
 }

@@ -411,7 +411,7 @@ fn more() -> String {
         &host,
         "set_cold",
         json!({"key": tpub, "script": "tr", "threshold": 50_000, "keep": 0,
-               "max_fee_percent": 1.0, "birthday": 1}),
+               "max_fee_percent": 1.0, "birthday": 1, "privacy": true}),
     );
     let mut add = |name: &str, ty: &str, value: Value| out += &constant(name, ty, value);
     // Everyday.

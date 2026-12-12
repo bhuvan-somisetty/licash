@@ -893,6 +893,14 @@ export const cold: ColdStorage = {
   "max_fee_percent": 1.0,
   "next": "bcrt1pmkmsmhwdsyecs637gz3ncutymgrdtu48uyg0s04wvtfnwfns7k0shz0lur",
   "pending": null,
+  "plan": null,
+  "privacy": {
+    "ceiling": 100000,
+    "max_amount": 48750,
+    "max_delay_secs": 86400,
+    "min_amount": 37500,
+    "min_delay_secs": 3600
+  },
   "scanned": null,
   "script": "tr",
   "threshold": 50000

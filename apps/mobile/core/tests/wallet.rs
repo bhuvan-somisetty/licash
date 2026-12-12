@@ -756,12 +756,22 @@ fn a_phone_counts_what_cold_storage_holds_and_withdraws_to_a_new_address() {
     let tpub = Xpub::from_priv(&secp, &master).to_string();
     assert_eq!(alice.cold().unwrap(), None);
     assert!(
-        invalid(alice.set_cold(tpub.clone(), None, 50_000, 0, 1.0, None)).contains("wpkh or tr")
+        invalid(alice.set_cold(tpub.clone(), None, 50_000, 0, 1.0, None, false))
+            .contains("wpkh or tr")
     );
     let birthday = net.height();
     let cold = alice
-        .set_cold(tpub, Some("tr".into()), 50_000, 0, 1.0, Some(birthday))
+        .set_cold(
+            tpub,
+            Some("tr".into()),
+            50_000,
+            0,
+            1.0,
+            Some(birthday),
+            false,
+        )
         .unwrap();
+    assert_eq!((&cold.privacy, &cold.plan), (&None, &None));
     assert!(cold.next.starts_with("bcrt1p"), "{}", cold.next);
     let payment = net.pay_plain(&cold.next, 4_000, 1);
     net.mine(1, vec![payment]);
@@ -793,6 +803,81 @@ fn a_phone_counts_what_cold_storage_holds_and_withdraws_to_a_new_address() {
     alice.clear_cold().unwrap();
     assert_eq!(alice.cold().unwrap(), None);
     assert_eq!(alice.run_cold(light).unwrap(), None);
+}
+
+/// Privacy is suggested for the rules when asked, kept when asked again
+/// for the same rules (a range the command line set survives an edit in
+/// the app), replaced when they change and cleared when not asked.
+#[test]
+fn cold_storage_privacy_is_suggested_kept_and_cleared() {
+    use bitcoin::bip32::{Xpriv, Xpub};
+    use licash_wallet::{ColdPrivacy, ColdRules, ColdScript};
+    let net = Net::new(true);
+    let alice = net.wallet("alice", net.height());
+    let master = Xpriv::new_master(bitcoin::NetworkKind::Test, &[0xc0; 32]).unwrap();
+    let tpub = Xpub::from_priv(&bitcoin::secp256k1::Secp256k1::new(), &master).to_string();
+    let set = |threshold: u64, privacy: bool| {
+        alice
+            .set_cold(
+                tpub.clone(),
+                Some("tr".into()),
+                threshold,
+                10_000,
+                2.0,
+                Some(1),
+                privacy,
+            )
+            .unwrap()
+    };
+    let suggested = licash_mobile::cold::ColdPrivacySettings {
+        min_delay_secs: Some(3_600),
+        max_delay_secs: Some(86_400),
+        min_amount: Some(67_500),
+        max_amount: Some(87_750),
+        ceiling: 200_000,
+    };
+    assert_eq!(set(100_000, true).privacy, Some(suggested.clone()));
+    assert_eq!(
+        alice.cold().unwrap().unwrap().privacy,
+        Some(suggested.clone())
+    );
+    assert_eq!(set(100_000, true).plan, None);
+    assert_eq!(set(100_000, false).privacy, None);
+    assert_eq!(alice.cold().unwrap().unwrap().privacy, None);
+    assert_eq!(set(150_000, true).privacy.map(|p| p.ceiling), Some(300_000));
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = licash_wallet::Wallet::create(
+        &dir.path().join("wallet.sqlite"),
+        &[0x51; 32],
+        licash::spend::ChainProfile::Core30DefaultRegtest,
+        licash_transport::Http::new(None).unwrap(),
+    )
+    .unwrap();
+    let custom = ColdPrivacy {
+        delay: Some((7_200, 21_600)),
+        amount: None,
+        ceiling: 500_000,
+    };
+    let rules = ColdRules {
+        threshold: 100_000,
+        keep: 10_000,
+        max_fee_percent: 2.0,
+        privacy: Some(custom),
+    };
+    core.set_cold(&tpub, Some(ColdScript::Tr), rules, 1)
+        .unwrap();
+    let rules_of = |threshold, privacy| {
+        licash_mobile::cold::rules_of(&core, threshold, 10_000, 2.0, privacy)
+            .unwrap()
+            .privacy
+    };
+    assert_eq!(rules_of(100_000, true), Some(custom));
+    assert_eq!(
+        rules_of(120_000, true),
+        Some(ColdPrivacy::suggested(120_000, 10_000, 2.0))
+    );
+    assert_eq!(rules_of(100_000, false), None);
 }
 
 #[test]

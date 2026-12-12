@@ -6,7 +6,7 @@
 //! source's Esplora, a few at a time each round, and a withdrawal is paid out
 //! through the swap providers as any payout is.
 
-use licash_mobile::cold::{look, shown, within_limit, ColdStorage};
+use licash_mobile::cold::{covered, look, shown, within_limit, ColdStorage};
 use licash_wallet::{Blocks, ColdRules, ColdScript, ColdWithdrawal, Transport, Wallet};
 
 use crate::{
@@ -80,7 +80,7 @@ pub async fn run<W: Wire>(
     if look(wallet, chain, tip, (BATCH, LOOKS)).await?.is_none() {
         return Ok(None);
     }
-    if let Some(due) = wallet.cold_due()? {
+    if let Some(due) = wallet.cold_due(covered(wallet, tip))? {
         // Quoted beyond its limit, or no provider now: asked again next round.
         let _ = withdraw(wallet, providers, &due).await;
     }
@@ -106,11 +106,12 @@ mod tests {
         .unwrap();
         // An existing wallet: none, and nothing to look for or withdraw.
         assert_eq!(show(&wallet).unwrap(), None);
-        assert!(wallet.cold_due().unwrap().is_none());
+        assert!(wallet.cold_due(0).unwrap().is_none());
         let rules = || ColdRules {
             threshold: 100_000,
             keep: 10_000,
             max_fee_percent: 2.0,
+            privacy: None,
         };
         let bad = set(&wallet, "not a key", None, rules(), 5)
             .unwrap_err()
@@ -132,7 +133,43 @@ mod tests {
         assert_eq!(show(&wallet).unwrap(), Some(set.clone()));
         // A copy as the page reads it.
         assert_eq!(serde_json::to_value(&set).unwrap()["script"], "wpkh");
+        assert_eq!(
+            serde_json::to_value(&set).unwrap()["privacy"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            serde_json::to_value(&set).unwrap()["plan"],
+            serde_json::Value::Null
+        );
         clear(&wallet).unwrap();
         assert_eq!(show(&wallet).unwrap(), None);
+    }
+
+    #[test]
+    fn privacy_shows_as_the_page_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Fake::new(Chain::new(3)),
+        )
+        .unwrap();
+        let key = "tpubD6NzVbkrYhZ4XgiXtGrdW5XDAPFCL9h7we1vwNCpn8tGbBcgfVYjXyhWo4E1xkh56hjod1RhGjxbaTLV3X4FyWuejifB9jusQ46QzG87VKp";
+        let rules = licash_mobile::cold::rules_of(&wallet, 100_000, 10_000, 2.0, true).unwrap();
+        let set = set(&wallet, key, Some("wpkh".into()), rules, 5).unwrap();
+        let json = serde_json::to_value(&set).unwrap();
+        assert_eq!(
+            json["privacy"],
+            serde_json::json!({
+                "min_delay_secs": 3_600,
+                "max_delay_secs": 86_400,
+                "min_amount": 67_500,
+                "max_amount": 87_750,
+                "ceiling": 200_000,
+            })
+        );
+        assert_eq!(json["plan"], serde_json::Value::Null);
+        assert_eq!(licash_mobile::cold::covered(&wallet, 3), 0);
     }
 }
