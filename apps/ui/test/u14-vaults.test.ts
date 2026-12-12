@@ -43,15 +43,15 @@ describe("a vault paid for with notes waits for its coin (Protect.kt paidWaits)"
   });
 });
 
-describe("notes imported from a bridge's operator (Bridges.kt)", () => {
+describe("what is imported from a bridge's operator (Bridges.kt)", () => {
   test("what an import came to, in words", () => {
-    expect(importedWords(importedNotes)).toBe("3 notes worth 7 sat imported, 1 imported before");
+    expect(importedWords(importedNotes)).toBe("7 sat imported, some imported before");
     expect(importedWords({ ...importedNotes, locks: 2, locked_msat: 5_000, unknown: 4, known: 0 })).toBe(
-      "3 notes worth 7 sat imported, and 2 stuck payments worth 5 sat, claimable once expired, 4 of a hub you don't use left out",
+      "7 sat imported, and 2 stuck payments worth 5 sat, claimable once expired, some from a hub you don't use left out",
     );
   });
   test("what a source holds, in a line", () => {
-    expect(importedSays(importSources[0]!)).toBe("3 notes, 7 sat");
-    expect(importedSays({ ...importSources[0]!, locks: 1, locked_msat: 2_000, claimed: 2 })).toBe("3 notes, 7 sat, 1 stuck payments, 2 sat, 2 claimed");
+    expect(importedSays(importSources[0]!)).toBe("7 sat");
+    expect(importedSays({ ...importSources[0]!, locks: 1, locked_msat: 2_000, claimed: 2 })).toBe("7 sat, 1 stuck payments, 2 sat, some claimed");
   });
 });

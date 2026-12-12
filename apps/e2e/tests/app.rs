@@ -1741,8 +1741,8 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tap_id("confirm").await?;
     let said = phone.by_id("confirmed", 120).await?;
     ensure!(
-        said.text.contains(" notes worth ")
-            && !said.text.starts_with("0 notes")
+        said.text.contains(" imported")
+            && !said.text.starts_with("0 sat")
             && !said.text.contains("left out"),
         "{:?} said of the export",
         said.text

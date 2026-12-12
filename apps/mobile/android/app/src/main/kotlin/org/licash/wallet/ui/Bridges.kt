@@ -61,8 +61,8 @@ internal const val BRIDGE_CHOSEN =
 
 private const val EXPORT_MEANS =
     "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. " +
-        "Its notes come to this phone, for a recovery of your contract with its hub to claim " +
-        "should the hub stop cooperating, within what your own notes leave of the contract's cap."
+        "What it holds comes to this phone, for a recovery of your contract with its hub to claim " +
+        "should the hub stop cooperating, within what the rest of your money leaves of the contract's protected amount."
 
 /** What an app that pays may spend each week unless its owner says otherwise, in sat. */
 internal const val DEFAULT_APP_BUDGET_SAT = "10000"
@@ -129,16 +129,16 @@ internal fun appWords(app: BridgeApp): String {
     return listOfNotNull(may, budget).joinToString(", ")
 }
 
-/** Notes imported, in words. */
+/** What was imported, in words. */
 internal fun importedWords(imported: ImportedNotes): String {
-    val said = "${imported.added} notes worth ${msat(imported.amountMsat)} imported"
+    val said = "${msat(imported.amountMsat)} imported"
     val locks = if (imported.locks > 0u) {
         ", and ${imported.locks} stuck payments worth ${msat(imported.lockedMsat)}, claimable once expired"
     } else {
         ""
     }
-    val known = if (imported.known > 0u) ", ${imported.known} imported before" else ""
-    val unknown = if (imported.unknown > 0u) ", ${imported.unknown} of a hub you don't use left out" else ""
+    val known = if (imported.known > 0u) ", some imported before" else ""
+    val unknown = if (imported.unknown > 0u) ", some from a hub you don't use left out" else ""
     return said + locks + known + unknown
 }
 
@@ -314,7 +314,7 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
     // An open bridge's notes are every account's: only its operator exports them.
     if (!bridge.open) {
         Group("") {
-            Entry("Freeze and export its notes", tag = "export-bridge", color = MaterialTheme.colorScheme.error) {
+            Entry("Freeze and export what it holds", tag = "export-bridge", color = MaterialTheme.colorScheme.error) {
                 exporting = true
             }
         }
@@ -689,7 +689,7 @@ private fun ImportedPage(engine: Engine) {
     LaunchedEffect(Unit) { load() }
     sources.forEach { s ->
         val stuck = if (s.locks > 0u) ", ${s.locks} stuck payments, ${msat(s.lockedMsat)}" else ""
-        val sub = "${s.notes} notes, ${msat(s.amountMsat)}" + stuck + if (s.claimed > 0u) ", ${s.claimed} claimed" else ""
+        val sub = msat(s.amountMsat) + stuck + if (s.claimed > 0u) ", some claimed" else ""
         Entry(s.source.take(16) + "…", Modifier.testTag("imported"), sub = sub, onClick = { discarding = s })
         Divider()
     }
@@ -709,12 +709,12 @@ private fun ImportedPage(engine: Engine) {
     error?.let { Problem(it) }
     discarding?.let { s ->
         Confirm(
-            "Discard notes imported",
-            "Forgets them here, for the bridge to be unfrozen: a note claimed in two contracts is void in both.",
+            "Discard what was imported",
+            "Forgets it here, for the bridge to be unfrozen: money claimed in two contracts is void in both.",
             "Discard",
             dismiss = { discarding = null; load() },
         ) {
-            engine.discardImported(s.source).map { "$it notes forgotten" }
+            engine.discardImported(s.source).map { "Forgotten" }
         }
     }
 }

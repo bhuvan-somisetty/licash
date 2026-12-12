@@ -42,7 +42,7 @@ export const BRIDGE_CHOSEN =
   "The wallet picks one at a hub you use when it can, else the cheapest, and keeps it. After a restore it looks for your earlier account first.";
 
 export const EXPORT_MEANS =
-  "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. Its notes come to this wallet, for a recovery of your contract with its hub to claim.";
+  "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. What it holds comes to this wallet, for a recovery of your contract with its hub to claim.";
 
 /** A bridge by the name it gave, else by its host. */
 export const bridgeName = (bridge: Pick<Bridge, "name" | "url">) => bridge.name?.trim() || shortHost(bridge.url);
@@ -165,19 +165,19 @@ export function Bridges(props: { open: (sub: string) => void }) {
   );
 }
 
-/** Notes imported, in words (Bridges.kt `importedWords`). */
+/** What was imported, in words (Bridges.kt `importedWords`). */
 export function importedWords(imported: ImportedNotes): string {
-  const said = `${imported.added} notes worth ${msat(imported.amount_msat)} imported`;
+  const said = `${msat(imported.amount_msat)} imported`;
   const locks = imported.locks > 0 ? `, and ${imported.locks} stuck payments worth ${msat(imported.locked_msat)}, claimable once expired` : "";
-  const known = imported.known > 0 ? `, ${imported.known} imported before` : "";
-  const unknown = imported.unknown > 0 ? `, ${imported.unknown} of a hub you don't use left out` : "";
+  const known = imported.known > 0 ? ", some imported before" : "";
+  const unknown = imported.unknown > 0 ? ", some from a hub you don't use left out" : "";
   return said + locks + known + unknown;
 }
 
 /** What one source of imported notes holds, in a line (Bridges.kt `ImportedPage`). */
 export function importedSays(s: ImportSource): string {
   const stuck = s.locks > 0 ? `, ${s.locks} stuck payments, ${msat(s.locked_msat)}` : "";
-  return `${s.notes} notes, ${msat(s.amount_msat)}${stuck}${s.claimed > 0 ? `, ${s.claimed} claimed` : ""}`;
+  return `${msat(s.amount_msat)}${stuck}${s.claimed > 0 ? ", some claimed" : ""}`;
 }
 
 /**
@@ -222,14 +222,17 @@ function ImportedPage() {
       </div>
       {discarding ? (
         <Confirm
-          title="Discard notes imported"
-          text="Forgets them here, for the bridge to be unfrozen: a note claimed in two contracts is void in both."
+          title="Discard what was imported"
+          text="Forgets it here, for the bridge to be unfrozen: money claimed in two contracts is void in both."
           action="Discard"
           close={() => {
             setDiscarding(null);
             setAgain((n) => n + 1);
           }}
-          run={async () => `${await core.call<number>("discard_imported", { source: discarding.source })} notes forgotten`}
+          run={async () => {
+            await core.call<number>("discard_imported", { source: discarding.source });
+            return "Forgotten";
+          }}
         />
       ) : null}
     </>
@@ -378,7 +381,7 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         </div>
       </Group>
       <Group>
-        {advanced ? <Entry title="Freeze and export its notes" danger onClick={() => setSheet("export")} testid="export-bridge" /> : null}
+        {advanced ? <Entry title="Freeze and export what it holds" danger onClick={() => setSheet("export")} testid="export-bridge" /> : null}
         <Entry title="Remove bridge" danger onClick={() => setSheet("remove")} testid="remove-bridge" />
       </Group>
       {sheet === "donate" && dust > 0 ? (

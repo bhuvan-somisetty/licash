@@ -84,13 +84,13 @@ class BridgesTest {
 
     @Test
     fun an_import_says_what_it_added_and_left_out() {
-        assertEquals("3 notes worth 100 sat imported", importedWords(ImportedNotes("ab", 3u, 100_000uL, 0u, 0u)))
+        assertEquals("100 sat imported", importedWords(ImportedNotes("ab", 3u, 100_000uL, 0u, 0u)))
         assertEquals(
-            "0 notes worth 0 sat imported, 3 imported before, 1 of a hub you don't use left out",
+            "0 sat imported, some imported before, some from a hub you don't use left out",
             importedWords(ImportedNotes("ab", 0u, 0uL, 3u, 1u)),
         )
         assertEquals(
-            "2 notes worth 50 sat imported, and 1 stuck payments worth 30.5 sat, claimable once expired",
+            "50 sat imported, and 1 stuck payments worth 30.5 sat, claimable once expired",
             importedWords(ImportedNotes("ab", 2u, 50_000uL, 0u, 0u, 1u, 30_500uL)),
         )
     }
