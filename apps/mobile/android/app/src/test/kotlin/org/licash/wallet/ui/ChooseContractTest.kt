@@ -42,7 +42,8 @@ class ChooseContractTest {
         assertEquals(970_000uL, intentFit(1_000_000uL, 0uL, Intent.PAY, most, ::fake)?.cap)
         // Twice the coin: the hub funding the rest.
         assertEquals(2_000_000uL, intentFit(1_000_000uL, 0uL, Intent.BOTH, most, ::fake)?.cap)
-        // The most it pays for.
+        // Four times a coin, not the most it pays for.
+        assertEquals(1_200_000uL, intentFit(300_000uL, 0uL, Intent.RECEIVE, most, ::fake)?.cap)
         assertEquals(most, intentFit(1_000_000uL, 0uL, Intent.RECEIVE, most, ::fake)?.cap)
         // Asked any cap: that one.
         assertEquals(2_345_678uL, fitFor(2_345_678uL, most, ::fake)?.cap)
@@ -153,16 +154,18 @@ class ChooseContractTest {
         val most = 1_048_575uL
         // A hub taking caps up to its largest, her part 100,000 of a 131,071 least.
         val fit = { least: ULong -> ContractFit(cap = maxOf(least, 131_071uL), funded = 100_000uL).takeIf { it.cap <= most } }
-        // 100,000 put in: the smallest contract, twice it, or the most the coin pays for.
+        // 100,000 put in: the smallest contract, twice it, or four times it.
         assertEquals(131_071uL, intentFit(100_000uL, 0uL, Intent.PAY, most, fit)?.cap)
         assertEquals(200_000uL, intentFit(100_000uL, 0uL, Intent.BOTH, most, fit)?.cap)
-        assertEquals(most, intentFit(100_000uL, 0uL, Intent.RECEIVE, most, fit)?.cap)
+        assertEquals(400_000uL, intentFit(100_000uL, 0uL, Intent.RECEIVE, most, fit)?.cap)
+        assertEquals(most, intentFit(500_000uL, 0uL, Intent.RECEIVE, most, fit)?.cap)
         // Past the largest: the largest.
         assertEquals(most, intentFit(500_000uL, 400_000uL, Intent.BOTH, most, fit)?.cap)
         // To pay, her part only, whatever is not protected yet.
-        assertEquals(0uL, intentLeast(100_000uL, 5_000_000uL, Intent.PAY, most))
-        assertEquals(200_000uL, intentLeast(100_000uL, 0uL, Intent.BOTH, most))
-        assertEquals(most, intentLeast(100_000uL, 0uL, Intent.RECEIVE, most))
+        assertEquals(0uL, intentLeast(100_000uL, 5_000_000uL, Intent.PAY))
+        assertEquals(200_000uL, intentLeast(100_000uL, 0uL, Intent.BOTH))
+        assertEquals(400_000uL, intentLeast(100_000uL, 0uL, Intent.RECEIVE))
+        assertEquals(2_400_000uL, intentLeast(100_000uL, 500_000uL, Intent.RECEIVE))
         assertEquals(131_071uL, intentFit(100_000uL, 5_000_000uL, Intent.PAY, most, fit)?.cap)
         assertEquals(131_071uL, intentFit(500_000uL, 400_000uL, Intent.PAY, most, fit)?.cap)
         assertNull(intentFit(100_000uL, 0uL, Intent.PAY, most) { null })
@@ -177,7 +180,7 @@ class ChooseContractTest {
         assertEquals(Intent.BOTH.says, intentSays(Intent.BOTH, 131_071uL, 100_000uL, 131_071uL))
         assertEquals("Covers what you put in. Costs the least.", Intent.PAY.says)
         assertEquals("Twice what you put in, so you can receive too.", Intent.BOTH.says)
-        assertEquals("As much as this coin can pay for, to receive the most.", Intent.RECEIVE.says)
+        assertEquals("Four times what you put in, to receive a lot.", Intent.RECEIVE.says)
     }
 
     @Test

@@ -48,11 +48,12 @@ class ContractSizeTest {
         val pay = size(coin, 0uL, Intent.PAY)!!
         assertFalse(pay.bought)
         assertEquals(300_000uL, pay.value)
-        // Her part only, then twice the coin and the most it pays for.
+        // Her part only, then twice the coin and four times it, as far as it pays for.
         assertEquals(277_000uL, pay.cap)
         assertEquals(277_000uL, pay.funded)
         assertEquals(600_000uL, size(coin, 0uL, Intent.BOTH)?.cap)
         assertEquals(largest, size(coin, 0uL, Intent.RECEIVE)?.cap)
+        assertEquals(400_000uL, size(DepositCoin("ab:1", 100_000uL), 0uL, Intent.RECEIVE)?.cap)
         // Slid from her part's own to the largest.
         assertEquals(277_000uL to largest, pay.low to pay.high)
         assertEquals(600_000uL, size(coin, 0uL, Intent.PAY, asked = 600_000uL)?.cap)
@@ -66,10 +67,10 @@ class ContractSizeTest {
         val pay = size(null, 200_000uL, Intent.PAY)!!
         assertTrue(pay.bought)
         assertEquals(CashOutFirst(170_000uL, 193_000uL, 170_000uL), CashOutFirst(pay.cap, pay.value, pay.funded))
-        // The same coin, a larger cover: twice what is held and the most the coin pays for, the hub funding the rest.
+        // The same coin, a larger cover: twice what is held and four times it, the hub funding the rest.
         val both = size(null, 200_000uL, Intent.BOTH)!!
         assertEquals(193_000uL to 400_000uL, both.value to both.cap)
-        assertEquals(193_000uL to largest, size(null, 200_000uL, Intent.RECEIVE)?.let { it.value to it.cap })
+        assertEquals(193_000uL to 800_000uL, size(null, 200_000uL, Intent.RECEIVE)?.let { it.value to it.cap })
         assertEquals(170_000uL to largest, pay.low to pay.high)
         assertEquals(400_000uL, size(null, 200_000uL, Intent.PAY, asked = 400_000uL)?.cap)
     }

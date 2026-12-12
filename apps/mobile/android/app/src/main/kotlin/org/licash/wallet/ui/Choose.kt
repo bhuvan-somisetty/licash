@@ -126,14 +126,14 @@ internal fun fitAt(q: ContractQuote, range: ContractRange, blocks: UInt, coin: D
  * What protection is for, which sizes it at first: to pay, the smallest
  * contract that takes the coin (her part only, but for the hub's least);
  * to pay and receive, twice what she puts in and holds at the hub (`halves`
- * of it, in halves); or to receive, the most the coin pays for (`halves`
- * none), the hub funding most of it. The hub funds the room beyond her
- * part, at its interest.
+ * of it, in halves); or to receive, four times it, room for what she puts in
+ * three times over, as far as the coin pays for. The hub funds the room
+ * beyond her part, at its interest.
  */
-internal enum class Intent(val label: String, val says: String, val halves: ULong?) {
+internal enum class Intent(val label: String, val says: String, val halves: ULong) {
     PAY("Pay", "Covers what you put in. Costs the least.", 0uL),
     BOTH("Both", "Twice what you put in, so you can receive too.", 4uL),
-    RECEIVE("Receive", "As much as this coin can pay for, to receive the most.", null),
+    RECEIVE("Receive", "Four times what you put in, to receive a lot.", 8uL),
 }
 
 /**
@@ -153,11 +153,10 @@ internal fun intentOf(saved: String?): Intent = Intent.entries.find { it.name ==
 
 /**
  * The cap asked at least of a coin of `coin` sat, with `missing` sat at its
- * hub not protected yet, for `intent`: [Intent.halves] of both, or of none
- * the `most` the coin pays for ([contractMaxCap]).
+ * hub not protected yet, for `intent`: [Intent.halves] of both.
  */
-internal fun intentLeast(coin: ULong, missing: ULong, intent: Intent, most: ULong): ULong =
-    intent.halves?.let { (coin + missing) * it / 2uL } ?: most
+internal fun intentLeast(coin: ULong, missing: ULong, intent: Intent): ULong =
+    (coin + missing) * intent.halves / 2uL
 
 /**
  * The contract offered of a coin, `fit` of a least cap (as [fitAt]), with
@@ -172,7 +171,7 @@ internal fun fitFor(least: ULong, most: ULong, fit: (least: ULong) -> ContractFi
  * sat at its hub not protected yet, for `intent` ([intentLeast], [fitFor]).
  */
 internal fun intentFit(coin: ULong, missing: ULong, intent: Intent, most: ULong, fit: (least: ULong) -> ContractFit?): ContractFit? =
-    fitFor(intentLeast(coin, missing, intent, most), most, fit)
+    fitFor(intentLeast(coin, missing, intent), most, fit)
 
 /** The contract that takes `coin` whole of her part only, if one does. */
 internal fun fitOf(q: ContractQuote, range: ContractRange, blocks: UInt, coin: DepositCoin): ContractFit? =
@@ -366,10 +365,10 @@ internal fun sized(
     // What she puts in is what the hub holds of hers not protected yet,
     // or with none, what its contracts protect now, to open again.
     val moved = if (missing > 0uL) missing else renewing
-    val wanted = asked ?: intentLeast(0uL, moved, intent, largest)
+    val wanted = asked ?: intentLeast(0uL, moved, intent)
     val own = cashOutOwn(least, largest, moved, terms::price, terms::fit)?.let { o ->
         val most = terms.maxCap(o.coin) ?: least
-        val asks = asked ?: intentLeast(0uL, moved, intent, most)
+        val asks = asked ?: intentLeast(0uL, moved, intent)
         fitFor(asks, most) { terms.fit(o.coin, it) }?.let { sized(null, o.coin, o.cap, it) }
     }
     if (own != null && !less) return own
@@ -533,6 +532,7 @@ internal fun Choosing(
         More(modifier = Modifier.testTag("contract-more")) {
             Lasting(blocks, range, q.lostBlocks) { blocks = it }
             if (!warned) ExitLine(q.exitBlocks)
+        Line("Takes", SETUP_TAKES)
         }
         Worth(q.mock)
         decline?.let {
