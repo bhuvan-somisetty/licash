@@ -199,48 +199,7 @@ where
     Ok(Box::new(tls))
 }
 
-/// Whether `ip` is reachable on the internet at large: none of loopback,
-/// private, shared (CGNAT), link-local, unspecified, documentation,
-/// benchmarking, multicast or reserved addresses, nor an IPv6 one mapping
-/// such an IPv4 one.
-pub fn public(ip: std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            !(v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_multicast()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (64..128).contains(&b))
-                || (a == 198 && (18..20).contains(&b))
-                || (a == 192 && b == 0 && v4.octets()[2] == 0))
-        }
-        IpAddr::V6(v6) => {
-            // Mapped, or translated by NAT64 (64:ff9b::/96): as its IPv4.
-            let [a, b, c, d, e, f, ..] = v6.segments();
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return public(IpAddr::V4(v4));
-            }
-            if (a, b, c, d, e, f) == (0x64, 0xff9b, 0, 0, 0, 0) {
-                let [.., w, x, y, z] = v6.octets();
-                return public(IpAddr::V4([w, x, y, z].into()));
-            }
-            let first = a;
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
-                || (first, b) == (0x2001, 0x0db8))
-        }
-    }
-}
+pub use licash_api::host::public_ip as public;
 
 /// A probe's times, in milliseconds, as far as it went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -368,6 +327,9 @@ mod tests {
             "fc00::1",
             "fd12::1",
             "fe80::1",
+            "fec0::1",
+            "feff::1",
+            "64:ff9b:1::1",
             "ff02::1",
             "2001:db8::1",
             "::ffff:127.0.0.1",

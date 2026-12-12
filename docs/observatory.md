@@ -78,6 +78,12 @@ announced URL naming an address that is not public is not asked of the
 proxy. Only `socks5h` is taken, never `socks5`, so no name is resolved
 outside Tor.
 
+Use only a trusted Tor daemon for this port. It must refuse connections
+to non-public destinations, including names that resolve to private
+addresses. The observatory checks literal addresses but cannot check
+the addresses a SOCKS proxy resolves. A general-purpose proxy that can
+reach your private network is not a safe substitute.
+
 ```sh
 licash-observatory --data ./observatory run --network signet --proxy socks5h://127.0.0.1:9050
 ```
