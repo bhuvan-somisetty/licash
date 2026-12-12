@@ -145,16 +145,16 @@ describe("what it is for (Choose.kt Intent)", () => {
     expect(intentOf(null).id).toBe("PAY");
     expect(intentOf("RECEIVE").id).toBe("RECEIVE");
     expect(intentOf("FITS").id).toBe("PAY");
-    expect(INTENTS.map((i) => [i.id, i.halves])).toEqual([["PAY", 0], ["BOTH", 4], ["RECEIVE", null]]);
+    expect(INTENTS.map((i) => [i.id, i.halves])).toEqual([["PAY", 0], ["BOTH", 4], ["RECEIVE", 8]]);
   });
-  test("the cover asked: nothing to pay, twice what she puts in for both, the most the coin pays for to receive", () => {
+  test("the cover asked: nothing to pay, twice what she puts in for both, four times it to receive", () => {
     const [pay, both, receive] = INTENTS as [(typeof INTENTS)[0], (typeof INTENTS)[0], (typeof INTENTS)[0]];
-    expect(intentLeast(100_000, 20_000, pay, 1_000_000)).toBe(0);
-    expect(intentLeast(100_000, 20_000, both, 1_000_000)).toBe(240_000);
-    expect(intentLeast(100_000, 20_000, receive, 1_000_000)).toBe(1_000_000);
-    expect(intentLeast(0, 5, both, 1_000_000)).toBe(10);
+    expect(intentLeast(100_000, 20_000, pay)).toBe(0);
+    expect(intentLeast(100_000, 20_000, both)).toBe(240_000);
+    expect(intentLeast(100_000, 20_000, receive)).toBe(480_000);
+    expect(intentLeast(0, 5, both)).toBe(10);
   });
-  test("a coin of 100,000 on a hub of 131,071 to 1,048,575: the smallest contract, twice it, the most", async () => {
+  test("a coin of 100,000 on a hub of 131,071 to 1,048,575: the smallest contract, twice it, four times it, then the most", async () => {
     const most = 1_048_575;
     const fit = async (least: number) => {
       const cap = Math.max(least, 131_071);
@@ -162,7 +162,8 @@ describe("what it is for (Choose.kt Intent)", () => {
     };
     expect((await intentFit(100_000, 0, INTENTS[0]!, most, fit))?.cap).toBe(131_071);
     expect((await intentFit(100_000, 0, INTENTS[1]!, most, fit))?.cap).toBe(200_000);
-    expect((await intentFit(100_000, 0, INTENTS[2]!, most, fit))?.cap).toBe(most);
+    expect((await intentFit(100_000, 0, INTENTS[2]!, most, fit))?.cap).toBe(400_000);
+    expect((await intentFit(500_000, 0, INTENTS[2]!, most, fit))?.cap).toBe(most);
     // Past the largest: the largest.
     expect((await intentFit(500_000, 400_000, INTENTS[1]!, most, fit))?.cap).toBe(most);
   });
@@ -173,7 +174,7 @@ describe("what it is for (Choose.kt Intent)", () => {
     expect(intentSays(both, 131_071, 100_000, 131_071)).toBe(both.says);
     expect(pay.says).toBe("Covers what you put in. Costs the least.");
     expect(both.says).toBe("Twice what you put in, so you can receive too.");
-    expect(receive.says).toBe("As much as this coin can pay for, to receive the most.");
+    expect(receive.says).toBe("Four times what you put in, to receive a lot.");
   });
   test("of the cap asked, else of the largest the hub allows, else of her part only", async () => {
     const seen: number[] = [];
@@ -254,6 +255,7 @@ describe("a contract sized (Choose.kt sized)", () => {
     expect(own.high).toBeGreaterThanOrEqual(own.low);
     const receive = (await sized(stub, 131_071, 67_108_863, coin, 0, false, INTENTS[2]!, null, false))!;
     expect(receive.cap).toBeGreaterThanOrEqual(own.cap);
+    expect(receive.cap).toBeLessThan(receive.high);
     // The cap she chose herself rules her intent.
     expect((await sized(stub, 131_071, 67_108_863, coin, 0, false, pay, 400_000, false))!.cap).toBe(400_000);
   });
@@ -357,9 +359,9 @@ describe("the contract offer says what Android's does (Choose.kt)", () => {
   test("each intent, its label and what it says", async () => {
     const source = await kotlin();
     for (const i of INTENTS) {
-      const found = new RegExp(`${i.id}\\("${i.label}", "([^"]*)", (\\d+uL|null)\\)`).exec(source);
+      const found = new RegExp(`${i.id}\\("${i.label}", "([^"]*)", (\\d+uL)\\)`).exec(source);
       expect(found?.[1]).toBe(i.says);
-      expect(found?.[2]).toBe(i.halves === null ? "null" : `${i.halves}uL`);
+      expect(found?.[2]).toBe(`${i.halves}uL`);
     }
   });
   test("the smallest contract, the duty, and what is said with nothing to pay it", async () => {

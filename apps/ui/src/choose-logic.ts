@@ -76,19 +76,19 @@ export async function fitting(ask: Ask, q: ContractQuote): Promise<DepositCoin[]
 export type IntentId = "PAY" | "BOTH" | "RECEIVE";
 
 /**
- * What protection is for, which sizes it at first: to pay, the smallest contract that takes the coin; to pay and receive, `halves` (in halves) of what she puts in, twice it; to receive, the most the coin pays for (`halves` none). The hub funds the room beyond her part.
+ * What protection is for, which sizes it at first: to pay, the smallest contract that takes the coin; to pay and receive, `halves` (in halves) of what she puts in, twice it; to receive, four times it, as far as the coin pays for. The hub funds the room beyond her part.
  */
 export interface Intent {
   id: IntentId;
   label: string;
   says: string;
-  halves: number | null;
+  halves: number;
 }
 
 export const INTENTS: Intent[] = [
   { id: "PAY", label: "Pay", says: "Covers what you put in. Costs the least.", halves: 0 },
   { id: "BOTH", label: "Both", says: "Twice what you put in, so you can receive too.", halves: 4 },
-  { id: "RECEIVE", label: "Receive", says: "As much as this coin can pay for, to receive the most.", halves: null },
+  { id: "RECEIVE", label: "Receive", says: "Four times what you put in, to receive a lot.", halves: 8 },
 ];
 
 /** What an `intent` says under its choice, of the contract it sizes: `cap` sat, `funded` of it hers. To pay, when the hub's least contract (`least` sat) is more than her part, said so. */
@@ -98,9 +98,8 @@ export const intentSays = (intent: Intent, cap: number, funded: number, least: n
 /** The intent the owner last chose: Pay if none, the hub funding as little as it can. */
 export const intentOf = (saved: string | null | undefined): Intent => INTENTS.find((i) => i.id === saved) ?? INTENTS[0]!;
 
-/** The cap asked at least of a coin of `coin` sat, `missing` sat at its hub not protected yet, for `intent`: `halves` of both, or of none the `most` the coin pays for. */
-export const intentLeast = (coin: number, missing: number, intent: Intent, most: number): number =>
-  intent.halves === null ? most : Math.floor(((coin + missing) * intent.halves) / 2);
+/** The cap asked at least of a coin of `coin` sat, `missing` sat at its hub not protected yet, for `intent`: `halves` of both. */
+export const intentLeast = (coin: number, missing: number, intent: Intent): number => Math.floor(((coin + missing) * intent.halves) / 2);
 
 /** The contract offered of a coin, `fit` of a least cap, with `least` sat asked: of that cap, else of the largest the hub allows (`most`), else of her part only. */
 export const fitFor = async (least: number, most: number, fit: (least: number) => Promise<ContractFit | null>): Promise<ContractFit | null> =>
@@ -108,7 +107,7 @@ export const fitFor = async (least: number, most: number, fit: (least: number) =
 
 /** The contract offered at first of a coin of `coin` sat, `missing` sat at its hub not protected yet. */
 export const intentFit = (coin: number, missing: number, intent: Intent, most: number, fit: (least: number) => Promise<ContractFit | null>): Promise<ContractFit | null> =>
-  fitFor(intentLeast(coin, missing, intent, most), most, fit);
+  fitFor(intentLeast(coin, missing, intent), most, fit);
 
 const CAP_STEP = 1_000;
 
@@ -238,12 +237,12 @@ export async function sized(terms: Terms, least: number, largest: number, coin: 
   if (!buys) return null;
   // What she puts in is what the hub holds of hers not protected yet, or with none, what its contracts protect now, to open again.
   const moved = missing > 0 ? missing : renewing;
-  const wanted = asked ?? intentLeast(0, moved, intent, largest);
+  const wanted = asked ?? intentLeast(0, moved, intent);
   const ownCash = await cashOutOwn(least, largest, moved, terms.price, terms.fit);
   let own: Sized | null = null;
   if (ownCash) {
     const most = (await terms.maxCap(ownCash.coin)) ?? least;
-    const fit = await fitFor(asked ?? intentLeast(0, moved, intent, most), most, (l) => terms.fit(ownCash.coin, l));
+    const fit = await fitFor(asked ?? intentLeast(0, moved, intent), most, (l) => terms.fit(ownCash.coin, l));
     own = fit ? await make(null, ownCash.coin, ownCash.cap, fit) : null;
   }
   if (own && !less) return own;
