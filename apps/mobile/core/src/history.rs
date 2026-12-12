@@ -17,7 +17,7 @@ use licash_wallet::{
 use crate::{
     onchain_msat, sending, Activity, Details, Kind, LicashError, LightningInvoice, LockStep,
     NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State, BEARER_MEMO,
-    BEARER_TAKEN_BACK, BEARER_TAKEN_BACK_MEMO, MOVE_REFUND_MEMO,
+    BEARER_TAKEN_BACK, BEARER_TAKEN_BACK_MEMO, BRIDGE_TOP_UP_MEMO, MOVE_REFUND_MEMO,
 };
 
 /// What [`history`] cannot read from the wallet.
@@ -56,6 +56,16 @@ pub struct DetailsParts<'a> {
     pub aside: &'a dyn Fn() -> Result<Vec<Txid>, LicashError>,
     /// More of the line of the contract `id`, if any.
     pub contract: &'a dyn Fn(&str) -> Result<Option<Details>, LicashError>,
+}
+
+/// What a payment's note says on its line: the note of a bridge top-up names
+/// the account's key, so it says what it was instead.
+fn sent_memo(text: String) -> String {
+    if licash_api::bridge::is_deposit_note(&text) {
+        BRIDGE_TOP_UP_MEMO.to_string()
+    } else {
+        text
+    }
 }
 
 /// Everything paid and received, coins on Bitcoin not moved yet first,
@@ -101,7 +111,10 @@ pub fn history<T: Transport>(
                 _ => (State::Pending, sent.hub),
             },
         };
-        let memo = notes.get(&sent.id).and_then(|n| n.text.clone());
+        let memo = notes
+            .get(&sent.id)
+            .and_then(|n| n.text.clone())
+            .map(sent_memo);
         // A donation is all fee to its hub: shown as what was given.
         let (amount, fee) = match sent.dust_donation {
             true => (sent.fee, Msat::ZERO),
@@ -1059,6 +1072,17 @@ fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bridge_top_up_is_named_not_shown_with_the_key_of_its_account() {
+        let note = licash_api::bridge::deposit_note(&"ab".repeat(32));
+        assert_eq!(sent_memo(note), BRIDGE_TOP_UP_MEMO);
+        assert_eq!(sent_memo("for the rent".into()), "for the rent");
+        assert_eq!(
+            sent_memo("licash bridge deposited".into()),
+            "licash bridge deposited"
+        );
+    }
 
     #[test]
     fn a_donation_to_a_bridge_is_a_line_of_what_was_given_by_its_state_with_no_fee() {

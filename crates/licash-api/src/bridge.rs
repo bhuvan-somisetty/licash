@@ -414,7 +414,15 @@ pub struct Credited {
 /// `key`, in hex: only its payer and the bridge can seal it, so no one
 /// else, its hub included, has it credit another account.
 pub fn deposit_note(key: &str) -> String {
-    format!("licash bridge deposit {key}")
+    format!("{DEPOSIT_NOTE_PREFIX}{key}")
+}
+
+const DEPOSIT_NOTE_PREFIX: &str = "licash bridge deposit ";
+
+/// Whether `text` is the note of a [`Deposit`]'s payment, whichever account
+/// it names ([`deposit_note`]).
+pub fn is_deposit_note(text: &str) -> bool {
+    text.starts_with(DEPOSIT_NOTE_PREFIX)
 }
 
 /// Pay `amount` of notes out of the signing key's account to `code`,
@@ -543,4 +551,17 @@ pub struct ZapKey {
 /// connection, short of its balance or outside the bridge's limits.
 pub fn declined(message: impl Into<String>) -> Problem {
     Problem::new(Code::Declined, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deposit_note_is_known_for_any_key_and_only_for_it() {
+        assert!(is_deposit_note(&deposit_note(&"ab".repeat(32))));
+        assert!(is_deposit_note(&deposit_note("")));
+        assert!(!is_deposit_note("licash bridge deposited"));
+        assert!(!is_deposit_note("for the rent, licash bridge deposit x"));
+    }
 }

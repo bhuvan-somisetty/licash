@@ -1591,6 +1591,9 @@ pub const BEARER_MEMO: &str = "Bearer note";
 /// The `memo` of the line of a coin that came back from a move, taken
 /// back by the wallet once its payment was never claimed.
 pub const MOVE_REFUND_MEMO: &str = "Came back from a move";
+/// The `memo` of the line of a top-up of a bridge account, in place of the
+/// note the payment carries, which names the account's key.
+pub const BRIDGE_TOP_UP_MEMO: &str = "Bridge top-up";
 /// The `memo` of the line received by recovering a bearer note made here.
 pub const BEARER_TAKEN_BACK_MEMO: &str = "Bearer note, taken back";
 
