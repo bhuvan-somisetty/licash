@@ -25,6 +25,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
+    net::SocketAddr,
     path::Path,
     sync::Mutex,
     time::Duration,
@@ -143,10 +144,73 @@ pub struct Fleet {
     poll: Duration,
     /// When a machine last failed ([`Fleet::fail`]).
     failed_at: Mutex<Option<i64>>,
+    wire: Wire,
 }
 
 fn now() -> i64 {
     licash_store::now()
+}
+
+/// The first of `addrs`, what `host` resolved to, that is public: every
+/// one is checked, a literal address and a local name as well.
+fn public_address(host: &str, addrs: Vec<SocketAddr>) -> Result<SocketAddr> {
+    addrs
+        .into_iter()
+        .find(|a| licash_api::host::public_ip(a.ip()))
+        .with_context(|| format!("{host} is at no public address"))
+}
+
+/// How a machine's host is looked up and connected to. The tests' is
+/// faked, with no network.
+#[derive(Default)]
+struct Wire {
+    #[cfg(test)]
+    fake: Option<FakeWire>,
+}
+
+impl Wire {
+    async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return Ok(fake.resolve(host, port));
+        }
+        Ok(tokio::net::lookup_host((host, port)).await?.collect())
+    }
+
+    async fn connect(&self, to: SocketAddr) -> std::io::Result<TcpStream> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return fake.connect(to).await;
+        }
+        TcpStream::connect(to).await
+    }
+}
+
+#[cfg(test)]
+const PUBLIC: &str = "8.8.8.8";
+
+/// What the names of a test resolve to, and every address connected to,
+/// which is reached on this machine's own port of that number.
+#[cfg(test)]
+#[derive(Default)]
+struct FakeWire {
+    names: std::collections::HashMap<String, Vec<std::net::IpAddr>>,
+    /// What a name not in `names` resolves to.
+    otherwise: Vec<std::net::IpAddr>,
+    dialed: Mutex<Vec<SocketAddr>>,
+}
+
+#[cfg(test)]
+impl FakeWire {
+    fn resolve(&self, host: &str, port: u16) -> Vec<SocketAddr> {
+        let ips = self.names.get(host).unwrap_or(&self.otherwise);
+        ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect()
+    }
+
+    async fn connect(&self, to: SocketAddr) -> std::io::Result<TcpStream> {
+        self.dialed.lock().unwrap().push(to);
+        TcpStream::connect(("127.0.0.1", to.port())).await
+    }
 }
 
 impl Fleet {
@@ -171,6 +235,7 @@ impl Fleet {
             turn: tokio::sync::Mutex::new(()),
             poll: Duration::from_secs(5),
             failed_at: Mutex::new(None),
+            wire: Wire::default(),
         })
     }
 
@@ -506,7 +571,7 @@ impl Fleet {
                         State::Running => match r.reached(self.policy.port) {
                             None => last = "its port not published".into(),
                             Some(at) => match self.answers(&at).await {
-                                Ok(()) => return Ok(at),
+                                Ok(to) => return Ok((to.ip().to_string(), to.port())),
                                 Err(e) => last = format!("{}:{}: {e}", at.0, at.1),
                             },
                         },
@@ -523,16 +588,20 @@ impl Fleet {
         }
     }
 
-    /// Whether the port at `at` takes a connection and says what it is to.
-    async fn answers(&self, at: &(String, u16)) -> Result<()> {
-        let mut conn = timeout(
-            Duration::from_secs(10),
-            TcpStream::connect((at.0.as_str(), at.1)),
-        )
+    /// Whether the port at `at` takes a connection and says what it is to:
+    /// the public address it was reached at, resolved once for this try
+    /// and the only one connected to, so that a market's host (or its
+    /// DNS) cannot send the hub to a machine or network of its own, and
+    /// the caller's SSH goes to the very address that answered.
+    async fn answers(&self, at: &(String, u16)) -> Result<SocketAddr> {
+        let (to, mut conn) = timeout(Duration::from_secs(10), async {
+            let to = public_address(&at.0, self.wire.resolve(&at.0, at.1).await?)?;
+            Ok::<_, anyhow::Error>((to, self.wire.connect(to).await?))
+        })
         .await
         .context("no connection")??;
         let Some(greeting) = &self.policy.greeting else {
-            return Ok(());
+            return Ok(to);
         };
         let mut said = vec![0; greeting.len()];
         timeout(Duration::from_secs(10), conn.read_exact(&mut said))
@@ -542,7 +611,7 @@ impl Fleet {
         if said != greeting.as_bytes() {
             bail!("it said {:?}", String::from_utf8_lossy(&said));
         }
-        Ok(())
+        Ok(to)
     }
 
     /// The machine `m` did its work: preferred after another fails.
@@ -879,6 +948,10 @@ impl Fleet {
     #[cfg(test)]
     fn fast(mut self) -> Self {
         self.poll = Duration::from_millis(5);
+        self.wire.fake = Some(FakeWire {
+            otherwise: vec![PUBLIC.parse().unwrap()],
+            ..FakeWire::default()
+        });
         self
     }
 }
@@ -1705,7 +1778,7 @@ mod tests {
         let f = fleet(dir.path(), vec![vast], p);
         let m = f.rent(&[]).await.unwrap();
         let at = f.wait_up(&m).await.unwrap();
-        assert_eq!(at, ("127.0.0.1".into(), vb.lock().unwrap().port));
+        assert_eq!(at, (PUBLIC.into(), vb.lock().unwrap().port));
 
         // A port that says something else is not up.
         vb.lock().unwrap().port = port_saying(b"HTTP/1.1 400").await;
@@ -1724,5 +1797,126 @@ mod tests {
         let e = f.wait_up(&m).await.unwrap_err().to_string();
         assert!(e.contains("went down"), "{e}");
         assert_eq!(vb.lock().unwrap().released, ["vast1"]);
+    }
+
+    fn addr(ip: &str, port: u16) -> SocketAddr {
+        SocketAddr::new(ip.parse().unwrap(), port)
+    }
+
+    #[test]
+    fn only_a_public_address_is_chosen_among_all_resolved() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.0.9",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+            "64:ff9b::a00:1",
+        ] {
+            let e = public_address("h", vec![addr(ip, 22)]).unwrap_err();
+            assert!(e.to_string().contains("no public address"), "{ip}: {e}");
+        }
+        assert_eq!(
+            public_address(
+                "h",
+                vec![addr("10.0.0.1", 22), addr("::1", 22), addr("8.8.4.4", 22)]
+            )
+            .unwrap(),
+            addr("8.8.4.4", 22)
+        );
+        assert_eq!(
+            public_address("h", vec![addr("2606:4700::1111", 22)]).unwrap(),
+            addr("2606:4700::1111", 22)
+        );
+        assert!(public_address("h", vec![]).is_err());
+    }
+
+    /// A market's rental told by name (clore's) or by address (vast's):
+    /// both are resolved, filtered, and reached at the one address
+    /// returned.
+    #[tokio::test]
+    async fn a_machine_is_reached_only_at_the_public_address_returned() {
+        for (name, host) in [("clore", "n1.de.clorecloud.net"), ("vast", "47.224.206.51")] {
+            let dir = tempfile::tempdir().unwrap();
+            let (market, book) = market(name, name == "vast", vec![offer("5", 0.2)]);
+            let port = port_saying(b"SSH-2.0-OpenSSH_10.0\r\n").await;
+            book.lock().unwrap().port = port;
+            let mut f = fleet(dir.path(), vec![market], policy(3));
+            let m = f.rent(&[]).await.unwrap();
+            book.lock().unwrap().rentals[0].ports = vec![(22, host.into(), port)];
+            let fake = f.wire.fake.as_mut().unwrap();
+            fake.names.insert(
+                host.into(),
+                vec!["10.0.0.5".parse().unwrap(), "9.9.9.9".parse().unwrap()],
+            );
+            let at = f.wait_up(&m).await.unwrap();
+            assert_eq!(at, ("9.9.9.9".to_string(), port), "{name}");
+            let dialed = f.wire.fake.as_ref().unwrap().dialed.lock().unwrap().clone();
+            assert_eq!(dialed, [addr("9.9.9.9", port)], "{name}");
+        }
+    }
+
+    /// A host resolving to nothing public is never connected to, and the
+    /// machine is let go of and avoided as any that is not up.
+    #[tokio::test]
+    async fn a_machine_at_no_public_address_is_never_connected_to() {
+        for (name, host, ips) in [
+            ("clore", "n1.de.clorecloud.net", vec!["10.0.0.5", "::1"]),
+            ("vast", "127.0.0.1", vec!["127.0.0.1"]),
+            ("vast", "localhost", vec!["127.0.0.1", "::1"]),
+            ("clore", "n2.example", vec![]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (market, book) = market(name, name == "vast", vec![offer("5", 0.2)]);
+            let port = port_saying(b"SSH-2.0-OpenSSH_10.0\r\n").await;
+            book.lock().unwrap().port = port;
+            let mut p = policy(3);
+            p.up_within = Duration::from_secs(1);
+            let mut f = fleet(dir.path(), vec![market], p);
+            let m = f.rent(&[]).await.unwrap();
+            book.lock().unwrap().rentals[0].ports = vec![(22, host.into(), port)];
+            let fake = f.wire.fake.as_mut().unwrap();
+            fake.names.insert(
+                host.into(),
+                ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+            );
+            let e = f.wait_up(&m).await.unwrap_err().to_string();
+            assert!(e.contains("no public address"), "{host}: {e}");
+            assert!(f
+                .wire
+                .fake
+                .as_ref()
+                .unwrap()
+                .dialed
+                .lock()
+                .unwrap()
+                .is_empty());
+            assert_eq!(book.lock().unwrap().released, [format!("{name}1")]);
+        }
+    }
+
+    /// With the real resolver, a literal or local host is refused before
+    /// any connection: a listener on this machine is never reached.
+    #[tokio::test]
+    async fn a_literal_local_host_is_refused_by_the_real_resolver() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vast, vb) = market("vast", true, vec![offer("5", 0.2)]);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        vb.lock().unwrap().port = port;
+        let mut p = policy(3);
+        p.up_within = Duration::from_secs(1);
+        let mut f = fleet(dir.path(), vec![vast], p);
+        f.wire.fake = None;
+        let m = f.rent(&[]).await.unwrap();
+        let e = f.wait_up(&m).await.unwrap_err().to_string();
+        assert!(e.contains("127.0.0.1 is at no public address"), "{e}");
+        let accepted = timeout(Duration::from_millis(100), listener.accept()).await;
+        assert!(accepted.is_err(), "connected to");
     }
 }

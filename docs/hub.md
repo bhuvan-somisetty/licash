@@ -1511,6 +1511,10 @@ a file. Configure one market, or several so that one down, out of funds or
 out of offers does not stop it: each rent takes the cheapest offer that
 fits among all.
 
+The hub resolves each rented machine's address once per attempt and
+requires a public IP. It uses the same IP and port for the greeting and
+for SSH, checking the machine's host key.
+
 - `--rent-machines N` (1): the most machines rented at once. Fixed: the hub
   never rents more, and admits only what these and its own prover can make.
 - `--rent-usd-hour` (1.0): the most a machine may cost an hour, as billed:
