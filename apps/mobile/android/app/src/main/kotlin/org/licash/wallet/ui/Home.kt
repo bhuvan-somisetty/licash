@@ -53,6 +53,7 @@ import org.licash.core.Holding
 import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
+import org.licash.wallet.behind
 import org.licash.wallet.sat
 import org.licash.wallet.digits
 import org.licash.wallet.msatDigits
@@ -315,7 +316,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
     ) ?: return
     if (next == Next.Fund) {
         val at = stage(ui)
-        StepCard(setupWords(at), Glyphs.vault, "setup-card", progress = openingProgress(ui, at), onClick = setup)
+        StepCard(setupWords(at, behind(ui)), Glyphs.vault, "setup-card", progress = openingProgress(ui, at), onClick = setup)
         return
     }
     val hub = when (next) {

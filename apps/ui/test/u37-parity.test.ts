@@ -2,7 +2,10 @@
 
 import { describe, expect, test } from "bun:test";
 import { birthdayHint, birthdayOk } from "../src/backup-says";
+import { behindBitcoin } from "../src/home-logic";
+import { quietStep } from "../src/vault-logic";
 import { stepWords } from "../src/vaults";
+import type { Connection, Scan } from "../src/types";
 
 describe("the setup card says where the funding stands (Funding.kt setupWords)", () => {
   test("nothing sent yet asks for bitcoin", () => {
@@ -11,6 +14,30 @@ describe("the setup card says where the funding stands (Funding.kt setupWords)",
   });
   test("bitcoin on its way says so, under the same title and button", () => {
     expect(stepWords({ type: "fund", coming: true })).toEqual({ title: "Set up your contract", line: "Your bitcoin is on its way.", action: "Continue" });
+  });
+});
+
+describe("the setup card checks for payments while the wallet is behind (Funding.kt setupWords)", () => {
+  test("nothing seen yet, behind: no invitation to send again, the address still one tap away", () => {
+    expect(stepWords({ type: "fund", behind: true })).toEqual({ title: "Checking for payments", line: "Already sent bitcoin? No need to send it again.", action: "Show address" });
+  });
+  test("caught up, or bitcoin seen: as before", () => {
+    expect(stepWords({ type: "fund", behind: false }).line).toBe("Send bitcoin to open it. It protects what you hold.");
+    expect(stepWords({ type: "fund", behind: true, coming: true })).toEqual({ title: "Set up your contract", line: "Your bitcoin is on its way.", action: "Continue" });
+  });
+  test("the step carries whether the wallet is behind", () => {
+    const birthday = { due: false, block: null };
+    expect(quietStep({ fund: true, behind: true, birthday })).toEqual({ type: "fund", coming: undefined, behind: true });
+    expect(quietStep({ fund: false, behind: true, birthday })).toBeNull();
+  });
+  const scan = (next: number, height: number): Scan => ({ from: 1, next, height, tweaks: true, found: 0, found_value: 0 });
+  const bitcoin = (state: Connection["state"]): Connection[] => [{ kind: "bitcoin", name: "Bitcoin", state, detail: "", ms: null, url: null }];
+  test("behind as Android's Watch.kt behind: the chain source not up to date, or payments not looked for to the tip", () => {
+    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 1, scan: null })).toBe(true);
+    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 1, scan: scan(500, 900) })).toBe(true);
+    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 1, scan: scan(901, 900) })).toBe(false);
+    expect(behindBitcoin({ connections: bitcoin("trying"), hubs: 1, scan: scan(901, 900) })).toBe(true);
+    expect(behindBitcoin({ connections: bitcoin("ok"), hubs: 0, scan: null })).toBe(false);
   });
 });
 
@@ -50,6 +77,7 @@ describe("the meanings behind an (i) are Android's", () => {
     ["Protect.kt", "OUTPUT_MEANS", "vault-logic.ts"],
     ["Choose.kt", "NO_RANGE", "choose-logic.ts"],
     ["Funding.kt", "USE_BALANCE_SAYS", "vaults.tsx"],
+    ["Funding.kt", "ALREADY_SENT", "vault-logic.ts"],
     ["Money.kt", "OPENING_MEANS", "money.tsx"],
     ["Funding.kt", "SPLIT_INTEREST", "vault-logic.ts"],
     ["ContractFlow.kt", "FLOW_YOU", "contract-flow.tsx"],

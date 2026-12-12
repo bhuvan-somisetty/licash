@@ -192,6 +192,20 @@ class FundingTest {
     }
 
     @Test
+    fun home_checks_for_payments_instead_of_inviting_one_while_behind() {
+        val waiting = setupWords(FundingStage.WAITING, behind = true)
+        assertEquals("Checking for payments", waiting.title)
+        assertEquals("Already sent bitcoin? No need to send it again.", waiting.line)
+        assertEquals("Show address", waiting.action)
+        assertEquals(setupWords(FundingStage.WAITING), setupWords(FundingStage.WAITING, behind = false))
+        assertEquals("Send bitcoin to open it. It protects what you hold.", setupWords(FundingStage.WAITING).line)
+        for (at in FundingStage.entries - FundingStage.WAITING) {
+            assertEquals("$at", setupWords(at), setupWords(at, behind = true))
+        }
+        assertEquals(FundingStage.WAITING, stage(fresh))
+    }
+
+    @Test
     fun home_draws_the_progress_of_a_contract_being_opened_only_while_it_is() {
         val opening = fresh.copy(guideSince = 200L, contracts = listOf(contract(300L, ContractState.Opening)))
         assertNull(openingProgress(fresh))

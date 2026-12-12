@@ -274,6 +274,14 @@ export function catchStages(input: { tor: boolean; torStatus: TorStatus | null; 
   return out;
 }
 
+/** Whether the wallet is behind Bitcoin: its chain source not up to date, or its payments not looked for up to the blocks its hubs index; waiting for a hub is not behind (Watch.kt `behind`). */
+export function behindBitcoin(input: { connections: Connection[]; hubs: number; scan: Scan | null }): boolean {
+  const bitcoin = input.connections.find((c) => c.kind === "bitcoin");
+  if (bitcoin && bitcoin.state !== "ok") return true;
+  if (input.hubs === 0) return false;
+  return !input.scan || input.scan.next <= input.scan.height;
+}
+
 /** Whether a step is under way, the wallet catching up. */
 export const catchingUp = (stages: CatchStage[]): boolean => stages.some((s) => s.state !== "done");
 

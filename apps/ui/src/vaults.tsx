@@ -16,7 +16,7 @@ import { digits, host, msat, msatGroup, sat, share, shortHost } from "./format";
 import { MoveCoinSheet } from "./move-in";
 import { keyOf } from "./everyday";
 import { Button, Copy, Entry, Field, Group, Info, Line, More, Notice, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar, Waited } from "./parts";
-import { openingHub, totalMsat } from "./home-logic";
+import { behindBitcoin, openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
 import { openVault, useStorageAsk } from "./storage-banner";
@@ -83,6 +83,7 @@ import {
   transferred,
   quietStep,
   vaultStep,
+  ALREADY_SENT,
   type FundingStage,
   type Next,
 } from "./vault-logic";
@@ -140,7 +141,8 @@ export function useVaultStep(): Next | null {
   const [declined] = useDeclined();
   // A wallet made here whose words were never shown (the host's `words_due`): none asked of one that cannot say.
   const wordsDue = useAnswer<boolean>("words_due");
-  const coming = (useHostState()?.incoming.length ?? 0) > 0;
+  const host = useHostState();
+  const coming = (host?.incoming.length ?? 0) > 0;
   // Asked again as the wallet first looks at Bitcoin (its scan starts at the birthday), as Settings reads it; a core that cannot say is none.
   const looked = useHostState()?.scan?.from;
   const birthdayDue = useAnswer<boolean>("birthday_due", undefined, looked);
@@ -165,13 +167,15 @@ export function useVaultStep(): Next | null {
   if (step) return step;
   // The birthday, if it is still to be written down; else, with no vault yet and nothing held, Home guides the first funding.
   const fund = hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0;
-  return quietStep({ fund, coming, opening: openingHub(contracts) !== null, birthday: { due: birthdayDue === true, block: birthday } });
+  const behind = behindBitcoin({ connections: host?.connections ?? [], hubs: hubs.length, scan: host?.scan ?? null });
+  return quietStep({ fund, coming, behind, opening: openingHub(contracts) !== null, birthday: { due: birthdayDue === true, block: birthday } });
 }
 
 /** What a step says: its title, a line under it and its button (NextStep.kt `stepWords`). */
 export function stepWords(next: Next): { title: string; line: string; action: string } {
   switch (next.type) {
     case "fund":
+      if (next.behind && !next.coming) return { title: "Checking for payments", line: ALREADY_SENT, action: "Show address" };
       // Where the funding stands, as Android's setup card says it (Funding.kt `setupWords`): the stages a card with nothing held yet can be at.
       return { title: "Set up your contract", line: next.coming ? "Your bitcoin is on its way." : "Send bitcoin to open it. It protects what you hold.", action: "Continue" };
     case "confirm":

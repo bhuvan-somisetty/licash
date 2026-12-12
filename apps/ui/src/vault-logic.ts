@@ -634,11 +634,14 @@ export function stageSays(stage: FundingStage, coming: number): string {
 
 // ---- Home's next step ----
 
+/** Said on Home's card while the wallet is behind Bitcoin with nothing seen yet (Funding.kt `ALREADY_SENT`). */
+export const ALREADY_SENT = "Already sent bitcoin? No need to send it again.";
+
 export const RENEW_BLOCKS = 2016;
 
 export type Next =
   /** The first funding guided: `coming` once bitcoin is on its way to the address (Funding.kt `setupWords`). */
-  | { type: "fund"; coming?: boolean }
+  | { type: "fund"; coming?: boolean; behind?: boolean }
   | { type: "confirm" }
   /** `roomy`: the live contracts have room to cover it, so it is moved, not given a contract (NextStep.kt `OnBitcoin`). */
   | { type: "onchain"; coin: number; why: NoOffer | null; roomy?: boolean }
@@ -717,10 +720,10 @@ export function vaultStep(input: { contracts: Contract[]; balance: Balance | nul
  * held, which is when the first funding is guided), then that guide. Never
  * ahead of money at risk, nor of a contract being set up (`opening`).
  */
-export function quietStep(input: { fund: boolean; coming?: boolean; opening?: boolean; birthday: { due: boolean; block: number | null } }): Next | null {
+export function quietStep(input: { fund: boolean; coming?: boolean; behind?: boolean; opening?: boolean; birthday: { due: boolean; block: number | null } }): Next | null {
   const { due, block } = input.birthday;
   if (due && block !== null && block > 0 && !input.opening) return { type: "birthday", block };
-  return input.fund ? { type: "fund", coming: input.coming } : null;
+  return input.fund ? { type: "fund", coming: input.coming, behind: input.behind } : null;
 }
 
 // ---- Exits and consent ----
