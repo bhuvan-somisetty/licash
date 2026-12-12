@@ -1,5 +1,6 @@
 package org.licash.wallet.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -471,6 +472,7 @@ fun Sheet(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
+        BackHandler { if (leave) dismiss() }
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp),
