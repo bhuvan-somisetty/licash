@@ -116,7 +116,7 @@ impl Drop for Taken {
 pub const MAX_DESCRIPTION: usize = 1_024;
 
 /// How much a request's time may be ahead of the bridge's, in seconds.
-const AHEAD: u64 = 300;
+pub(crate) const AHEAD: u64 = 300;
 
 /// How much a request's time may be behind the bridge's, in seconds: one
 /// older is not answered, so that what it asked is remembered only so long.
@@ -205,11 +205,20 @@ async fn reply<T: Transport>(
         .decrypt(secret, &event.pubkey, &event.content)
         .ok()
         .and_then(|plain| Request::from_json(plain).ok());
-    let response = match request {
-        Some(request) => respond(bridge, &event.pubkey.to_bytes(), request, places).await,
-        // Not a request read as one: not answered as one.
-        None => return None,
-    };
+    let request = request?;
+    let link = bridge.link(&event.pubkey.to_bytes());
+    if link.is_ok() {
+        let receipt = crate::store::Request {
+            id: event.id.to_bytes(),
+            at: event.created_at.as_secs() as i64,
+            max_age: MAX_AGE as i64,
+        };
+        if let Err(e) = bridge.store.write(|tx| receipt.remember(tx)) {
+            tracing::debug!(error = %e, "NWC request not admitted");
+            return None;
+        }
+    }
+    let response = respond(bridge, link, request, places).await;
     let content = cipher
         .encrypt(secret, &event.pubkey, &response.as_json())
         .ok()?;
@@ -224,12 +233,12 @@ async fn reply<T: Transport>(
 
 async fn respond<T: Transport>(
     bridge: &Bridge<T>,
-    client: &[u8; 32],
+    link: Result<Link, Error>,
     request: Request,
     places: &mut Places,
 ) -> Response {
     let method = request.method.clone();
-    let answered = match bridge.link(client) {
+    let answered = match link {
         Ok(link) => serve(bridge, &link, request.params, places).await,
         Err(e) => Err(e),
     };

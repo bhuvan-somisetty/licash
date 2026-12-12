@@ -700,8 +700,20 @@ impl<T: Transport> Bridge<T> {
         key: &[u8; 32],
         pairing: Option<&str>,
     ) -> Result<bridge::Account, Error> {
+        self.register_request(key, pairing, None)
+    }
+
+    fn register_request(
+        &self,
+        key: &[u8; 32],
+        pairing: Option<&str>,
+        request: Option<&store::Request>,
+    ) -> Result<bridge::Account, Error> {
         let open = self.config.open;
         self.store.write(|tx| {
+            if let Some(request) = request {
+                request.remember(tx)?;
+            }
             if store::account_of(tx, key)?.is_some() {
                 return Ok(());
             }

@@ -109,13 +109,21 @@ The bridge remembers the recent signatures of keys that hold an account,
 holds, or `--max-accounts`), and refuses more of a key as unavailable
 until older ones expire (10 minutes), rather than forgetting any early:
 however many accounts others register, an account's requests are
-answered. It remembers
-them only while it runs, so it refuses, as unavailable, a request signed
-before it started, which a run before may have answered: its client signs
-it again. A key without
+answered. The bridge records a digest of each signed request before
+acting on it, keeping it through the last second the signature is valid,
+even across restarts. A client whose request was interrupted must sign
+again. A key without
 an account is refused whatever it asks except registering, and a refused
 registration may be asked again, so the bridge does not remember what such
 a key signs and strangers cannot fill its places.
+
+On the first upgrade from bridge records of version 2 or 3 to version 4,
+the bridge cannot know which requests the previous version answered.
+It refuses management and NWC requests dated through five minutes after
+the upgrade, including that last second. Clients with accurate clocks
+can sign again after those five minutes. Restarting does not extend or
+clear this cutoff. New bridges have no such pause. Older releases cannot
+open the upgraded records.
 
 ### Lightning Addresses and zaps
 
@@ -263,8 +271,10 @@ not remembered. It answers 64 requests of live connections at once, at
 most 8 of one account's, and apart 8 of no live connection's: past them,
 a request is not answered. One account's slow payments thus hold at most
 8 places; on an open bridge, 8 accounts together still hold all 64, which
-`--max-accounts` and `--registrations-per-hour` bound. It remembers them only while it runs, so it answers no
-request made before it started, which a run before may have answered: a
+`--max-accounts` and `--registrations-per-hour` bound. It records each live
+connection's event ID before acting, through five minutes after the event's
+timestamp, even across restarts. The relay service also ignores requests
+made before it started: a
 client whose clock is behind may see its first requests after a restart
 go unanswered, and asks again.
 

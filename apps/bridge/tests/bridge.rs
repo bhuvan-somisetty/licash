@@ -2375,7 +2375,7 @@ async fn the_zap_key_is_set_by_the_owner_signing_and_clearing_it_ends_zaps() {
     assert!(net.bridge.zap_receipts().unwrap().is_empty());
 }
 
-/// The records of a bridge of the version before, whose accounts keep no
+/// The records of a bridge of version 2, whose accounts keep no
 /// zap key, open at the next with none: they take no zaps until it is set.
 #[tokio::test]
 async fn records_without_zap_keys_open_and_take_no_zaps() {
@@ -2392,6 +2392,11 @@ async fn records_without_zap_keys_open_and_take_no_zaps() {
     let path = net.dir.path().join("bridge.sqlite");
     {
         let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "DROP TABLE bridge_requests;
+             ALTER TABLE bridge_meta DROP COLUMN replay_floor;",
+        )
+        .unwrap();
         db.execute("ALTER TABLE bridge_accounts DROP COLUMN zap_key", [])
             .unwrap();
         db.execute(
@@ -2415,7 +2420,100 @@ async fn records_without_zap_keys_open_and_take_no_zaps() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
+}
+
+#[tokio::test]
+async fn upgrading_keeps_the_cutoff_for_old_requests_across_a_second_open() {
+    let net = Net::new(false).await;
+    net.owner(0).await;
+    let path = net.dir.path().join("bridge.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TABLE bridge_requests;
+         ALTER TABLE bridge_meta DROP COLUMN replay_floor;
+         UPDATE schema_versions SET version = 3 WHERE component = 'bridge';",
+    )
+    .unwrap();
+    let open = || {
+        let wallet = Wallet::open(&path, reaching(&net.app, &net.provider)).unwrap();
+        Arc::new(Bridge::open(wallet, net.bridge.config().clone()).unwrap())
+    };
+    let floor = || -> i64 {
+        db.query_row("SELECT replay_floor FROM bridge_meta", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = licash_store::now();
+    drop(open());
+    let cutoff = floor();
+    assert!(cutoff > before + bridge::MAX_SKEW);
+    let app = licash_bridge::router(open());
+    assert_eq!(floor(), cutoff);
+    let signed = |at| {
+        let request = Signed::sign(&secret(3), BRIDGE, bridge::ACCOUNT, at, "{}".into()).unwrap();
+        serde_json::to_vec(&request).unwrap()
+    };
+    let at = licash_store::now();
+    assert_eq!(
+        call(&app, bridge::ACCOUNT, Some(signed(at))).await.status,
+        503
+    );
+    db.execute("UPDATE bridge_meta SET replay_floor = ?1", [at])
+        .unwrap();
+    assert_eq!(
+        call(&app, bridge::ACCOUNT, Some(signed(at))).await.status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn a_request_already_answered_is_not_served_again_after_reopening() {
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag, Timestamp};
+    let net = Net::new(false).await;
+    let owner = net.owner(0).await;
+    let at = licash_store::now() + 299;
+    let request = serde_json::to_string(&connect(&[Permission::Receive], None)).unwrap();
+    let signed = Signed::sign(&secret(3), BRIDGE, bridge::CONNECT, at, request).unwrap();
+    let body = serde_json::to_vec(&signed).unwrap();
+    let app = licash_bridge::router(net.bridge.clone());
+    let first = call(&app, bridge::CONNECT, Some(body.clone())).await;
+    assert_eq!(first.status, 200);
+    let connected: bridge::Connected = serde_json::from_slice(&first.body).unwrap();
+    let uri = NostrWalletConnectUri::parse(&connected.uri).unwrap();
+    let make = nip47::Request::make_invoice(MakeInvoiceRequest {
+        amount: 21_000,
+        description: None,
+        description_hash: None,
+        expiry: None,
+    });
+    let content = Nip47Ciphers::NIP04
+        .encrypt(&uri.secret, &uri.public_key, &make.as_json())
+        .unwrap();
+    let event = EventBuilder::new(Kind::WalletConnectRequest, content)
+        .tag(Tag::public_key(uri.public_key))
+        .custom_created_at(Timestamp::from_secs(at as u64))
+        .finalize(&Keys::new(uri.secret.clone()))
+        .unwrap();
+    let answer = nwc::answer(&net.bridge, &event).await.unwrap();
+    let made = nip47::Response::from_event(&uri, &answer, Nip47Ciphers::NIP04).unwrap();
+    assert!(matches!(made.result, Some(ResponseResult::MakeInvoice(_))));
+    let path = net.dir.path().join("bridge.sqlite");
+    let wallet = Wallet::open(&path, reaching(&net.app, &net.provider)).unwrap();
+    let reopened = Arc::new(Bridge::open(wallet, net.bridge.config().clone()).unwrap());
+    reopened.round().await.unwrap();
+    let app = licash_bridge::router(reopened.clone());
+    assert_eq!(call(&app, bridge::CONNECT, Some(body)).await.status, 400);
+    assert_eq!(reopened.account(&owner).unwrap().connections.len(), 1);
+    assert!(nwc::answer(&reopened, &event).await.is_none());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM bridge_requests WHERE expires_at = ?1",
+            [at + 300],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
 }
 
 /// The records of a bridge of an earlier release, whose invoices keep no

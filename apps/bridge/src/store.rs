@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use crate::Error;
 
 pub(crate) const COMPONENT: &str = "bridge";
-pub(crate) const VERSION: i64 = 3;
+pub(crate) const VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 -- The bridge itself: one row.
@@ -114,14 +114,75 @@ CREATE INDEX bridge_invoices_pending ON bridge_invoices (state) WHERE state = 'p
 CREATE UNIQUE INDEX bridge_invoices_zap ON bridge_invoices (zap_id) WHERE zap_id IS NOT NULL;
 ";
 
-/// The steps forward to [`VERSION`]: accounts of version 2 have no zap key,
-/// so take none.
-const STEPS: &[licash_store::Step] = &[licash_store::Step {
-    from: 2,
-    run: licash_store::Run::Sql(
-        "ALTER TABLE bridge_accounts ADD COLUMN zap_key BLOB CHECK (length(zap_key) = 32);",
-    ),
-}];
+const RECEIPTS: &str = "
+ALTER TABLE bridge_meta ADD COLUMN replay_floor INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE bridge_requests (
+    id BLOB PRIMARY KEY CHECK (length(id) = 32),
+    expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX bridge_requests_expiry ON bridge_requests (expires_at);
+";
+
+const STEPS: &[licash_store::Step] = &[
+    licash_store::Step {
+        from: 2,
+        run: licash_store::Run::Sql(
+            "ALTER TABLE bridge_accounts ADD COLUMN zap_key BLOB CHECK (length(zap_key) = 32);",
+        ),
+    },
+    licash_store::Step {
+        from: 3,
+        run: licash_store::Run::Code(start_receipts),
+    },
+];
+
+fn start_receipts(tx: &Transaction<'_>) -> Result<(), licash_store::Error> {
+    tx.execute_batch(RECEIPTS)?;
+    // The previous run may have answered any request up to and including
+    // its last second plus the clock skew, without keeping a receipt.
+    let ahead = licash_api::bridge::MAX_SKEW.max(crate::nwc::AHEAD as i64);
+    tx.execute(
+        "UPDATE bridge_meta SET replay_floor = ?1 WHERE id = 1",
+        [licash_store::now() + ahead + 1],
+    )?;
+    Ok(())
+}
+
+pub(crate) struct Request {
+    pub id: [u8; 32],
+    pub at: i64,
+    pub max_age: i64,
+}
+
+impl Request {
+    pub fn remember(&self, tx: &Transaction<'_>) -> Result<(), Error> {
+        let floor: i64 = tx.query_row(
+            "SELECT replay_floor FROM bridge_meta WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        if self.at < floor {
+            return Err(Error::Unavailable(
+                "bridge upgraded: sign a new request after the first five minutes".into(),
+            ));
+        }
+        let now = licash_store::now();
+        let expires = self.at.saturating_add(self.max_age);
+        if expires < now {
+            return Err(Error::Invalid("a request too old".into()));
+        }
+        tx.execute("DELETE FROM bridge_requests WHERE expires_at < ?1", [now])?;
+        let inserted = tx.execute(
+            "INSERT INTO bridge_requests (id, expires_at) VALUES (?1, ?2)
+             ON CONFLICT(id) DO NOTHING",
+            params![self.id, expires],
+        )?;
+        if inserted == 0 {
+            return Err(Error::Invalid("a request answered already".into()));
+        }
+        Ok(())
+    }
+}
 
 /// Give the invoices of an earlier release of this version their zap
 /// request's id, if they lack it: those it made have none, so that none of
@@ -164,6 +225,7 @@ impl Store {
                 return Err(Error::Invalid("this wallet is a bridge already".into()));
             }
             licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA).map_err(setup)?;
+            tx.execute_batch(RECEIPTS)?;
             crate::notes::tables(tx)?;
             crate::dust::tables(tx)?;
             tx.execute(

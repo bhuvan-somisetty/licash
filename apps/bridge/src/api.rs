@@ -160,6 +160,7 @@ struct Admitted<'a, T: Transport> {
     shared: &'a Shared<T>,
     key: [u8; 32],
     signature: Vec<u8>,
+    receipt: crate::store::Request,
 }
 
 impl<T: Transport> Drop for Admitted<'_, T> {
@@ -268,11 +269,23 @@ impl<T: Transport> Shared<T> {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.admit(&key, &signed.signature.0, signed.at, at)
             .map_err(Failure)?;
+        drop(seen);
         let admitted = Admitted {
             shared: self,
             key,
+            receipt: crate::store::Request {
+                id: crate::sha256(&signed.signature.0),
+                at: signed.at,
+                max_age: MAX_SKEW,
+            },
             signature: signed.signature.0,
         };
+        if path != bridge::REGISTER {
+            self.bridge.account_id(&key)?;
+            self.bridge
+                .store
+                .write(|tx| admitted.receipt.remember(tx))?;
+        }
         Ok((admitted, request))
     }
 }
@@ -291,7 +304,10 @@ async fn register<T: Transport>(
 ) -> Answer<bridge::Account> {
     let (admitted, r): (_, bridge::Register) = s.open(bridge::REGISTER, body)?;
     let key = admitted.key;
-    json(s.bridge.register(&key, r.pairing.as_deref()))
+    json(
+        s.bridge
+            .register_request(&key, r.pairing.as_deref(), Some(&admitted.receipt)),
+    )
 }
 
 async fn account<T: Transport>(
