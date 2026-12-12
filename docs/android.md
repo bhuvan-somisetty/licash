@@ -360,7 +360,23 @@ paid out from), through the provider preferred within the fee limit, to an addre
 of the key never used before, one withdrawal at a time; the page shows
 what the key's addresses hold from the birthday (found with block filters),
 the next address, and how to bring funds back: send them to a Bitcoin
-address shown in Receive. The app calls the rail "onchain" ("N sat onchain", "Sent onchain", the
+address shown in Receive.
+
+"Vary timing and amounts" (off at first) makes withdrawals harder to link
+to the payments that caused them. Once the notes exceed the threshold, the
+wallet draws a wait of 1 to 24 hours and an amount between three quarters
+and 39/40 of the threshold over what is kept (less where the fee limit
+would not fit under it), and withdraws that amount once the wait is over,
+the fees never taking from what is kept. The plan is kept across restarts
+and syncs, dropped if the notes fall back to the threshold, and drawn
+anew for each withdrawal. A withdrawal can still start only on a sync, so
+a wallet that is not running withdraws later. Should more than twice the
+threshold be held beyond what contracts can recover, the wait is skipped
+and all but what is kept is withdrawn, as without the switch. Smaller
+withdrawals mean more of them, and more in fees. The page shows the
+ranges and, while one waits, the next withdrawal and its time. The ranges
+are the wallet's own; those set with `licash-wallet cold set` are kept
+as long as the threshold, amount kept and fee limit stay the same. The app calls the rail "onchain" ("N sat onchain", "Sent onchain", the
 Onchain tab), and keeps "Bitcoin" for the network it catches up with,
 its fees and the money itself. How the app looks and speaks, and the shared
 parts to build a screen of, are in [apps/DESIGN.md](../apps/DESIGN.md).

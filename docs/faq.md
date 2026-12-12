@@ -140,6 +140,19 @@ would recover them; the phone keeps receiving there
 No: think of it as a checking account. Keep savings in cold storage, and
 spend from Licash.
 
+### Can my withdrawals to cold storage be linked to my income?
+
+A withdrawal made right after a payment, of exactly what it brought, is
+easy to match to it. With "Vary timing and amounts" on, the wallet waits a
+random 1 to 24 hours and withdraws an amount drawn within limits it picks
+from your threshold, so neither the time nor the amount follows the
+payment. It costs more withdrawals and so more fees, and keeps more on the
+phone for up to a day; it withdraws at once if more than twice your
+threshold is held without a contract's protection. Each withdrawal still
+goes to a fresh address of your cold storage, and anyone who knows that
+cold wallet can see what reaches it
+([details](android.md#settings)).
+
 ### Who makes the proof, and how heavy is it?
 
 The hub, only in a dispute: about 75 seconds on an RTX 3090, half an hour

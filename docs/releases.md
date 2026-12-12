@@ -126,10 +126,12 @@ until it ends. The rules a change follows for that:
 
 The steps so far add tables and nullable columns alone, and start no work:
 the hub's ledger 6 to 7 (early releases of locks) and 7 to 8 (point locks),
-the wallet 8 to 9 (early releases), 9 to 10 (transaction locks) and 10 to 11
-(point locks, the tweaks of swaps, the parts of a payment from several hubs),
-the provider 3 to 4 (point swaps and parts). A file of the build before
-reads, once stepped, as having released, pointed and split nothing.
+the wallet 8 to 9 (early releases), 9 to 10 (transaction locks), 10 to 11
+(point locks, the tweaks of swaps, the parts of a payment from several hubs)
+and 11 to 12 (the privacy of withdrawals to cold storage and the plan drawn
+under it), the provider 3 to 4 (point swaps and parts). A file of the build
+before reads, once stepped, as having released, pointed and split nothing,
+and withdraws to cold storage without privacy.
 
 A failing test of a contract above (a fixture, a stored layout, a quoted
 field) is a break of a build in use: change the code, not the test, unless

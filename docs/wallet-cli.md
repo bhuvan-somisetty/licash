@@ -566,6 +566,19 @@ frozen by `device export` neither counted nor paid out from), never less
 than the threshold over `--keep` (waiting while no hub holds that), through
 the provider announced asking least within `--max-fee-percent` of it (1% by
 default), one withdrawal at a time: run it now and then, as with `cron`.
+`--privacy` makes withdrawals harder to link to the payments that caused
+them: once the notes exceed the threshold, `cold run` draws a wait and an
+amount, kept until a payout to the next address is recorded, and
+withdraws that amount once the wait is over. By default it waits 1 to 24
+hours and draws three quarters to 39/40 of the threshold over `--keep`
+(less where the fee limit would not fit under it), and skips the wait,
+withdrawing all but `--keep`, once more than twice the threshold is held
+beyond what the wallet's contracts can recover. `--delay MIN-MAX` sets
+the wait in hours (`--delay 0`, none), `--amount LOW-HIGH` the amount in
+sat (`--amount all`, all but `--keep`), and `--ceiling SAT` the
+unprotected notes past which the wait is skipped; each implies
+`--privacy`. The highest amount and its fees must fit under the threshold
+over `--keep`. Notes falling back to the threshold drop the plan.
 `cold show` prints the balance found and the next address (looked for first
 with `--chain`), `cold clear` stops withdrawing. To bring funds back, pay an
 address of `receive --onchain` from the cold wallet: the coin is found by
