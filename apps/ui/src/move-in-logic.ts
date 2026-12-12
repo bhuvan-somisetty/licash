@@ -16,7 +16,8 @@ export const MOVE_COIN_TOO_SMALL = "This coin is too small to bring in here.";
 export const MOVE_HUB_TAKES_NONE = "This hub takes no coins now.";
 export const MOVE_COIN_CHOOSE = "Coin";
 export const MOVE_HUB_CHOOSE = "Hub";
-export const moveCoinLabel = (c: SendableCoin): string => `Move ${sat(c.value)}`;
+/** The button that moves `c`: naming the coin, or where `several` ways are offered, the coin used by whichever is chosen (MoveIn.kt `moveCoinLabel`). */
+export const moveCoinLabel = (c: SendableCoin, several = false): string => (several ? "Use this coin" : `Move ${sat(c.value)}`);
 
 /** What a move waits on, as the core's call comes to it: said while it lasts (Engine.kt `MOVE_SETTING_UP`). */
 export const MOVE_SETTING_UP = "Setting it up with the hub";

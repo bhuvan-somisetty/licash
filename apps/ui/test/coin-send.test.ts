@@ -135,8 +135,17 @@ describe("moving a coin to Licash", () => {
   });
   test("its button names the coin, and the sheet says one short line", () => {
     expect(moveCoinLabel(coins[1]!)).toBe("Move 90,000 sat");
+    expect(moveCoinLabel(coins[1]!, true)).toBe("Use this coin");
     expect(MOVE_COIN_SAYS).toBe("Move it to Licash to use it there.");
     expect(MOVE_COIN_TITLE).toBe("Move to Licash");
+  });
+  test("the fee coin is warned about beside the button that spends it, after the choices", async () => {
+    const view = await Bun.file("src/move-in.tsx").text();
+    expect(view.indexOf("move-coin-fee-coin")).toBeGreaterThan(view.indexOf("move-hub-choice"));
+    expect(view.indexOf("move-coin-fee-coin")).toBeLessThan(view.indexOf("move-in-anyway"));
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/MoveIn.kt").text();
+    expect(kotlin.indexOf("move-coin-fee-coin")).toBeGreaterThan(kotlin.indexOf("move-hub-choice"));
+    expect(kotlin.indexOf("move-coin-fee-coin")).toBeLessThan(kotlin.indexOf("move-in-anyway"));
   });
   test("the fee coin is warned about as it is when sent", () => {
     expect(coinWarning({ ...coins[0]!, fee_coin: true })).toBe(COIN_FEE_COIN_SAYS);

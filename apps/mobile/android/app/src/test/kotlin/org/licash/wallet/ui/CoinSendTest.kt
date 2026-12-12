@@ -205,6 +205,7 @@ class CoinSendTest {
         assertEquals(a, largestCoin(listOf(a)))
         assertNull(largestCoin(emptyList()))
         assertEquals("Move 9,000 sat", moveCoinLabel(b))
+        assertEquals("Use this coin", moveCoinLabel(b, several = true))
     }
 
     private fun hub(url: String = "https://hub.example", contracts: Boolean = false) = Hub(

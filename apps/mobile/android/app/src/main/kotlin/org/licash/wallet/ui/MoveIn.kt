@@ -64,7 +64,8 @@ internal enum class MoveWay(val title: String, val says: String) {
     OPEN("Open a contract", "Protects it as well"),
 }
 
-internal fun moveCoinLabel(coin: SendableCoin) = "Move ${sat(coin.value)}"
+/** The button that moves `coin`: naming the coin, or where `several` ways are offered, the coin used by whichever is chosen. */
+internal fun moveCoinLabel(coin: SendableCoin, several: Boolean = false) = if (several) "Use this coin" else "Move ${sat(coin.value)}"
 
 /** The coin moved when none is chosen: the largest (the first of equals). */
 internal fun largestCoin(coins: List<SendableCoin>): SendableCoin? =
@@ -219,7 +220,6 @@ internal fun MoveCoinSheet(
                     }
                 }
             }
-            coinWarning(coin, anyNoReserve(ui.contracts))?.let { Column(Modifier.testTag("move-coin-fee-coin")) { Say(it) } }
             if (hubs.size > 1) {
                 Text(MOVE_HUB_CHOOSE, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -255,9 +255,12 @@ internal fun MoveCoinSheet(
             if (unprotected && canOpen) {
                 TextButton(onClick = { opening = true }, modifier = Modifier.testTag("move-open-instead")) { Text("Open a contract with it") }
             }
+            if (offer != MoveOffer.NONE) {
+                coinWarning(coin, anyNoReserve(ui.contracts))?.let { Column(Modifier.testTag("move-coin-fee-coin")) { Say(it) } }
+            }
             Spacer(Modifier.height(12.dp))
             if (offer != MoveOffer.NONE) BigButton(
-                if (way == MoveWay.OPEN) "Continue" else moveCoinLabel(coin),
+                if (way == MoveWay.OPEN) "Continue" else moveCoinLabel(coin, several = offer == MoveOffer.BOTH),
                 Modifier.fillMaxWidth().testTag("move-in-anyway"),
                 enabled = hub != null && offer != MoveOffer.READING,
                 busy = moving,

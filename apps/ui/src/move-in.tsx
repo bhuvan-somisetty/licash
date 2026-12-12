@@ -147,11 +147,6 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
             </div>
           </div>
         ) : null}
-        {warning ? (
-          <div data-testid="move-coin-fee-coin">
-            <Say text={warning} />
-          </div>
-        ) : null}
         {hubs.length > 1 ? (
           <div class="coins">
             <span class="slider-label">{MOVE_HUB_CHOOSE}</span>
@@ -202,9 +197,14 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
         {failure ? <Problem title="Couldn't move it" failure={failure} /> : null}
         {unprotected && canOpen ? <Button label="Open a contract with it" kind="quiet" onClick={() => setOpening(true)} testid="move-open-instead" /> : null}
         {moving ? <Waited stage={MOVE_SETTING_UP} leave /> : null}
+        {offer !== "none" && warning ? (
+          <div data-testid="move-coin-fee-coin">
+            <Say text={warning} />
+          </div>
+        ) : null}
         {offer === "none" ? null : (
           <Actions>
-            <Button label={way === "open" ? "Continue" : moveCoinLabel(coin)} onClick={move} disabled={!hub || offer === "reading" || moving} testid="move-in-anyway" />
+            <Button label={way === "open" ? "Continue" : moveCoinLabel(coin, offer === "both")} onClick={move} disabled={!hub || offer === "reading" || moving} testid="move-in-anyway" />
           </Actions>
         )}
       </div>
