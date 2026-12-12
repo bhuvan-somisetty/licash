@@ -4541,6 +4541,63 @@ mod tests {
         assert_eq!((back.amount, back.fold_height), (5_000, Some(100)));
         assert_eq!(back.folds, signed.folds);
     }
+    /// A fold signed pays her wallet her claim and her reserve, by its txid, until
+    /// a scan finds its coin: with no claim only the reserve, and none of a
+    /// contract not folded, nor of one whose fold pays nothing.
+    #[test]
+    fn a_fold_signed_pays_her_claim_and_her_reserve_by_its_txid() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::testing::wallet_file(dir.path());
+        let store = Store::open(&file).unwrap();
+        let ids = [[1; 32], [2; 32], [3; 32]];
+        for (n, id) in ids.iter().enumerate() {
+            let state: &[u8] = match n {
+                2 => b"of a later version",
+                _ => &crate::testing::opened().holder,
+            };
+            store
+                .insert(&super::super::store::New {
+                    id: *id,
+                    hub: "http://hub.example",
+                    mock: true,
+                    deposit: bitcoin::OutPoint {
+                        txid: Txid::all_zeros(),
+                        vout: n as u32,
+                    },
+                    value: 60_000,
+                    price: 23_000,
+                    cap: 4_096,
+                    assert_height: 300,
+                    close_height: 500,
+                    since: 0,
+                    state,
+                })
+                .unwrap();
+        }
+        let claimed = Txid::from_byte_array([7; 32]);
+        let unclaimed = Txid::from_byte_array([8; 32]);
+        let nothing = Txid::from_byte_array([9; 32]);
+        let owed = || super::super::fold_returns(&file, &store.list().unwrap()).unwrap();
+        assert!(owed().is_empty());
+        store
+            .start_recovery(
+                &ids[0],
+                FORMAT,
+                Stage::Folding.as_str(),
+                &State {
+                    amount: 5_000,
+                    ..State::default()
+                }
+                .encode(),
+            )
+            .unwrap();
+        fold_signing(&store, &ids[0], &claimed).unwrap();
+        store.fold(&ids[1], &unclaimed).unwrap();
+        store.fold(&ids[2], &nothing).unwrap();
+        let mut got = owed();
+        got.sort();
+        assert_eq!(got, vec![(claimed, 25_000), (unclaimed, 20_000)]);
+    }
     #[test]
     fn a_publication_fee_allowed_is_written_only_once_set() {
         let plain = String::from_utf8(State::default().encode()).unwrap();

@@ -324,7 +324,7 @@ private fun OnBitcoin(engine: Engine, ui: Ui, open: (Activity) -> Unit, toHub: (
     var openCoin by remember { mutableStateOf<SendableCoin?>(null) }
     LaunchedEffect(ui.balance, ui.history) { engine.sendableCoins().onSuccess { coins = it } }
     Text(
-        sat(b.onchain + b.moving + b.opening),
+        sat(b.onchain + b.moving + b.opening + b.returning),
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
         style = Heading,
     )

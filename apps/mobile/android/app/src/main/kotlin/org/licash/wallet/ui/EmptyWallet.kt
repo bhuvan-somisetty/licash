@@ -113,6 +113,7 @@ internal fun EmptyWallet(
             }
             if (balance.reserved > 0uL) Line("In reserve", sat(balance.reserved))
             if (balance.moving + balance.opening > 0uL) Line("Being added", sat(balance.moving + balance.opening))
+            if (balance.returning > 0uL) Line(RETURNING_ROW, sat(balance.returning))
         }
         if (dust.isNotEmpty()) Group("Dust") {
             Say(DUST_MEANS)

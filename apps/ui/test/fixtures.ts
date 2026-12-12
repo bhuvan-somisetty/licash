@@ -179,7 +179,8 @@ export const balance: Balance = {
   "covered_msat": 0,
   "reserved": 0,
   "fees": 0,
-  "opening_coins": 0
+  "opening_coins": 0,
+  "returning": 0
 };
 export const found: FoundHub[] = [
   {
@@ -454,7 +455,8 @@ export const balanceSamples: BalanceSample[] = [
       "onchain": 0,
       "opening": 0,
       "opening_coins": 0,
-      "reserved": 0
+      "reserved": 0,
+      "returning": 0
     }
   }
 ];

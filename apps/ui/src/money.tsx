@@ -260,7 +260,7 @@ function OnBitcoin() {
         <Info title="Onchain" text={ON_BITCOIN_MEANS} />
       </TopBar>
       <div class="figures heading" data-testid="money-total">
-        <span class="figure-number">{(balance.onchain + balance.moving + balance.opening).toLocaleString("en-US")}</span>
+        <span class="figure-number">{(balance.onchain + balance.moving + balance.opening + balance.returning).toLocaleString("en-US")}</span>
         <span class="figure-unit"> sat</span>
       </div>
       <Group>

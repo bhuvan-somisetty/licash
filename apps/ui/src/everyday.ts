@@ -68,7 +68,7 @@ export interface Protection {
 export function protection(b: Balance): Protection {
   const held = b.notes_msat + b.notes_pending_msat;
   const credit = Math.max(0, held - b.covered_msat);
-  const total = held + (b.onchain + b.moving + b.opening + b.reserved) * 1000;
+  const total = held + (b.onchain + b.moving + b.opening + b.reserved + b.returning) * 1000;
   return { protected: total - credit, open: credit, reserved: b.reserved * 1000, total };
 }
 

@@ -223,6 +223,7 @@ fn the_view_reads_what_the_host_answers() {
             reserved: 0,
             fees: 0,
             opening_coins: 0,
+            returning: 0,
         },
     );
     fixtures += &constant(

@@ -73,7 +73,7 @@ fun msatOf(typed: String): ULong? {
  * contracts, which are its own though not to spend until each ends.
  */
 val Balance.total: ULong
-    get() = notesMsat + notesPendingMsat + satToMsat(onchain + moving + opening + reserved)
+    get() = notesMsat + notesPendingMsat + satToMsat(onchain + moving + opening + reserved + returning)
 
 /**
  * Of [total], what hubs owe on trust alone, in msat: the notes no contract

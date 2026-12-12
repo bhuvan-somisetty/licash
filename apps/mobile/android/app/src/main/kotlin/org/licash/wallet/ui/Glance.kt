@@ -9,12 +9,14 @@ import org.licash.wallet.Ui
 import org.licash.wallet.key
 import org.licash.wallet.unpaid
 import org.licash.wallet.msat
+import org.licash.wallet.sat
 
 /**
  * What Home says is going on, in one line at most, and what a tap on it
- * opens: a payment under way before anything else, then protection being
- * set up, then what kept the last sync short. Nothing going on, nothing
- * said; catching up with Bitcoin is said by the connections ([links]).
+ * opens: a payment under way before anything else, then what is coming back
+ * from contracts closed early, then protection being set up, then what kept
+ * the last sync short. Nothing going on, nothing said; catching up with
+ * Bitcoin is said by the connections ([links]).
  */
 sealed interface Glance {
     val text: String
@@ -30,6 +32,11 @@ sealed interface Glance {
     /** Protection being set up at `hub`: where the money is, on a tap. */
     data class Protecting(val hub: String) : Glance {
         override val text: String get() = "Opening a contract"
+    }
+
+    /** `amount` sat coming back onchain from contracts closed early, no coin of it found yet: the onchain page, on a tap. */
+    data class Returning(val amount: ULong) : Glance {
+        override val text: String get() = "Returning ${sat(amount)} onchain"
     }
 
     /** The last look for payments fell short: `reason`, on a tap. */
@@ -57,6 +64,7 @@ fun glance(ui: Ui, now: Long): Glance? {
     return when {
         lines.size == 1 -> lines.single()
         lines.size > 1 -> Glance.Many(lines.size)
+        ui.balance.returning > 0uL -> Glance.Returning(ui.balance.returning)
         opening != null -> Glance.Protecting(opening)
         ui.problem != null -> Glance.Behind(ui.problem)
         else -> null

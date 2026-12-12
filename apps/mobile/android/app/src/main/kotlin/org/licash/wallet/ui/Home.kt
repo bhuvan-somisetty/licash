@@ -259,6 +259,7 @@ private fun Going(ui: Ui, money: (String?) -> Unit, history: () -> Unit, open: (
             is Glance.One -> ({ open(going.activity) })
             is Glance.Many -> history
             is Glance.Protecting -> ({ money(going.hub) })
+            is Glance.Returning -> ({ money(ON_BITCOIN) })
             is Glance.Behind -> ({ why = going.reason })
         },
     )

@@ -240,6 +240,7 @@ pub fn read(path: &Path) -> Result<Option<Vec<BalanceSample>>> {
                 reserved: 0,
                 fees: 0,
                 opening_coins: 0,
+                returning: 0,
             },
         })
     })?;

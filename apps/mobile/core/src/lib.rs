@@ -739,6 +739,12 @@ pub struct Balance {
     #[cfg_attr(feature = "native", uniffi(default = 0))]
     #[serde(default)]
     pub opening_coins: u64,
+    /// On Bitcoin, coming back to the wallet from contracts it closed early:
+    /// their fold is signed, and no coin of it is found yet. Counted, apart
+    /// from the rest, until a scan finds it, then as `onchain`.
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    #[serde(default)]
+    pub returning: u64,
 }
 
 /// A recovery contract with a hub, as the wallet keeps it.

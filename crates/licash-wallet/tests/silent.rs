@@ -1286,6 +1286,34 @@ async fn the_block_a_coin_signed_into_anothers_transaction_is_spent_in_is_known(
     assert_eq!(s.wallet.silent_spent_at(&coin).unwrap(), None);
 }
 
+#[tokio::test]
+async fn a_payment_found_stays_seen_after_its_coin_is_spent() {
+    let s = setup().await;
+    s.wallet.watch_silent(HUB, 1).unwrap();
+    let paying = s.pay(&[s.address()], &[10_000]);
+    let txid = paying.compute_txid();
+    assert!(!s.wallet.silent_saw(&txid).unwrap());
+    s.mine(vec![paying]);
+    s.scan().await.unwrap();
+    assert!(s.wallet.silent_saw(&txid).unwrap());
+    let coin = s.wallet.silent_coins().unwrap()[0].outpoint;
+    let (tx, mut prevouts) = shared(&s.chain.lock().unwrap(), coin, 55_000);
+    let theirs = tx.input[0].previous_output;
+    let script = ScriptBuf::from_bytes(vec![0x51]);
+    prevouts[0].script_pubkey = ScriptBuf::new_p2wsh(&script.wscript_hash());
+    let output = prevouts[0].clone();
+    s.chain.lock().unwrap().outputs.insert(theirs, output);
+    let signed = s.wallet.sign_input(&tx, &prevouts, 1).unwrap();
+    s.mine(vec![signed]);
+    s.scan().await.unwrap();
+    assert!(s.wallet.silent_coins().unwrap().is_empty());
+    assert!(s.wallet.silent_saw(&txid).unwrap());
+    assert!(!s
+        .wallet
+        .silent_saw(&Txid::from_byte_array([5; 32]))
+        .unwrap());
+}
+
 #[test]
 fn a_wallets_contract_secrets_are_its_own_and_its_spending_roots() {
     let dir = tempfile::tempdir().unwrap();

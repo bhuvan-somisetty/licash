@@ -73,14 +73,19 @@ fun safeSplit(share: Protection, onBitcoin: ULong, opening: ULong = 0uL): SafeSp
 
 /**
  * The bitcoin on its way, apart from what is onchain: what a contract being
- * opened takes (`opening`, `Ui.opening` or a contract being set up) or what
- * is being added to the balance, said as it is, in sat. None if none is.
+ * opened takes (`opening`, `Ui.opening` or a contract being set up), what
+ * is being added to the balance, or what contracts closed early return
+ * (`returning`), said as it is, in sat. None if none is.
  */
 fun onTheWay(balance: Balance, opening: Boolean): Pair<String, ULong>? {
-    val amount = balance.moving + balance.opening
+    val amount = balance.moving + balance.opening + balance.returning
     if (amount == 0uL) return null
+    if (amount == balance.returning) return RETURNING_ROW to amount
     return (if (opening) OPENING_ROW else "Being added") to amount
 }
+
+/** What the money coming back from contracts closed early is called, apart from what is onchain. */
+const val RETURNING_ROW = "Coming back"
 
 /**
  * The rows of the Onchain page that explain its total: each as its label, its
@@ -93,6 +98,7 @@ fun onchainRows(balance: Balance, coming: ULong): List<Triple<String, ULong, Str
     Triple("Of it, kept for fees", balance.fees, "fees"),
     Triple("Being added", balance.moving, "moving"),
     Triple("Change coming back", balance.opening, "change"),
+    Triple("Coming back from contracts", balance.returning, "returning"),
     Triple("Arriving", coming, "coming"),
 ).filter { it.second > 0uL }
 
@@ -181,7 +187,7 @@ fun protection(balance: Balance): Protection =
         balance.credit,
         satToMsat(balance.reserved),
         onchainOnly = balance.onchain > 0uL && balance.notesMsat + balance.notesPendingMsat == 0uL &&
-            balance.coveredMsat == 0uL && balance.opening == 0uL && balance.reserved == 0uL,
+            balance.coveredMsat == 0uL && balance.opening == 0uL && balance.reserved == 0uL && balance.returning == 0uL,
     )
 
 /** Whether any contract still protecting or opening holds no reserve of hers: not one whose reserve is unknown. */

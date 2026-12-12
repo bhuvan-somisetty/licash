@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { msatDigits } from "../src/format";
-import { OPENING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { OPENING_ROW, RETURNING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
 import { exposed, percent, protection } from "../src/everyday";
 import { hubCover } from "../src/vault-logic";
 import { balance, contract, history } from "./fixtures";
@@ -15,6 +15,11 @@ const input = (more: Partial<Parameters<typeof glance>[0]> = {}) => ({ incoming:
 describe("the total and how much of it is protected", () => {
   test("all the wallet holds: notes, bitcoin, and its reserves in vaults", () => {
     expect(totalMsat(b({ notes_msat: 1_000_000, notes_pending_msat: 500, onchain: 2, moving: 3, opening: 4, reserved: 5 }))).toBe(1_000_500 + 14_000);
+  });
+
+  test("what comes back from a close counts in the total, and is not only onchain", () => {
+    expect(totalMsat(b({ notes_msat: 1_000_000, returning: 25_000 }))).toBe(1_000_000 + 25_000_000);
+    expect(held(b({ onchain: 5_000, returning: 25_000 })).onchainOnly).toBe(false);
   });
 
   test("the shield: none with nothing held, all when nothing is exposed, none when nothing is covered", () => {
@@ -119,6 +124,14 @@ describe("what is going on", () => {
     expect(doing({ kind: "sent", amount_msat: 1000 }, true)).toBe("Receiving 1 sat");
   });
 
+  test("what comes back onchain from a close is told with its amount, after payments and before a vault being opened", () => {
+    expect(glance(input({ returning: 25_000 }))).toEqual({ type: "returning", text: "Returning 25,000 sat onchain", amount: 25_000 });
+    expect(glance(input({ returning: 25_000, history: [line({ id: "a" })] }))).toMatchObject({ type: "one", text: "Sending 42,000 sat" });
+    const opening = vault({ type: "opening" }, { id: "c2", hub: "https://h.example", step: { type: "uploading" } });
+    expect(glance(input({ returning: 25_000, contracts: [opening], problem: "late" }))).toMatchObject({ type: "returning" });
+    expect(glance(input({ returning: 0 }))).toBeNull();
+  });
+
   test("several are counted, those coming with those under way", () => {
     expect(glance(input({ incoming: [line({ id: "x", kind: "onchain" })], history: [line({ id: "a" })] }))).toEqual({ type: "many", text: "2 in progress", count: 2 });
   });
@@ -162,6 +175,8 @@ describe("bitcoin being opened is told apart from what is onchain (Words.kt safe
     expect(onTheWay({ moving: 30_000, opening: 10_000 }, true)).toEqual({ label: OPENING_ROW, amount: 40_000 });
     expect(onTheWay({ moving: 30_000, opening: 10_000 }, false)).toEqual({ label: "Being added", amount: 40_000 });
     expect(onTheWay({ moving: 0, opening: 0 }, true)).toBeNull();
+    expect(onTheWay({ moving: 0, opening: 0, returning: 25_000 }, true)).toEqual({ label: RETURNING_ROW, amount: 25_000 });
+    expect(onTheWay({ moving: 3_000, opening: 0, returning: 25_000 }, false)).toEqual({ label: "Being added", amount: 28_000 });
     expect(settingUpContract([])).toBe(false);
   });
 });
@@ -177,6 +192,7 @@ describe("the Onchain page's rows explain its total (Words.kt onchainRows)", () 
       ["Change coming back", 2_000, "change"],
       ["Arriving", 7, "coming"],
     ]);
+    expect(onchainRows(b({ returning: 25_000 }), 0)).toEqual([["Coming back from contracts", 25_000, "returning"]]);
     expect(onchainRows(b({ onchain: 17_400 }), 0)).toEqual([["In your wallet", 17_400, "kept"]]);
     expect(onchainRows(b({}), 0)).toEqual([]);
   });

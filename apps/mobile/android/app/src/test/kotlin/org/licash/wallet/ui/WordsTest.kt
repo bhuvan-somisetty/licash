@@ -444,6 +444,17 @@ class WordsTest {
     }
 
     @Test
+    fun what_is_returning_from_a_close_counts_in_the_total_and_is_told_apart() {
+        val back = balance(notes = 1_000_000uL).copy(returning = 25_000uL)
+        assertEquals(1_000_000uL + 25_000_000uL, back.total)
+        assertEquals("Coming back" to 25_000uL, onTheWay(back, opening = false))
+        assertEquals("Coming back" to 25_000uL, onTheWay(back, opening = true))
+        assertEquals("Being added" to 28_000uL, onTheWay(back.copy(moving = 3_000uL), opening = false))
+        assertEquals(listOf(Triple("Coming back from contracts", 25_000uL, "returning")), onchainRows(back, 0uL))
+        assertFalse(protection(balance(onchain = 5_000uL).copy(returning = 25_000uL)).onchainOnly)
+    }
+
+    @Test
     fun the_onchain_rows_explain_its_total_and_leave_out_what_holds_nothing() {
         val held = balance(onchain = 139_379uL).copy(openingCoins = 100_000uL, fees = 5_000uL, moving = 3_000uL, opening = 2_000uL)
         assertEquals(

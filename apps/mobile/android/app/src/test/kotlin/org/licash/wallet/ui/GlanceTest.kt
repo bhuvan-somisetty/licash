@@ -137,6 +137,17 @@ class GlanceTest {
     }
 
     @Test
+    fun a_close_returning_onchain_is_told_with_its_amount_after_payments_and_before_protection() {
+        val back = Ui(balance = Ui().balance.copy(returning = 25_000uL), chain = synced)
+        val returning = glance(back, now)
+        assertEquals(Glance.Returning(25_000uL), returning)
+        assertEquals("Returning 25,000 sat onchain", returning?.text)
+        assertEquals("Sending 10,000 sat", glance(back.copy(history = listOf(line(Kind.SENT))), now)?.text)
+        assertEquals(Glance.Returning(25_000uL), glance(back.copy(opening = "https://hub.example", problem = "late"), now))
+        assertNull(glance(back.copy(balance = back.balance.copy(returning = 0uL)), now))
+    }
+
+    @Test
     fun a_payment_comes_before_protection_then_a_problem() {
         val all = Ui(
             history = listOf(line(Kind.SENT)), opening = "https://hub.example", problem = "No hub answered",

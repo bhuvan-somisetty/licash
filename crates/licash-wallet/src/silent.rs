@@ -1373,6 +1373,21 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
+    /// Whether a scan ever found a coin of the wallet paid by `txid`, spent
+    /// since or not.
+    pub fn silent_saw(&self, txid: &Txid) -> Result<bool, Error> {
+        self.store.read(|c| {
+            let seen = c
+                .query_row(
+                    "SELECT 1 FROM silent_coins WHERE txid = ?1 LIMIT 1",
+                    params![txid.to_byte_array()],
+                    |_| Ok(()),
+                )
+                .optional()?;
+            Ok(seen.is_some())
+        })
+    }
+
     /// Sign input `index` of `tx`, another party's transaction spending one
     /// of the wallet's coins among coins of its own, as a contract's
     /// funding does: on the key path, committing to `prevouts`, the coin

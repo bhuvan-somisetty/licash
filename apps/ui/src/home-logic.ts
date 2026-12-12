@@ -3,13 +3,13 @@
 // the one line of what is going on (Glance.kt).
 
 import { keyOf, LEAST_PAYOUT, netOf, shownHistory } from "./everyday";
-import { digits, msat } from "./format";
+import { digits, msat, sat } from "./format";
 import type { Activity, Balance, Connection, Contract, Scan, TorStatus } from "./types";
 
 // ---- Total and protection ----
 
 /** All the wallet holds, in msat: notes, bitcoin, and its reserves in vaults (Format.kt `Balance.total`). */
-export const totalMsat = (b: Balance): number => b.notes_msat + b.notes_pending_msat + (b.onchain + b.moving + b.opening + b.reserved) * 1000;
+export const totalMsat = (b: Balance): number => b.notes_msat + b.notes_pending_msat + (b.onchain + b.moving + b.opening + b.reserved + b.returning) * 1000;
 
 /** Of the total, what hubs owe on their word alone: the notes no vault covers (Format.kt `Balance.credit`). */
 export const creditMsat = (b: Balance): number => Math.max(0, b.notes_msat + b.notes_pending_msat - b.covered_msat);
@@ -29,7 +29,7 @@ export const HELD_ONCHAIN = "Held onchain";
 /** How much of `b` is protected, in msat (Words.kt `protection`). */
 export function held(b: Balance): Held {
   const credit = creditMsat(b);
-  const onchainOnly = b.onchain > 0 && b.notes_msat + b.notes_pending_msat === 0 && b.covered_msat === 0 && b.opening === 0 && b.reserved === 0;
+  const onchainOnly = b.onchain > 0 && b.notes_msat + b.notes_pending_msat === 0 && b.covered_msat === 0 && b.opening === 0 && b.reserved === 0 && b.returning === 0;
   return { protected: totalMsat(b) - credit, open: credit, onchainOnly };
 }
 
@@ -87,6 +87,8 @@ export type Glance =
   | { type: "one"; text: string; activity: Activity; coming: boolean }
   /** Several under way: the history, on a tap. */
   | { type: "many"; text: string; count: number }
+  /** `amount` sat coming back onchain from contracts closed early, no coin of it found yet: the onchain page, on a tap. */
+  | { type: "returning"; text: string; amount: number }
   /** A vault being set up at `hub`: where the money is, on a tap. */
   | { type: "protecting"; text: string; hub: string }
   /** The last look for payments fell short: `reason`, on a tap. */
@@ -146,10 +148,16 @@ export function safeSplit(p: { protected: number; reserved: number }, onBitcoin:
 /** What the money paying a contract being opened is called, apart from what is onchain (Words.kt `OPENING_ROW`). */
 export const OPENING_ROW = "Opening";
 
-/** The bitcoin on its way, apart from what is onchain: what a contract being opened takes, or what is being added to the balance, in sat; null if none (Words.kt `onTheWay`). */
-export function onTheWay(b: { moving: number; opening: number }, opening: boolean): { label: string; amount: number } | null {
-  const amount = b.moving + b.opening;
-  return amount === 0 ? null : { label: opening ? OPENING_ROW : "Being added", amount };
+/** What the money coming back from contracts closed early is called, apart from what is onchain (Words.kt `RETURNING_ROW`). */
+export const RETURNING_ROW = "Coming back";
+
+/** The bitcoin on its way, apart from what is onchain: what a contract being opened takes, what is being added to the balance, or what contracts closed early return, in sat; null if none (Words.kt `onTheWay`). */
+export function onTheWay(b: { moving: number; opening: number; returning?: number }, opening: boolean): { label: string; amount: number } | null {
+  const returning = b.returning ?? 0;
+  const amount = b.moving + b.opening + returning;
+  if (amount === 0) return null;
+  if (amount === returning) return { label: RETURNING_ROW, amount };
+  return { label: opening ? OPENING_ROW : "Being added", amount };
 }
 
 /** The rows of the Onchain page that explain its total: label, sat and test id, those holding nothing left out; `coming` is what is on its way in, in sat (Words.kt `onchainRows`). */
@@ -160,6 +168,7 @@ export function onchainRows(b: Balance, coming: number): [string, number, string
     ["Of it, kept for fees", b.fees, "fees"],
     ["Being added", b.moving, "moving"],
     ["Change coming back", b.opening, "change"],
+    ["Coming back from contracts", b.returning, "returning"],
     ["Arriving", coming, "coming"],
   ];
   return rows.filter((r) => r[1] > 0);
@@ -180,6 +189,8 @@ export interface GlanceInput {
   unpaid: ReadonlySet<string>;
   /** What the last look for payments fell short of, if it did. */
   problem: string | null;
+  /** Sat coming back onchain from contracts closed early (`Balance.returning`). */
+  returning?: number;
   /** Advanced mode: notes being kept in shape are told too. */
   advanced: boolean;
   /** Seconds since 1970. */
@@ -188,7 +199,7 @@ export interface GlanceInput {
 
 /**
  * What Home says is going on, in one line at most: a payment under way
- * before anything else, then a vault being set up, then what kept the
+ * before anything else, then what comes back from contracts closed early, then a vault being set up, then what kept the
  * last look short; nothing going on, nothing said (Glance.kt `glance`).
  * Left out: a line under way for longer than a week, and a deposit whose
  * payment on Bitcoin was never sent; the history keeps both.
@@ -206,6 +217,7 @@ export function glance(input: GlanceInput): Glance | null {
   const lines = [...coming, ...under];
   if (lines.length === 1) return lines[0]!;
   if (lines.length > 1) return { type: "many", text: `${lines.length} in progress`, count: lines.length };
+  if (input.returning) return { type: "returning", text: `Returning ${sat(input.returning)} onchain`, amount: input.returning };
   if (opening !== null) return { type: "protecting", text: "Opening a contract", hub: opening };
   if (input.problem) return { type: "behind", text: "Not up to date", reason: input.problem };
   return null;

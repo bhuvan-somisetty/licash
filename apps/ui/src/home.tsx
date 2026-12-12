@@ -59,6 +59,8 @@ function Going(props: { going: Glance }) {
         return core.caps.details ? () => router.push({ page: "details", sub: keyOf(g.activity) }) : undefined;
       case "many":
         return () => router.push({ page: "activity" });
+      case "returning":
+        return core.caps.holdings ? () => router.push({ page: "money", sub: "onchain" }) : undefined;
       case "protecting":
         return core.caps.holdings ? () => router.push({ page: "money", sub: `hub:${encodeURIComponent(g.hub)}` }) : undefined;
       case "behind":
@@ -146,7 +148,7 @@ export function Home(props: { state: HostState }) {
   const contracts = useAnswer<Contract[]>("contracts") ?? [];
   const unpaid = useUnpaid(history);
   const [advanced] = useAdvanced();
-  const going = glance({ incoming: props.state.incoming, history: history ?? [], contracts, unpaid, problem: props.state.problem, advanced, now: Date.now() / 1000 });
+  const going = glance({ incoming: props.state.incoming, history: history ?? [], contracts, unpaid, problem: props.state.problem, returning: balance?.returning, advanced, now: Date.now() / 1000 });
   const move = async () => {
     setMoveFailure(null);
     try {

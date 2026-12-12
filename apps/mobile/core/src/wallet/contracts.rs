@@ -805,8 +805,19 @@ pub fn contracted_balance<T: Transport>(
             |coin: &OutPoint| wallet.silent_spent_at(coin).ok().flatten().is_some();
         let paying = paying_fundings(&all, reserved, spent_in_block);
         balance.reserved = holder::reserved(wallet.path(), &all, tip, &paying).map_err(failed)?;
+        let folds = holder::fold_returns(wallet.path(), &all).map_err(failed)?;
+        balance.returning = returning(&folds, |txid| wallet.silent_saw(txid).unwrap_or(true));
     }
     Ok(())
+}
+
+/// What `folds`, each a fold's txid with what it pays her wallet, still owe
+/// it: those of which `seen` finds no coin of hers, as a scan has not found
+/// them. A fold seen is in her coins, so it is no more counted here, whether
+/// it was spent since or not.
+fn returning(folds: &[(Txid, u64)], seen: impl Fn(&Txid) -> bool) -> u64 {
+    let unseen = folds.iter().filter(|(txid, _)| !seen(txid));
+    unseen.map(|(_, sat)| sat).sum()
 }
 
 /// `c` as the apps show it at `tip`, with what it `covers` of the notes
@@ -1722,6 +1733,21 @@ mod tests {
         };
         assert_eq!(covered(std::slice::from_ref(&genuine)), 68_000);
         assert_eq!(covered(&[genuine, mock]), 68_000);
+    }
+
+    /// A fold is returning until a scan finds a coin of it, then it is her coin
+    /// and no more returning, spent since or not: each fold counted once.
+    #[test]
+    fn a_fold_is_returning_until_its_coin_is_seen_and_never_both() {
+        let (a, b) = (
+            Txid::from_byte_array([1; 32]),
+            Txid::from_byte_array([2; 32]),
+        );
+        let folds = [(a, 25_000), (b, 7_000)];
+        assert_eq!(returning(&[], |_| false), 0);
+        assert_eq!(returning(&folds, |_| false), 32_000);
+        assert_eq!(returning(&folds, |t| *t == a), 7_000);
+        assert_eq!(returning(&folds, |_| true), 0);
     }
 
     #[test]

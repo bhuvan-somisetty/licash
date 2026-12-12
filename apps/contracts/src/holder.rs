@@ -647,6 +647,42 @@ pub fn reserved(
     Ok(reserves(wallet_file, &held)?.values().sum())
 }
 
+/// What each fold of `contracts` of `wallet_file` pays her wallet, in sat, by
+/// the fold's txid: her claim (the notes it retired) and her reserve, whatever
+/// the fee, which the hub pays. Of the contracts whose fold is signed, which
+/// [`Contract::over`] counts as closed and [`reserved`] stops holding: the
+/// money is hers on Bitcoin from then on, though no coin of it is seen until a
+/// scan finds the fold. None of a fold that pays her nothing.
+pub fn fold_returns(
+    wallet_file: &Path,
+    contracts: &[Contract],
+) -> Result<Vec<(bitcoin::Txid, u64)>> {
+    let folded: Vec<(&Contract, bitcoin::Txid)> = (contracts.iter())
+        .filter(|c| c.abandoned.is_none())
+        .filter_map(|c| c.folded.map(|txid| (c, txid)))
+        .collect();
+    if folded.is_empty() {
+        return Ok(Vec::new());
+    }
+    let owned: Vec<Contract> = folded.iter().map(|(c, _)| (*c).clone()).collect();
+    let reserves = reserves(wallet_file, &owned)?;
+    let claims: HashMap<[u8; 32], u64> = recovery::recoveries(wallet_file)?
+        .into_iter()
+        .filter(|r| {
+            r.irrevocable && matches!(r.stage, recovery::Stage::Folding | recovery::Stage::Done)
+        })
+        .map(|r| (r.id, r.claimed))
+        .collect();
+    Ok(folded
+        .into_iter()
+        .map(|(c, txid)| {
+            let claim = claims.get(&c.id).copied().unwrap_or(0);
+            (txid, claim + reserves.get(&c.id).copied().unwrap_or(0))
+        })
+        .filter(|(_, sat)| *sat > 0)
+        .collect())
+}
+
 /// Whether her reserve in `c` is held at `tip`, as [`reserved`] says,
 /// `spending` the contracts a forced close past giving up spends.
 pub fn holds_reserve(

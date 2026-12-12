@@ -129,6 +129,8 @@ export interface Balance {
   fees: number;
   /** Of `onchain`, the coins contracts being opened will deposit: not sendable until funded. */
   opening_coins: number;
+  /** On Bitcoin, coming back from contracts closed early: their fold is signed, no coin of it found yet. */
+  returning: number;
 }
 
 export interface Rate {
