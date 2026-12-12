@@ -198,4 +198,10 @@ class ChooseContractTest {
         // Kept by an older app: her part only, now to pay.
         assertEquals(Intent.PAY, intentOf("FITS"))
     }
+
+    @Test
+    fun the_opening_says_how_long_it_takes_and_what_it_uploads() {
+        assertEquals("About 15 min · 251 MB upload", setupSays(251_000_000uL))
+        assertEquals("About 15 min · 2.5 MB upload", setupSays(2_510_000uL))
+    }
 }

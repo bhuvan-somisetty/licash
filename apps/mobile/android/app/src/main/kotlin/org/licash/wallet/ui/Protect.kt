@@ -818,6 +818,9 @@ internal const val FIXED_PART = 1_000uL
 /** How long opening a contract is said to take before its own pace says more: the core's first estimate, `FIRST_GUESS`. */
 internal const val SETUP_TAKES = "About 15 min"
 
+/** What opening a contract is said to take and upload to the hub, before it is confirmed: `About 15 min · 251 MB upload`, `download` bytes of it. */
+internal fun setupSays(download: ULong): String = "$SETUP_TAKES · ${megabytes(download)} upload"
+
 /** What a protection paid for with notes waits for: its coin of `value` sat on Bitcoin. */
 internal fun paidWaits(value: ULong): String = "Paid with notes: set up once its coin of ${sat(value)} is onchain"
 

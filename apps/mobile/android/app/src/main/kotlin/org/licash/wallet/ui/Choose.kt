@@ -532,7 +532,6 @@ internal fun Choosing(
         More(modifier = Modifier.testTag("contract-more")) {
             Lasting(blocks, range, q.lostBlocks) { blocks = it }
             if (!warned) ExitLine(q.exitBlocks)
-        Line("Takes", SETUP_TAKES)
         }
         Worth(q.mock)
         decline?.let {
@@ -579,6 +578,7 @@ internal fun Choosing(
     Line("Covers up to", sat(s.cap), tag = "quote-cap")
     Line("Lasts", span(protectsFor.toLong(), blockSecs), tag = "quote-for")
     Line("Cost", sat(cost), tag = "quote-price")
+    Line("Opening", setupSays(q.download), tag = "quote-opening")
     Line(
         if (s.bought) "From your balance" else "Paid with",
         if (s.bought) sat(s.value) else "${sat(s.value)} onchain",
@@ -621,7 +621,6 @@ internal fun Choosing(
             }
         }
         if (!warned) ExitLine(q.exitBlocks)
-        Line("Takes", SETUP_TAKES)
     }
     val now = System.currentTimeMillis() / 1000
     Text(

@@ -711,7 +711,7 @@ fun transferred(t: Transfer, busy: Boolean = false): String {
 }
 
 /** `bytes` in megabytes, to a tenth below 10: `0.4 MB`, `12 MB`. */
-private fun megabytes(bytes: ULong): String {
+internal fun megabytes(bytes: ULong): String {
     val mb = bytes.toDouble() / 1_000_000
     return if (mb < 10) String.format(Locale.US, "%.1f MB", mb) else "${mb.roundToLong()} MB"
 }
