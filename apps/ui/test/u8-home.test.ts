@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { msatDigits } from "../src/format";
-import { COMING_BACK_ONCHAIN, ON_ITS_WAY, headlineLabel, OPENING_ROW, RETURNING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { AVAILABLE_IN_LICASH, COMING_BACK_ONCHAIN, ON_ITS_WAY, headline, headlineLabel, OPENING_ROW, RETURNING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
 import { exposed, percent, protection } from "../src/everyday";
 import { hubCover } from "../src/vault-logic";
 import { balance, contract, history } from "./fixtures";
@@ -33,6 +33,29 @@ describe("the total and how much of it is protected", () => {
     expect(headlineLabel(b({}))).toBeNull();
     expect(headlineLabel(b({ notes_msat: 2_500, returning: 149_999 }))).toBeNull();
     expect(headlineLabel(b({ notes_pending_msat: 1_000, opening: 2 }))).toBeNull();
+  });
+
+  test("Home leads with what is in Licash and says where the rest is while there are no notes (Words.kt headline)", () => {
+    const notes = b({ notes_msat: 2_500 });
+    expect(headline(notes)).toEqual({ figure: "2.5", label: AVAILABLE_IN_LICASH });
+    expect(headline({ ...notes, returning: 149_999 })).toEqual({ figure: "2.5", label: AVAILABLE_IN_LICASH });
+    expect(headline({ ...notes, opening: 2_000 })).toEqual({ figure: "2.5", label: AVAILABLE_IN_LICASH });
+    expect(headline(b({}))).toEqual({ figure: "0", label: AVAILABLE_IN_LICASH });
+    expect(headline(b({ onchain: 500 }))).toEqual({ figure: "500", label: null });
+    expect(headline(b({ onchain: 500, moving: 40 }))).toEqual({ figure: "500", label: null });
+    expect(headline(b({ returning: 149_999 }))).toEqual({ figure: "149,999", label: COMING_BACK_ONCHAIN });
+    expect(headline(b({ onchain: 11, returning: 149_999 }))).toEqual({ figure: "150,010", label: COMING_BACK_ONCHAIN });
+    expect(headline(b({ opening: 2 }))).toEqual({ figure: "2", label: ON_ITS_WAY });
+    expect(headline(b({ moving: 40 }))).toEqual({ figure: "40", label: ON_ITS_WAY });
+    expect(headline(b({ reserved: 3 }))).toEqual({ figure: "0", label: AVAILABLE_IN_LICASH });
+    expect(headline(b({ notes_pending_msat: 1_000 }))).toEqual({ figure: "0", label: AVAILABLE_IN_LICASH });
+  });
+
+  test("the words are Android's (Words.kt)", async () => {
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Words.kt").text();
+    for (const [name, value] of [["COMING_BACK_ONCHAIN", COMING_BACK_ONCHAIN], ["ON_ITS_WAY", ON_ITS_WAY], ["AVAILABLE_IN_LICASH", AVAILABLE_IN_LICASH]] as const) {
+      expect(kotlin).toContain(`const val ${name} = "${value}"`);
+    }
   });
 
   test("the shield: none with nothing held, all when nothing is exposed, none when nothing is covered", () => {

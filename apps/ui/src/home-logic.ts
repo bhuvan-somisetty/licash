@@ -3,7 +3,7 @@
 // the one line of what is going on (Glance.kt).
 
 import { keyOf, LEAST_PAYOUT, netOf, shownHistory } from "./everyday";
-import { digits, msat, sat } from "./format";
+import { digits, msat, msatDigits, sat } from "./format";
 import type { Activity, Balance, Connection, Contract, Scan, TorStatus } from "./types";
 
 // ---- Total and protection ----
@@ -28,6 +28,7 @@ export const HELD_ONCHAIN = "Held onchain";
 
 export const COMING_BACK_ONCHAIN = "Coming back onchain";
 export const ON_ITS_WAY = "On its way";
+export const AVAILABLE_IN_LICASH = "Available in Licash";
 
 /** What Home says under its figure while no note is held and bitcoin is coming back from a close or on its way in, so the figure never reads as lost; null otherwise (Words.kt `headline`). */
 export function headlineLabel(b: Balance): string | null {
@@ -35,6 +36,14 @@ export function headlineLabel(b: Balance): string | null {
   if (b.returning > 0) return COMING_BACK_ONCHAIN;
   if (b.moving + b.opening > 0) return ON_ITS_WAY;
   return null;
+}
+
+/** Home's big figure, in sat, and the words under it: none for bitcoin held onchain, which its own row says (Words.kt `headline`). */
+export function headline(b: Balance): { figure: string; label: string | null } {
+  if (held(b).onchainOnly) return { figure: digits(b.onchain), label: null };
+  const where = headlineLabel(b);
+  if (where) return { figure: msatDigits(totalMsat(b)), label: where };
+  return { figure: msatDigits(b.notes_msat), label: AVAILABLE_IN_LICASH };
 }
 
 /** How much of `b` is protected, in msat (Words.kt `protection`). */

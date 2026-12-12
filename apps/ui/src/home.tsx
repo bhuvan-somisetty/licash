@@ -17,9 +17,9 @@ import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
 import { useDonees } from "./dust";
 import { keyOf, nextStep, protection, shownHistory } from "./everyday";
-import { msatDigits, sat } from "./format";
+import { sat } from "./format";
 import { Icon } from "./icons";
-import { type Glance, HELD_ONCHAIN, figureSize, glance, gaugeShare, headlineLabel, held, maybeUnpaid, openingHub, protectionLabel, totalMsat } from "./home-logic";
+import { type Glance, HELD_ONCHAIN, figureSize, glance, gaugeShare, headline, held, maybeUnpaid, openingHub, protectionLabel, totalMsat } from "./home-logic";
 import { Actions, Button, Entry, Group, NetworkChip, Problem, Say, Sheet, StepCard, Value, Wordmark } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -95,12 +95,15 @@ function Going(props: { going: Glance }) {
 function Total(props: { balance: Balance | null; opening: boolean }) {
   const core = useCore();
   const router = useRouter();
-  const figure = props.balance ? msatDigits(totalMsat(props.balance)) : null;
+  const lead = props.balance ? headline(props.balance) : null;
+  const figure = lead ? lead.figure : null;
   const heldNow = props.balance ? held(props.balance) : null;
   // Said beside the balance only where vaults are: with none, all of it is on a hub's word. Not while one is being set up.
   const label = heldNow && core.caps.vaults && !props.opening ? protectionLabel(heldNow) : null;
-  const where = props.balance ? headlineLabel(props.balance) : null;
+  const where = lead ? lead.label : null;
   const to = core.caps.holdings ? () => router.push({ page: "money" }) : undefined;
+  const toOnchain = core.caps.holdings ? () => router.push({ page: "money", sub: "onchain" }) : undefined;
+  const onchainRow = props.balance && !heldNow?.onchainOnly && props.balance.onchain > 0 ? sat(props.balance.onchain) : null;
   const figures = (
     <div class="figures" data-testid="balance">
       <span class={`figure-number ${figure ? figureSize(figure) : "large"}`}>
@@ -131,6 +134,12 @@ function Total(props: { balance: Balance | null; opening: boolean }) {
             <Icon name={label === HELD_ONCHAIN ? "bitcoin" : label === "Not protected" ? "warning" : "shield"} size={16} />
             <span data-testid="protection">{label}</span>
           </span>
+        </button>
+      ) : null}
+      {onchainRow ? (
+        <button class="onchain-row" onClick={toOnchain} disabled={!toOnchain} data-testid="onchain-balance">
+          <Icon name="bitcoin" size={16} />
+          <span>{onchainRow} onchain</span>
         </button>
       ) : null}
     </>

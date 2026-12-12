@@ -2538,6 +2538,26 @@ button.pill.going {
   cursor: default;
 }
 
+.onchain-row {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  color: var(--on-var);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.onchain-row:disabled {
+  cursor: default;
+}
+
 .home-gauge {
   display: block;
   width: 180px;
