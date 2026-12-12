@@ -405,39 +405,12 @@ impl Wallet {
     }
 
     /// What the contracts hold of her money besides her coins and notes, for
-    /// the balance's past to count ([`held`]); `time_of` tells the time of
-    /// the block at a height.
+    /// the balance's past to count ([`held_in_contracts`]).
     pub(super) fn held_in_contracts(
         &self,
         time_of: &dyn Fn(u32) -> Option<i64>,
     ) -> Result<Vec<Held>, LicashError> {
-        let all = holder::list(self.wallet.path()).map_err(failed)?;
-        if all.is_empty() {
-            return Ok(Vec::new());
-        }
-        let reserves = holder::reserves(self.wallet.path(), &all).map_err(failed)?;
-        let receipts: Vec<Activity> = (self.wallet.receipts()?.iter())
-            .map(|r| crate::history::received_activity(r, None))
-            .collect();
-        // The transactions that paid her back as a contract closed, with
-        // the block each is in.
-        let recovered = holder::recovery::recoveries(self.wallet.path()).map_err(failed)?;
-        let journal = self.wallet.journal()?;
-        let returned_at = |c: &holder::Contract| {
-            let by_recovery = recovered.iter().filter(|r| r.id == c.id);
-            let by_recovery = by_recovery.flat_map(|r| [r.fold, r.payout, r.sweep]);
-            let paid: Vec<Txid> = c.folded.into_iter().chain(by_recovery.flatten()).collect();
-            let coins = journal.coins.iter().filter(|j| paid.contains(&j.txid));
-            coins.filter_map(|j| time_of(j.height)).min()
-        };
-        Ok(held(
-            &all,
-            self.tip(),
-            &reserves,
-            receipts,
-            &returned_at,
-            time_of,
-        ))
+        held_in_contracts(&self.wallet, self.tip(), time_of)
     }
 
     /// The coins that paid for the fundings of contracts, with their
@@ -1129,6 +1102,36 @@ fn returned(
     by
 }
 
+/// What the contracts hold of her money besides her coins and notes, for
+/// the balance's past to count ([`held`]); `tip` is the chain's height and
+/// `time_of` tells the time of the block at a height.
+pub fn held_in_contracts<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    time_of: &dyn Fn(u32) -> Option<i64>,
+) -> Result<Vec<Held>, LicashError> {
+    let all = holder::list(wallet.path()).map_err(failed)?;
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reserves = holder::reserves(wallet.path(), &all).map_err(failed)?;
+    let receipts: Vec<Activity> = (wallet.receipts()?.iter())
+        .map(|r| crate::history::received_activity(r, None))
+        .collect();
+    // The transactions that paid her back as a contract closed, with
+    // the block each is in.
+    let recovered = holder::recovery::recoveries(wallet.path()).map_err(failed)?;
+    let journal = wallet.journal()?;
+    let returned_at = |c: &holder::Contract| {
+        let by_recovery = recovered.iter().filter(|r| r.id == c.id);
+        let by_recovery = by_recovery.flat_map(|r| [r.fold, r.payout, r.sweep]);
+        let paid: Vec<Txid> = c.folded.into_iter().chain(by_recovery.flatten()).collect();
+        let coins = journal.coins.iter().filter(|j| paid.contains(&j.txid));
+        coins.filter_map(|j| time_of(j.height)).min()
+    };
+    Ok(held(&all, tip, &reserves, receipts, &returned_at, time_of))
+}
+
 /// What `contracts` hold of her money at `tip` that is neither a coin nor
 /// a note, for the balance's past to count as the balance counts it now:
 /// her reserve in each (`reserves`, by id) until it is over, and her funded
@@ -1138,7 +1141,6 @@ fn returned(
 /// from which the price is gone from the balance's past. `returned_at` tells
 /// when a contract paid her back on Bitcoin as it closed; `time_of` the time
 /// of the block at a height.
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn held(
     contracts: &[holder::Contract],
     tip: u32,

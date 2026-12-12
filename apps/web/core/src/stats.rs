@@ -1,6 +1,6 @@
 //! What the wallet has done and held, as the Android core tells it
 //! (`licash_mobile::stats` and `samples`), over what the web wallet has: its
-//! history, no contracts, and the times of the blocks of its coins that the
+//! history, what its contracts hold (with the `vaults` feature), and the times of the blocks of its coins that the
 //! scan learned from its Esplora source. Without them (no chain source, or
 //! not yet looked) a coin found has no time: its event has none, and a coin
 //! is not placed in the balance over time.
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use licash_mobile::{
     samples::{self, BalanceSample},
-    stats::{self as shared, BalancePoint, Stats, StatsParts},
+    stats::{self as shared, BalancePoint, Held, Stats, StatsParts},
 };
 use licash_wallet::{Transport, Wallet};
 
@@ -29,14 +29,40 @@ pub fn stats<T: Transport>(
     Ok(shared::stats(wallet, parts)?)
 }
 
-/// What the wallet held at each of `instants` (seconds since 1970).
+/// What the contracts hold of the wallet's money at `tip`, as the Android
+/// core counts it: none without the `vaults` feature.
+#[cfg(feature = "vaults")]
+fn held_in_contracts<T: Transport>(
+    wallet: &Wallet<T>,
+    tip: u32,
+    times: &HashMap<u32, i64>,
+) -> Result<Vec<Held>, Failure> {
+    Ok(licash_mobile::contracts::held_in_contracts(
+        wallet,
+        tip,
+        &|height| times.get(&height).copied(),
+    )?)
+}
+
+#[cfg(not(feature = "vaults"))]
+fn held_in_contracts<T: Transport>(
+    _wallet: &Wallet<T>,
+    _tip: u32,
+    _times: &HashMap<u32, i64>,
+) -> Result<Vec<Held>, Failure> {
+    Ok(Vec::new())
+}
+
+/// What the wallet held at each of `instants` (seconds since 1970), the
+/// chain being at `tip`.
 pub fn balance_over<T: Transport>(
     wallet: &Wallet<T>,
     times: &HashMap<u32, i64>,
+    tip: u32,
     instants: Vec<i64>,
 ) -> Result<Vec<BalancePoint>, Failure> {
-    // The web wallet keeps no contracts: nothing is held in them.
-    Ok(shared::balance_over(wallet, instants, &[], &|height| {
+    let held = held_in_contracts(wallet, tip, times)?;
+    Ok(shared::balance_over(wallet, instants, &held, &|height| {
         times.get(&height).copied()
     })?)
 }
@@ -141,15 +167,45 @@ mod tests {
         assert_eq!((events[0].amount_msat, events[0].at), (40_000_000, None));
         let at = vec![1_700_000_100];
         assert_eq!(
-            balance_over(&wallet, &none, at.clone()).unwrap()[0].bitcoin_msat,
+            balance_over(&wallet, &none, 0, at.clone()).unwrap()[0].bitcoin_msat,
             0
         );
 
         let times = HashMap::from([(coin.height, 1_700_000_000)]);
         let events = stats(&wallet, &times).unwrap().events;
         assert_eq!(events[0].at, Some(1_700_000_000));
-        let points = balance_over(&wallet, &times, at).unwrap();
+        let points = balance_over(&wallet, &times, 0, at).unwrap();
         assert_eq!(points[0].bitcoin_msat, 40_000_000);
         assert_eq!(serde_json::to_value(&points[0]).unwrap()["licash_msat"], 0);
+    }
+
+    #[cfg(feature = "vaults")]
+    #[test]
+    fn what_a_contract_holds_is_counted_as_the_android_core_counts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Fake::new(Chain::new(3)),
+        )
+        .unwrap();
+        let times = HashMap::new();
+        assert!(held_in_contracts(&wallet, 100, &times).unwrap().is_empty());
+        licash_contracts::holder::seed_contract(
+            wallet.path(),
+            "https://hub.example",
+            &Default::default(),
+        )
+        .unwrap();
+        assert!(held_in_contracts(&wallet, 100, &times).unwrap().is_empty());
+        rusqlite::Connection::open(wallet.path())
+            .unwrap()
+            .execute("UPDATE contracts SET funding = ?1", [[7u8; 32]])
+            .unwrap();
+        let held = held_in_contracts(&wallet, 100, &times).unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!((held[0].id, held[0].price), ([1; 32], 23_000));
+        balance_over(&wallet, &times, 100, vec![1_700_000_000]).unwrap();
     }
 }

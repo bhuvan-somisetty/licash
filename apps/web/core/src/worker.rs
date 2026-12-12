@@ -1684,7 +1684,12 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         };
         "balance_over" false (instants: Vec<i64>) => {
             let times = WORKER.with_borrow(|worker| worker.times.clone());
-            crate::stats::balance_over(w()?.as_ref(), &times, instants)?
+            let wallet = w()?;
+            #[cfg(feature = "vaults")]
+            let tip = crate::vault::vaults().tip(wallet.as_ref());
+            #[cfg(not(feature = "vaults"))]
+            let tip = 0;
+            crate::stats::balance_over(wallet.as_ref(), &times, tip, instants)?
         };
         "balance_samples" false () => crate::stats::samples(w()?.as_ref())?;
         "holdings" false () => licash_mobile::holdings::holdings(w()?.as_ref()).map_err(Failure::from)?;
