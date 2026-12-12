@@ -288,14 +288,14 @@ function Bitcoin(props: { state: HostState }) {
       {!used ? (
         <Group>
           <div class="stack">
-            <p class="hint" data-testid="bitcoin-unused">Nothing here looks at Bitcoin until you ask for a Bitcoin address in Receive, or reset the chain state below. Then it looks from the current block on.</p>
+            <p class="hint" data-testid="bitcoin-unused">Nothing here looks at Bitcoin until you ask for a Bitcoin address in Receive, or reset the chain state below. Then it looks from that moment on.</p>
           </div>
         </Group>
       ) : (
       <Group>
         <div class="steps">
           <Step mark={scan ? "done" : "now"} title="Connecting" detail={scan ? undefined : "Reaching the Bitcoin source"} />
-          <Step mark={!scan ? "next" : checking ? "now" : "done"} title="Checking blocks" detail={scan && checking ? `Block ${scan.next} of ${scan.height}` : undefined} />
+          <Step mark={!scan ? "next" : checking ? "now" : "done"} title="Checking" detail={scan && checking ? `Block ${scan.next} of ${scan.height}` : undefined} />
           <Step mark={scan && !checking ? "done" : "next"} title="Up to date" last />
         </div>
       </Group>
@@ -364,7 +364,7 @@ function ResetChain(props: { close: () => void }) {
     <Sheet title="Reset chain state?" close={props.close}>
       <Say text={web
         ? "Looks for your payments again from the block you name, or from where this wallet first looked (the current block, if it never did). Nothing you hold is lost; it can take a while."
-        : "Downloads Bitcoin's blocks again and looks for your payments from the start. Nothing you hold is lost; it can take a while."} />
+        : "Looks through Bitcoin again for your payments, from the start. Nothing you hold is lost; it can take a while."} />
       {web ? (
         <Field label="Look from block"><input inputMode="numeric" value={from} onInput={(e) => setFrom(e.currentTarget.value)} placeholder="where it first looked" data-testid="reset-from" /></Field>
       ) : null}

@@ -463,7 +463,7 @@ internal fun ResetChain(engine: Engine) {
     Entry("Reset chain state", tag = "reset-chain") { error = null; asking = true }
     if (!asking) return
     Sheet("Reset chain state?", dismiss = { asking = false }, dismissable = !busy) {
-        Say("Downloads Bitcoin's blocks again and looks for your payments from the start. Nothing you hold is lost; it can take a while.")
+        Say("Looks through Bitcoin again for your payments, from the start. Nothing you hold is lost; it can take a while.")
         error?.let { Problem(it) }
         BigButton(if (busy) "Resetting…" else "Reset", Modifier.fillMaxWidth().testTag("reset"), enabled = !busy) {
             busy = true

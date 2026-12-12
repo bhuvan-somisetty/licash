@@ -65,15 +65,15 @@ private const val COLD_MEANS =
 
 private const val BRING_BACK =
     "To bring funds back, send them from your cold storage to an onchain address shown in Receive. " +
-        "Licash finds the coin and offers to protect it or move it into notes."
+        "Licash finds the coin and offers to protect it or move it into your balance."
 
 private const val VERIFY_MEANS =
     "Open your cold storage and compare its public key and address type with the ones below. " +
         "Funds withdrawn to a key you do not control cannot be recovered."
 
 private const val ADDRESS_LATER =
-    "Licash shows the first address only once this is saved, and a withdrawal can follow at once if your notes " +
-        "already exceed the threshold. This review checks the public key and address type, not an address."
+    "Licash shows the first address only once this is saved, and a withdrawal can follow at once if your balance " +
+        "already exceeds the threshold. This review checks the public key and address type, not an address."
 
 private val KEY_IN_TEXT = Regex("[xztv]pub[1-9A-HJ-NP-Za-km-z]{100,115}")
 

@@ -705,7 +705,7 @@ export const COLD_SCRIPTS = [
 export const COLD_MEANS =
   "Automatically send extra bitcoin to a fresh cold storage address. Licash can see that account's balance but can't spend it. Never enter private keys.";
 export const BRING_BACK =
-  "To bring funds back, send them from your cold storage to an onchain address shown in Receive. Licash finds the coin and offers to protect it or move it into notes.";
+  "To bring funds back, send them from your cold storage to an onchain address shown in Receive. Licash finds the coin and offers to protect it or move it into your balance.";
 
 /** Whether `key` is an extended key whose kind of address must be said. */
 export const needsScript = (key: string) => /^[xt]pub/.test(key.trim());
@@ -783,8 +783,8 @@ function ColdSetup(props: { before: ColdStorage | null; done: () => void }) {
               </select>
             </Field>
           ) : null}
-          <Field label="Withdraw past (sat)" hint="When your notes exceed this"><input inputMode="numeric" value={threshold} onInput={(e) => setThreshold(e.currentTarget.value)} data-testid="cold-threshold" /></Field>
-          <Field label="Keep (sat)" hint="Left in notes after a withdrawal, at most the threshold"><input inputMode="numeric" value={keep} onInput={(e) => setKeep(e.currentTarget.value)} data-testid="cold-keep" /></Field>
+          <Field label="Withdraw past (sat)" hint="When your balance exceeds this"><input inputMode="numeric" value={threshold} onInput={(e) => setThreshold(e.currentTarget.value)} data-testid="cold-threshold" /></Field>
+          <Field label="Keep (sat)" hint="Left in Licash after a withdrawal, at most the threshold"><input inputMode="numeric" value={keep} onInput={(e) => setKeep(e.currentTarget.value)} data-testid="cold-keep" /></Field>
           <Field label="Most in fees (%)" hint="Of each withdrawal; skipped while it costs more"><input inputMode="decimal" value={percent} onInput={(e) => setPercent(e.currentTarget.value)} data-testid="cold-fee" /></Field>
           <Field label="Wallet birthday (block, optional)" hint="Where to start counting its coins; empty for now"><input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} data-testid="cold-birthday" /></Field>
           {failure ? <Problem title="Couldn't save" failure={failure} /> : null}
