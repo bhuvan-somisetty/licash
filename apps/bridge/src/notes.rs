@@ -409,6 +409,9 @@ impl<T: Transport> Bridge<T> {
                 self.config.max_payment.unwrap_or_default()
             )));
         }
+        if self.balance_of(account)? < amount {
+            return Err(Error::Insufficient(format!("{amount} msat asked")));
+        }
         let hub = &self.config.hub;
         let fee = (self.wallet.send_fee(hub, payout.amount)).map_err(wallet_error)?;
         let reserve = msat(payout.amount.saturating_add(fee))?;

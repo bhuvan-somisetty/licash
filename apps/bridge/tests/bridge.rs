@@ -3252,6 +3252,31 @@ async fn an_account_withdraws_all_it_holds_by_the_amount_it_says() {
     );
 }
 
+/// A payout above the account's balance is refused as the account holding
+/// too little, whatever the bridge's own wallet holds: never as the bridge
+/// being unavailable.
+#[tokio::test]
+async fn a_payout_above_the_balance_is_insufficient_not_unavailable() {
+    let net = Net::new(false).await;
+    let owner = net.owner(20_000).await;
+    let to = net.user(11, 0).await;
+    let reached = to.hub_urls(HUB).unwrap();
+    let code = to.payment_code(&reached[..1]).unwrap().licash.unwrap();
+    for (id, amount) in [(1, 19_001), (2, 1_000_000_000_000)] {
+        let payout = bridge::Payout {
+            id: hex::encode([id; 32]),
+            amount: Msat::from_msat(amount),
+            code: code.to_string(),
+        };
+        let refused = net.bridge.payout(&owner, &payout).await;
+        assert!(
+            matches!(&refused, Err(Error::Insufficient(_))),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(balance(&net, &owner), 19_000);
+}
+
 /// A balance below what a payout costs is offered to donate to the
 /// operator: given once whole, at once and with no fee, and listed in its
 /// activity.
