@@ -113,6 +113,13 @@ internal fun bearerWorthless(amount: ULong, fee: ULong?): Boolean = fee != null 
 internal const val BEARER_UNTAKEABLE =
     "Taking it would cost all of it, so no one could take it. You could only take it back."
 
+/** Said where a note cannot be made for want of money in Licash while bitcoin is held onchain. */
+internal const val BEARER_ONCHAIN_TITLE = "Not enough in Licash"
+internal const val BEARER_ONCHAIN_SAYS = "Your bitcoin is held onchain."
+
+/** Whether a note cannot be made for too little (`short`) while some of the wallet's bitcoin is held onchain, to be moved to Licash. */
+internal fun bearerHeldOnchain(short: Boolean, onchain: ULong): Boolean = short && onchain > 0uL
+
 /** A fee in words: `None` if there is none. */
 internal fun bearerFeeWords(fee: ULong): String = if (fee == 0uL) "None" else msat(fee)
 

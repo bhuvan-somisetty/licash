@@ -134,4 +134,19 @@ class BearerTest {
         assertEquals(Reading.Bad("Not a bearer note"), reading(ScanRead.Invalid("not a bearer note")))
         assertEquals("Reading animated code, 42%", readingWords(42))
     }
+
+    @Test
+    fun a_note_short_of_money_while_bitcoin_is_onchain_offers_the_move() {
+        assertTrue(bearerHeldOnchain(short = true, onchain = 1uL))
+        assertFalse(bearerHeldOnchain(short = true, onchain = 0uL))
+        assertFalse(bearerHeldOnchain(short = false, onchain = 50_000uL))
+        assertEquals("Not enough in Licash", BEARER_ONCHAIN_TITLE)
+        assertEquals("Your bitcoin is held onchain.", BEARER_ONCHAIN_SAYS)
+        assertEquals("Move to Licash", MOVE_COIN_TITLE)
+    }
+
+    @Test
+    fun a_refused_camera_says_to_paste_instead() {
+        assertEquals("Allow the camera to scan QR codes, or paste instead.", CAMERA_DENIED)
+    }
 }

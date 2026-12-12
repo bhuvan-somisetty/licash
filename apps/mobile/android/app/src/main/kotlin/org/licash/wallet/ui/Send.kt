@@ -555,7 +555,11 @@ fun Send(
                                 }
                                 if (bearerMode && cashOut == null && !bearerOnly) {
                                     // Straight to an amount; past notes are in Activity.
-                                    MakeBearer(engine, ui) { makeBearer(it) }
+                                    MakeBearer(
+                                        engine,
+                                        ui,
+                                        moved = { progress?.invoke(it) ?: run { step = Step.Adding(it.amountMsat) } },
+                                    ) { makeBearer(it) }
                                 } else {
                                     if (cashOut != null) {
                                         Spacer(Modifier.height(8.dp))
@@ -1537,7 +1541,7 @@ private class MakeQuote(val amount: ULong, val result: Result<BearerQuote>)
  * and what taking it costs. No quote, no note.
  */
 @Composable
-private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
+private fun MakeBearer(engine: Engine, ui: Ui, moved: (Activity) -> Unit, make: (ULong) -> Unit) {
     var amount by remember { mutableStateOf<Long?>(null) }
     val asked = amount?.takeIf { it > 0 }?.toULong()
     var quoted by remember { mutableStateOf<MakeQuote?>(null) }
@@ -1549,6 +1553,17 @@ private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
     }
     val now = quoted?.takeIf { it.amount == asked }
     val quote = now?.result?.getOrNull()
+    val short = now?.result?.exceptionOrNull() is LicashException.Insufficient
+    val onchain = bearerHeldOnchain(short, ui.balance.onchain)
+    var coins by remember { mutableStateOf<List<SendableCoin>>(emptyList()) }
+    var moving by remember { mutableStateOf(false) }
+    LaunchedEffect(onchain, ui.balance) { if (onchain) coins = engine.sendableCoins().getOrDefault(emptyList()) }
+    if (moving) {
+        MoveCoinSheet(engine, ui, coins, dismiss = { moving = false }) {
+            moving = false
+            moved(it)
+        }
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
         AmountField(amount, { amount = it })
@@ -1567,14 +1582,35 @@ private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
                 WarningNotice("Not worth taking", BEARER_UNTAKEABLE, Modifier.padding(top = 12.dp).testTag("bearer-untakeable"))
             }
         }
-        now?.result?.exceptionOrNull()?.let {
+        if (onchain) {
             Text(
-                explain(it),
-                modifier = Modifier.padding(top = 8.dp).testTag("bearer-problem"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                BEARER_ONCHAIN_TITLE,
+                modifier = Modifier.padding(top = 16.dp).testTag("bearer-onchain"),
+                style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
             )
+            Text(
+                BEARER_ONCHAIN_SAYS,
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp).testTag("bearer-onchain-says"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            BigButton(
+                MOVE_COIN_TITLE,
+                Modifier.fillMaxWidth().testTag("move-to-licash"),
+                enabled = coins.isNotEmpty(),
+            ) { moving = true }
+        } else {
+            now?.result?.exceptionOrNull()?.let {
+                Text(
+                    explain(it),
+                    modifier = Modifier.padding(top = 8.dp).testTag("bearer-problem"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         Text(
             BEARER_WARNING,
@@ -1585,7 +1621,6 @@ private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
         )
         Spacer(Modifier.height(24.dp))
         // Too little to make it: still offered, its failure then saying how to add money.
-        val short = now?.result?.exceptionOrNull() is LicashException.Insufficient
         BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null && (quote != null || short)) {
             asked?.let(make)
         }
