@@ -642,6 +642,10 @@ export function stageSays(stage: FundingStage, coming: number, test = false, blo
   }[stage];
 }
 
+/** Who can pay the onchain address, on a `test` network or not (Receive.kt `senderWords`). */
+export const onchainSenders = (test: boolean): string =>
+  test ? "Any wallet or faucet that sends test bitcoin onchain." : "Any Bitcoin wallet or exchange that sends onchain.";
+
 /** What the first funding's page is titled at `at`: checking for payments while `behind` Bitcoin with nothing seen (Funding.kt `fundTitle`). */
 export function fundTitle(at: FundingStage, behind: boolean, titles: Record<FundingStage, string>): string {
   if (at !== "waiting") return titles[at];

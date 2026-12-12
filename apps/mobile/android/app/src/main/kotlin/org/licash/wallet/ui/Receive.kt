@@ -57,6 +57,7 @@ import org.licash.core.DonationAddress
 import org.licash.core.ExtraCode
 import org.licash.core.Kind
 import org.licash.core.LightningInvoice
+import org.licash.core.Network
 import org.licash.core.State
 import org.licash.wallet.AppLog
 import org.licash.wallet.BACKUP_OPENED
@@ -102,11 +103,12 @@ internal enum class Way(val label: String, val says: String, val tag: String) {
 /**
  * Who can pay `way`, and what they pay: said plainly under it, so a payer is
  * never sent to the wrong tab. Nothing about who can see or link a payment.
+ * On a `test` network the bitcoin paid is test bitcoin, as the funding guide says.
  */
-internal fun senderWords(way: Way): String = when (way) {
+internal fun senderWords(way: Way, test: Boolean = false): String = when (way) {
     Way.CODE -> "Licash wallets only. Others: use the Lightning or Onchain tab."
     Way.LIGHTNING -> "Any Lightning wallet, once, for this amount."
-    Way.BITCOIN -> "Any Bitcoin wallet or exchange that sends onchain."
+    Way.BITCOIN -> if (test) "Any wallet or faucet that sends test bitcoin onchain." else "Any Bitcoin wallet or exchange that sends onchain."
     Way.SILENT -> "Silent payment wallets only, onchain."
     Way.DONATIONS -> "Any Lightning wallet, again and again."
     Way.ADDRESS -> "Any Lightning wallet, again and again, into your bridge account."
@@ -808,7 +810,7 @@ internal fun Receive(
             }
             if (!editing) {
                 Text(
-                    senderWords(way),
+                    senderWords(way, test = ui.network != Network.BITCOIN),
                     modifier = Modifier.padding(top = 8.dp).testTag("receive-senders"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

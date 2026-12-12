@@ -257,6 +257,15 @@ class ReceiveTest {
     }
 
     @Test
+    fun the_onchain_tab_asks_for_test_bitcoin_on_a_test_network() {
+        assertEquals("Any Bitcoin wallet or exchange that sends onchain.", senderWords(Way.BITCOIN))
+        assertEquals("Any wallet or faucet that sends test bitcoin onchain.", senderWords(Way.BITCOIN, test = true))
+        for (way in Way.values().filter { it != Way.BITCOIN }) {
+            assertEquals("$way", senderWords(way), senderWords(way, test = true))
+        }
+    }
+
+    @Test
     fun an_invoice_paid_opens_its_line_of_the_history_as_soon_as_it_is_said() {
         val paid = LightningInvoice(
             hash = "ab", hub = "https://hub.example", amountMsat = 5_000uL, request = null, asksMsat = null,

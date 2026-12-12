@@ -37,7 +37,7 @@ import {
 } from "./receive-logic";
 import { MoreWayView, OtherWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
 import { useRouter } from "./router";
-import { blockSeconds, blocksSpan } from "./vault-logic";
+import { blockSeconds, blocksSpan, onchainSenders } from "./vault-logic";
 import { sendSub } from "./send-logic";
 import type { Activity, Code, Failure, Hub, LightningInvoice, Scanned } from "./types";
 
@@ -330,7 +330,8 @@ function MainWay(props: {
   const waiting = !editing && !failure && (lightning ? amount !== null && !request : !code);
   const asking = lightning ? (amount !== null ? msat(amount) : "Choose an amount") : amount !== null ? (way === "onchain" ? sat(satsOf(amount)) : msat(amount)) : "Any amount";
   const paying = invoice?.request && amount ? invoiceWords(amount, invoice.asks_msat ?? amount, invoice.amount_msat) : null;
-  const says = way === "onchain" ? `Any Bitcoin wallet or exchange. Arrives once in a block, about ${blocksSpan(1, blockSeconds(host?.network ?? null))}.` : paying ?? (lightning && amount !== null && !request ? invoice?.reason : null);
+  const test = !!host?.network && host.network !== "bitcoin";
+  const says = way === "onchain" ? `${onchainSenders(test)} Arrives once in a block, about ${blocksSpan(1, blockSeconds(host?.network ?? null))}.` : paying ?? (lightning && amount !== null && !request ? invoice?.reason : null);
   const copy = async () => {
     if (!shown) return;
     await navigator.clipboard.writeText(shown);

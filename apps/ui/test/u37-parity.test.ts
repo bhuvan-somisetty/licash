@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { birthdayHint, birthdayOk } from "../src/backup-says";
 import { behindBitcoin } from "../src/home-logic";
-import { CHECKING, asRow, fundSays, fundTitle, quietStep, stageSays } from "../src/vault-logic";
+import { CHECKING, asRow, fundSays, fundTitle, onchainSenders, quietStep, stageSays } from "../src/vault-logic";
 import { stepWords } from "../src/vaults";
 import type { Connection, Scan } from "../src/types";
 
@@ -67,6 +67,20 @@ describe("the first funding's page (Funding.kt stageSays, fundTitle, fundSays)",
     const kotlin = await Bun.file(`${ANDROID}/Funding.kt`).text();
     for (const words of ["Send test bitcoin to this address.", "Send bitcoin to this address, from any wallet or exchange.", "Fund your contract", "Checking for payments"]) {
       expect(kotlin).toContain(`"${words}"`);
+    }
+  });
+});
+
+describe("the onchain tab says who can pay it (Receive.kt senderWords)", () => {
+  test("a test network asks for test bitcoin, as the funding guide does", () => {
+    expect(onchainSenders(false)).toBe("Any Bitcoin wallet or exchange that sends onchain.");
+    expect(onchainSenders(true)).toBe("Any wallet or faucet that sends test bitcoin onchain.");
+    expect(onchainSenders(true)).toContain("test bitcoin");
+  });
+  test("the words are Android's", async () => {
+    const kotlin = await Bun.file(`${ANDROID}/Receive.kt`).text();
+    for (const test of [false, true]) {
+      expect(kotlin).toContain(`"${onchainSenders(test)}"`);
     }
   });
 });
