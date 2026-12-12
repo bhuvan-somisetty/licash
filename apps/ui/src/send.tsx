@@ -378,7 +378,7 @@ export function Send() {
     core.call<{ name: string } | null>("contact_of", { code }).then((c) => setPayee(c?.name ?? null), () => {});
   }, [code]);
 
-  const header = <TopBar title={bearerOnly ? "Take a bearer note" : cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
+  const header = <TopBar title={bearerOnly ? "Receive" : cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
   const problem = failure ? <Problem title={failure.title} failure={failure.failure} /> : null;
   const several = (hubs?.length ?? 0) > 1;
   // Whom a code pays: a contact's name, else the code shortened.
