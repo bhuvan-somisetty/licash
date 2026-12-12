@@ -76,10 +76,12 @@ impl<'a> Now<'a> {
                     .filter(|n| n.hub == hub.id && n.left_at.is_none())
                     .collect();
                 let reserved = r
-                    .operations()
+                    .swaps
+                    .iter()
                     .filter(|s| s.to == hub.url && s.state == "accepted")
                     .map(|s| s.amount)
-                    .sum();
+                    .sum::<i64>()
+                    .saturating_add(r.reserved.get(&hub.url).copied().unwrap_or_default());
                 Stock {
                     hub,
                     held: held.iter().map(|n| n.amount).sum(),

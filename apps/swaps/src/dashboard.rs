@@ -141,6 +141,7 @@ struct Records {
     network: String,
     swaps: Vec<Swap>,
     incoming: Vec<Swap>,
+    reserved: HashMap<String, i64>,
     alerts: Vec<(i64, String)>,
     /// The latest [`RECENT`], newest first.
     events: Vec<Logged>,
@@ -216,6 +217,7 @@ fn read(data: &Path) -> Result<Records> {
         network: db.query_row("SELECT network FROM meta", [], |r| r.get(0))?,
         swaps: read_swaps(&db)?,
         incoming: settlements::read(&db)?,
+        reserved: settlements::reserved(&db)?,
         alerts: read_alerts(&db)?,
         events: read_events(&db, RECENT)?,
         hubs: read_hubs(&db)?,

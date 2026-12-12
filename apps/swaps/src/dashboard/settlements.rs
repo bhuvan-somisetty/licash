@@ -6,6 +6,7 @@
 
 use anyhow::{bail, Result};
 use rusqlite::Connection;
+use std::collections::HashMap;
 
 use super::{RouteKind, Swap};
 
@@ -92,6 +93,28 @@ pub(super) fn read(c: &Connection) -> Result<Vec<Swap>> {
     }
     swaps.sort_by_key(|s| s.created_at);
     Ok(swaps)
+}
+
+/// An invoice paid from notes still reserves funds at its receiving hub,
+/// even when the swap paying it is the only row shown in activity.
+pub(super) fn reserved(c: &Connection) -> Result<HashMap<String, i64>> {
+    let mut totals = HashMap::<String, i64>::new();
+    for (component, scale) in [(DEPOSITS, MSAT), (RECEIVES, 1)] {
+        if !kept(c, component)? {
+            continue;
+        }
+        let mut query = c.prepare(&format!(
+            "SELECT hub, sum(amount) FROM {}
+             WHERE state = 'open' AND lock IS NULL AND expiry IS NOT NULL GROUP BY hub",
+            component.0
+        ))?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let total = totals.entry(row.get(0)?).or_default();
+            *total = total.saturating_add(row.get::<_, i64>(1)?.saturating_mul(scale));
+        }
+    }
+    Ok(totals)
 }
 
 /// Whether the component's tables are in the file, of the version read.
@@ -318,6 +341,25 @@ mod tests {
             .iter()
             .map(|s| (s.id.as_str(), s.state.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn own_receipts_reserve_notes_without_counting_a_second_payment() {
+        let c = both();
+        receipt(&c, 1, "open", Some(1_000), None);
+        c.execute(
+            "INSERT INTO provider_swaps VALUES (?1, ?1, 'accepted')",
+            [[1u8; 32]],
+        )
+        .unwrap();
+        assert!(read(&c).unwrap().is_empty());
+        assert_eq!(reserved(&c).unwrap()[HUB], 80_000);
+        deposit(&c, 2, "open", true, Some(1_000), None);
+        deposit(&c, 3, "open", false, None, None);
+        assert_eq!(reserved(&c).unwrap()[HUB], 50_080_000);
+        c.execute("UPDATE provider_receives SET lock = zeroblob(32)", [])
+            .unwrap();
+        assert_eq!(reserved(&c).unwrap()[HUB], 50_000_000);
     }
 
     #[test]
