@@ -2512,6 +2512,13 @@ button.pill.going {
   opacity: 0.6;
 }
 
+.balance-label {
+  align-self: center;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--on-var);
+}
+
 .gauge-button {
   align-self: center;
   display: flex;

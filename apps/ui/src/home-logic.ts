@@ -26,6 +26,17 @@ export interface Held {
 /** What Home says of a wallet holding bitcoin onchain and nothing in Licash: it is not protected, it is not in Licash. */
 export const HELD_ONCHAIN = "Held onchain";
 
+export const COMING_BACK_ONCHAIN = "Coming back onchain";
+export const ON_ITS_WAY = "On its way";
+
+/** What Home says under its figure while no note is held and bitcoin is coming back from a close or on its way in, so the figure never reads as lost; null otherwise (Words.kt `headline`). */
+export function headlineLabel(b: Balance): string | null {
+  if (held(b).onchainOnly || b.notes_msat + b.notes_pending_msat !== 0) return null;
+  if (b.returning > 0) return COMING_BACK_ONCHAIN;
+  if (b.moving + b.opening > 0) return ON_ITS_WAY;
+  return null;
+}
+
 /** How much of `b` is protected, in msat (Words.kt `protection`). */
 export function held(b: Balance): Held {
   const credit = creditMsat(b);

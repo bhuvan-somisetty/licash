@@ -19,7 +19,7 @@ import { useDonees } from "./dust";
 import { keyOf, nextStep, protection, shownHistory } from "./everyday";
 import { msatDigits, sat } from "./format";
 import { Icon } from "./icons";
-import { type Glance, HELD_ONCHAIN, figureSize, glance, gaugeShare, held, maybeUnpaid, openingHub, protectionLabel, totalMsat } from "./home-logic";
+import { type Glance, HELD_ONCHAIN, figureSize, glance, gaugeShare, headlineLabel, held, maybeUnpaid, openingHub, protectionLabel, totalMsat } from "./home-logic";
 import { Actions, Button, Entry, Group, NetworkChip, Problem, Say, Sheet, StepCard, Value, Wordmark } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -99,6 +99,7 @@ function Total(props: { balance: Balance | null; opening: boolean }) {
   const heldNow = props.balance ? held(props.balance) : null;
   // Said beside the balance only where vaults are: with none, all of it is on a hub's word. Not while one is being set up.
   const label = heldNow && core.caps.vaults && !props.opening ? protectionLabel(heldNow) : null;
+  const where = props.balance ? headlineLabel(props.balance) : null;
   const to = core.caps.holdings ? () => router.push({ page: "money" }) : undefined;
   const figures = (
     <div class="figures" data-testid="balance">
@@ -117,6 +118,7 @@ function Total(props: { balance: Balance | null; opening: boolean }) {
       ) : (
         figures
       )}
+      {where ? <span class="balance-label" data-testid="balance-label">{where}</span> : null}
       {label && heldNow ? (
         <button class="gauge-button" onClick={to} disabled={!to} data-testid="gauge">
           {/* Bitcoin held onchain is neither protected nor on credit: no gauge to fill, its own sign, none of the green. */}

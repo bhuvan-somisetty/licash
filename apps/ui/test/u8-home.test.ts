@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { msatDigits } from "../src/format";
-import { OPENING_ROW, RETURNING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { COMING_BACK_ONCHAIN, ON_ITS_WAY, headlineLabel, OPENING_ROW, RETURNING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
 import { exposed, percent, protection } from "../src/everyday";
 import { hubCover } from "../src/vault-logic";
 import { balance, contract, history } from "./fixtures";
@@ -20,6 +20,19 @@ describe("the total and how much of it is protected", () => {
   test("what comes back from a close counts in the total, and is not only onchain", () => {
     expect(totalMsat(b({ notes_msat: 1_000_000, returning: 25_000 }))).toBe(1_000_000 + 25_000_000);
     expect(held(b({ onchain: 5_000, returning: 25_000 })).onchainOnly).toBe(false);
+  });
+
+  test("with no notes, what is coming back or on its way is said, so the total never reads as lost", () => {
+    expect(headlineLabel(b({ returning: 149_999 }))).toBe("Coming back onchain");
+    expect(headlineLabel(b({ onchain: 11, returning: 149_999, moving: 5 }))).toBe(COMING_BACK_ONCHAIN);
+    expect(headlineLabel(b({ opening: 2 }))).toBe("On its way");
+    expect(headlineLabel(b({ moving: 40 }))).toBe(ON_ITS_WAY);
+    expect(headlineLabel(b({ onchain: 500, moving: 40 }))).toBeNull();
+    expect(headlineLabel(b({ onchain: 500 }))).toBeNull();
+    expect(headlineLabel(b({ reserved: 3 }))).toBeNull();
+    expect(headlineLabel(b({}))).toBeNull();
+    expect(headlineLabel(b({ notes_msat: 2_500, returning: 149_999 }))).toBeNull();
+    expect(headlineLabel(b({ notes_pending_msat: 1_000, opening: 2 }))).toBeNull();
   });
 
   test("the shield: none with nothing held, all when nothing is exposed, none when nothing is covered", () => {

@@ -55,8 +55,6 @@ import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.behind
 import org.licash.wallet.sat
-import org.licash.wallet.digits
-import org.licash.wallet.msatDigits
 
 /**
  * Home, at a glance: what is available in Licash, how much of it contracts
@@ -187,15 +185,16 @@ internal fun FirstCatchUp(engine: Engine, ui: Ui) {
 private const val GRAYED = 0.38f
 
 /**
- * What is available in Licash, and how much of it contracts cover: both open
- * where it is. Bitcoin onchain, if any, is a row of its own, opening the
+ * What is available in Licash, or [headline] while none is, and how much of
+ * it contracts cover: both open where it is. Bitcoin onchain, if any, is a row of its own, opening the
  * Onchain page.
  */
 @Composable
 private fun Total(ui: Ui, open: () -> Unit, onchain: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val onlyBitcoin = protection(ui.balance).onchainOnly
-    val figure = if (onlyBitcoin) digits(ui.balance.onchain) else msatDigits(ui.balance.notesMsat)
+    val headline = headline(ui.balance)
+    val figure = headline.figure
     Row(
         Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = open).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.Bottom,
@@ -219,12 +218,14 @@ private fun Total(ui: Ui, open: () -> Unit, onchain: () -> Unit) {
             color = colors.onSurfaceVariant,
         )
     }
-    if (!onlyBitcoin) Text(
-        "Available in Licash",
-        modifier = Modifier.testTag("balance-label"),
-        style = MaterialTheme.typography.labelLarge,
-        color = colors.onSurfaceVariant,
-    )
+    headline.label?.let { label ->
+        Text(
+            label,
+            modifier = Modifier.testTag("balance-label"),
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurfaceVariant,
+        )
+    }
     homeProtection(ui.balance, ui.opening != null)?.let { VaultGauge(it, open) }
     if (!onlyBitcoin && ui.balance.onchain > 0uL) {
         Row(

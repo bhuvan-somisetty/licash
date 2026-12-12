@@ -28,6 +28,7 @@ import org.licash.wallet.credit
 import org.licash.wallet.digits
 import org.licash.wallet.host
 import org.licash.wallet.msat
+import org.licash.wallet.msatDigits
 import org.licash.wallet.percent
 import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
@@ -227,6 +228,27 @@ fun licashShares(balance: Balance): Pair<ULong, ULong> {
  * Home says instead, so it never says both.
  */
 fun homeProtection(balance: Balance, opening: Boolean): Protection? = if (opening) null else licashProtection(balance)
+
+/** What Home says under its figure while bitcoin is all the wallet holds and it is on its way back or in. */
+const val COMING_BACK_ONCHAIN = "Coming back onchain"
+const val ON_ITS_WAY = "On its way"
+const val AVAILABLE_IN_LICASH = "Available in Licash"
+
+/** Home's big figure, in sat, and the words under it: none for bitcoin held onchain, which its own row says. */
+data class Headline(val figure: String, val label: String?)
+
+/**
+ * What Home leads with. Notes in Licash: what is available there. No notes
+ * but money coming back from a close or on its way in: all the wallet holds,
+ * said where it is, so it never reads as lost. Bitcoin onchain alone: that.
+ */
+fun headline(balance: Balance): Headline {
+    if (protection(balance).onchainOnly) return Headline(digits(balance.onchain), null)
+    val inLicash = balance.notesMsat + balance.notesPendingMsat
+    if (inLicash == 0uL && balance.returning > 0uL) return Headline(msatDigits(balance.total), COMING_BACK_ONCHAIN)
+    if (inLicash == 0uL && balance.moving + balance.opening > 0uL) return Headline(msatDigits(balance.total), ON_ITS_WAY)
+    return Headline(msatDigits(balance.notesMsat), AVAILABLE_IN_LICASH)
+}
 
 const val PROTECTED = "Protected"
 const val PROTECTED_BY_CONTRACTS = "Protected by contracts"

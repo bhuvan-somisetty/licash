@@ -455,6 +455,23 @@ class WordsTest {
     }
 
     @Test
+    fun home_leads_with_what_is_in_licash_and_says_where_the_rest_is_while_there_are_no_notes() {
+        val notes = balance(notes = 2_500uL)
+        assertEquals(Headline("2.5", AVAILABLE_IN_LICASH), headline(notes))
+        assertEquals(Headline("2.5", AVAILABLE_IN_LICASH), headline(notes.copy(returning = 149_999uL)))
+        assertEquals(Headline("2.5", AVAILABLE_IN_LICASH), headline(notes.copy(opening = 2_000uL)))
+        assertEquals(Headline("0", AVAILABLE_IN_LICASH), headline(balance()))
+        assertEquals(Headline("500", null), headline(balance(onchain = 500uL)))
+        assertEquals(Headline("500", null), headline(balance(onchain = 500uL).copy(moving = 40uL)))
+        assertEquals(Headline("149,999", COMING_BACK_ONCHAIN), headline(balance().copy(returning = 149_999uL)))
+        assertEquals(Headline("150,010", COMING_BACK_ONCHAIN), headline(balance(onchain = 11uL).copy(returning = 149_999uL)))
+        assertEquals(Headline("2", ON_ITS_WAY), headline(balance().copy(opening = 2uL)))
+        assertEquals(Headline("40", ON_ITS_WAY), headline(balance().copy(moving = 40uL)))
+        assertEquals(Headline("0", AVAILABLE_IN_LICASH), headline(balance().copy(reserved = 3uL)))
+        assertEquals(Headline("0", AVAILABLE_IN_LICASH), headline(balance(pending = 1_000uL)))
+    }
+
+    @Test
     fun the_onchain_rows_explain_its_total_and_leave_out_what_holds_nothing() {
         val held = balance(onchain = 139_379uL).copy(openingCoins = 100_000uL, fees = 5_000uL, moving = 3_000uL, opening = 2_000uL)
         assertEquals(
