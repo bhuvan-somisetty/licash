@@ -7,10 +7,11 @@
 //! moment. Nothing is written anywhere.
 
 mod pages;
+mod settlements;
 #[cfg(test)]
 mod tests;
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use anyhow::{bail, Result};
 use licash_dashboard::{Probe, Report, Series, Unit};
@@ -30,21 +31,34 @@ const NOT_LOCKED: &str = "not locked";
 /// The most events the overview lists.
 const RECENT: usize = 100;
 
-/// A swap as the provider recorded it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RouteKind {
+    Notes,
+    Payout,
+    Invoice,
+    Deposit,
+    Receipt,
+}
+
+struct Part {
+    hub: String,
+    expiry: i64,
+    state: String,
+    amount: i64,
+}
+
 struct Swap {
     /// Its id, in hex, as its notices name it.
     id: String,
-    /// A payout on Bitcoin, not a swap of notes.
-    chain: bool,
-    /// An invoice paid over Lightning, not a swap of notes.
-    lightning: bool,
+    kind: RouteKind,
+    parts: Vec<Part>,
     from: String,
     to: String,
     /// In millisatoshis, as its fee.
     amount: i64,
     fee: i64,
-    expiry_from: i64,
-    expiry: i64,
+    expiry_from: Option<i64>,
+    expiry: Option<i64>,
     state: String,
     reason: Option<String>,
     created_at: i64,
@@ -53,7 +67,10 @@ struct Swap {
 
 impl Swap {
     fn open(&self) -> bool {
-        matches!(self.state.as_str(), "accepted" | "locked" | "paid")
+        matches!(
+            self.state.as_str(),
+            "accepted" | "locking" | "locked" | "paid"
+        )
     }
 
     /// Why it failed, if it did: the reason recorded, short of its detail.
@@ -63,14 +80,19 @@ impl Swap {
             reason.split(": ").next().unwrap_or(reason).to_owned()
         };
         match self.state.as_str() {
-            "failed" | "lost" => Some(recorded()),
+            "failed" | "lost" | "canceled" => Some(recorded()),
             "refunded" => Some(NEVER_CLAIMED.to_owned()),
             _ => None,
         }
     }
 
     fn route(&self) -> String {
-        format!("{} → {}", short(&self.from), short(&self.to))
+        let from = if self.parts.is_empty() {
+            short(&self.from)
+        } else {
+            format!("{} hubs", self.parts.len() + 1)
+        };
+        format!("{from} → {}", short(&self.to))
     }
 }
 
@@ -118,6 +140,7 @@ struct Records {
     created_at: i64,
     network: String,
     swaps: Vec<Swap>,
+    incoming: Vec<Swap>,
     alerts: Vec<(i64, String)>,
     /// The latest [`RECENT`], newest first.
     events: Vec<Logged>,
@@ -131,8 +154,29 @@ struct Records {
 /// service asked by `probe`.
 pub fn report(data: &Path, probe: Option<&Probe>) -> Result<Report> {
     let records = read(data)?;
+    set_network(&records)?;
     let service = probe.map_or_else(licash_dashboard::unasked, Probe::check);
     Ok(pages::report(&records, now(), service, data))
+}
+
+/// Interactive view including incoming payments and all source locks.
+pub fn terminal_report(data: &Path, probe: Option<&Probe>) -> Result<Report> {
+    let records = read(data)?;
+    set_network(&records)?;
+    let service = probe.map_or_else(licash_dashboard::unasked, Probe::check);
+    Ok(pages::terminal(&records, now(), service, data))
+}
+
+impl Records {
+    fn operations(&self) -> impl Iterator<Item = &Swap> {
+        self.swaps.iter().chain(&self.incoming)
+    }
+}
+
+fn set_network(records: &Records) -> Result<()> {
+    let network: licash::spend::ChainProfile = records.network.parse()?;
+    licash_dashboard::set_block_seconds(network.block_seconds());
+    Ok(())
 }
 
 fn now() -> i64 {
@@ -157,7 +201,7 @@ fn read(data: &Path) -> Result<Records> {
                 path.display()
             ),
             Some(v) => bail!(
-                "{} holds the {component} of version {v}, of an earlier layout: read it with the release that wrote it",
+                "{} holds the {component} of version {v}, of an earlier layout: start the provider first for a supported upgrade, or read it with the release that wrote it",
                 path.display()
             ),
             None if component == "provider" => {
@@ -171,6 +215,7 @@ fn read(data: &Path) -> Result<Records> {
         created_at: db.query_row("SELECT created_at FROM provider_meta", [], |r| r.get(0))?,
         network: db.query_row("SELECT network FROM meta", [], |r| r.get(0))?,
         swaps: read_swaps(&db)?,
+        incoming: settlements::read(&db)?,
         alerts: read_alerts(&db)?,
         events: read_events(&db, RECENT)?,
         hubs: read_hubs(&db)?,
@@ -180,15 +225,33 @@ fn read(data: &Path) -> Result<Records> {
 }
 
 fn read_swaps(c: &Connection) -> Result<Vec<Swap>> {
+    let mut parts = HashMap::<String, Vec<Part>>::new();
+    let mut query = c.prepare(
+        "SELECT lower(hex(id)), hub, expiry_from_height, state, paid FROM provider_parts ORDER BY id, idx",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        parts.entry(row.get(0)?).or_default().push(Part {
+            hub: row.get(1)?,
+            expiry: row.get(2)?,
+            state: row.get(3)?,
+            amount: row.get(4)?,
+        });
+    }
     let mut stmt = c.prepare(
         "SELECT kind, from_url, to_url, amount, fee, expiry_from_height, expiry_height, state, reason,
             created_at, updated_at, lower(hex(id))
          FROM provider_swaps ORDER BY created_at, rowid",
     )?;
     let rows = stmt.query_map([], |r| {
+        let id = r.get::<_, String>(11)?;
         Ok(Swap {
-            chain: r.get::<_, String>(0)? == "chain",
-            lightning: r.get::<_, String>(0)? == "lightning",
+            kind: match r.get::<_, String>(0)?.as_str() {
+                "chain" => RouteKind::Payout,
+                "lightning" => RouteKind::Invoice,
+                _ => RouteKind::Notes,
+            },
+            parts: parts.remove(&id).unwrap_or_default(),
             from: r.get(1)?,
             to: r.get(2)?,
             amount: r.get(3)?,
@@ -199,7 +262,7 @@ fn read_swaps(c: &Connection) -> Result<Vec<Swap>> {
             reason: r.get(8)?,
             created_at: r.get(9)?,
             updated_at: r.get(10)?,
-            id: r.get(11)?,
+            id,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -302,13 +365,16 @@ pub fn short(url: &str) -> String {
 
 /// The series of what the swaps did, each at the time it did it: taken
 /// when accepted, paid and failed when they ended.
-fn flows(r: &Records) -> Vec<Series> {
+fn flows<'a>(swaps: impl Iterator<Item = &'a Swap>) -> Vec<Series> {
     let mut taken = Series::flow("taken", "Swaps taken", Unit::Msat);
     let mut volume = Series::flow("volume", "Swapped", Unit::Msat);
     let mut fees = Series::flow("fees", "Fees earned", Unit::Msat);
     let mut lost = Series::flow("lost", "Lost", Unit::Msat);
     let mut failures = Series::flow("failures", "Failures", Unit::Msat);
-    for s in &r.swaps {
+    for s in swaps {
+        if s.state == "waiting" {
+            continue;
+        }
         let route = s.route();
         taken.add(s.created_at, &route, s.amount);
         match s.state.as_str() {

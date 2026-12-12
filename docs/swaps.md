@@ -39,18 +39,32 @@ logs omit timestamps and Rust targets; `RUST_LOG=debug` reveals diagnostic
 configuration, and `--log json` retains structured logging. Warnings remain
 visible.
 
-`dashboard` draws the provider's dashboard in the terminal: swaps by route,
-failures by reason and those under way, fees less what lost swaps cost, the
-notes held at each hub with the days they last at the rate they fell, what
-is free to lock and reserved, the coins on Bitcoin, health checks, among
-them whether the provider at `--url` answers `/health` and whether its
-hubs answer it, and below the overview its recent events, newest first:
-each swap taken, done, failed or lost, with its route, and its alerts. It
+`dashboard` opens on completed volume, gross fees, operations in progress
+and loss events. The settlement queue shows the nearest known deadlines
+first. Swaps includes deposits on Bitcoin and Lightning receipts. A payment
+from several hubs counts once. Its first lock has no separate claim state:
+while collecting, the dashboard keeps its deadline alongside those of the
+other open parts. Unknown deadlines are flagged separately.
+
+Liquidity shows the notes at each hub, what accepted swaps, funded deposits
+and held Lightning receipts reserve before locking, and the estimate left
+after a lock fee, before route limits. Runway projects the change over the
+selected period. The onchain figure is unspent inventory. Earnings shows
+gross fees and the face value affected by loss events, including partial
+losses. Neither is net profit: the records do not establish all mining,
+routing and hub costs or the exact loss of every part.
+
+The dashboard
 reads `<data>` only, beside the running provider or without it, and never
 writes or migrates its files. History comes from the records themselves,
 over a range of 24 hours to all of it (30 days at first, or `--range`)
 against the range before. Arrows or digits turn the pages, `[` and `]` the
-range; `--json` prints the range's view once instead.
+range. Tab chooses a list, up and down select a row, Enter opens its
+snapshot and Esc returns. `--json` keeps the existing page names and
+historical swap totals for scripts. Live reservations, the open queue and
+health take incoming payments into account in both views. The dashboard
+does not upgrade storage. For an older supported layout, start the provider
+to perform its normal upgrade before opening the dashboard.
 A read failure keeps the last good data and the help/quit keys; `?` shows
 the error detail.
 

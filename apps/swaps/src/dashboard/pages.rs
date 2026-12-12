@@ -10,7 +10,7 @@ use licash_dashboard::{
 };
 use licash_swaps::Notice;
 
-use super::{flows, levels, short, Hub, Records, Swap, NEVER_CLAIMED};
+use super::{flows, levels, short, Hub, Records, RouteKind, Swap, NEVER_CLAIMED};
 
 const HOUR: i64 = 3_600;
 const DAY: i64 = 86_400;
@@ -47,6 +47,9 @@ impl Stock<'_> {
     /// The most the provider can lock there now: what it holds, less what
     /// is reserved and the hub's fee, as it quotes it.
     fn free(&self) -> i64 {
+        if !self.swaps() {
+            return 0;
+        }
         // A lock's pay branch, to the payee and back to the provider.
         let fee = self.hub.info.as_ref().map_or(0, |i| {
             i64::try_from(i.fees.locking().due(2).msat()).unwrap_or(i64::MAX)
@@ -73,8 +76,7 @@ impl<'a> Now<'a> {
                     .filter(|n| n.hub == hub.id && n.left_at.is_none())
                     .collect();
                 let reserved = r
-                    .swaps
-                    .iter()
+                    .operations()
                     .filter(|s| s.to == hub.url && s.state == "accepted")
                     .map(|s| s.amount)
                     .sum();
@@ -90,7 +92,7 @@ impl<'a> Now<'a> {
         Self {
             stock,
             coins: (r.coins.iter().sum(), r.coins.len()),
-            under_way: r.swaps.iter().filter(|s| s.open()).collect(),
+            under_way: r.operations().filter(|s| s.open()).collect(),
         }
     }
 
@@ -110,15 +112,26 @@ impl<'a> Now<'a> {
     /// at its expiry at `to`, and once paid, the client's lock at `from`.
     fn left(&self, swap: &Swap) -> Option<i64> {
         match swap.state.as_str() {
-            "paid" => Some(swap.expiry_from - self.height(&swap.from)?),
-            _ => Some(swap.expiry - self.height(&swap.to)?),
+            "paid" => {
+                let first = swap
+                    .expiry_from
+                    .zip(self.height(&swap.from))
+                    .map(|(expiry, tip)| expiry - tip);
+                swap.parts
+                    .iter()
+                    .filter(|part| part.state == "open")
+                    .filter_map(|part| Some(part.expiry - self.height(&part.hub)?))
+                    .chain(first)
+                    .min()
+            }
+            _ => Some(swap.expiry? - self.height(&swap.to)?),
         }
     }
 }
 
 pub(super) fn report(r: &Records, now: i64, service: Check, data: &Path) -> Report {
     let state = Now::of(r);
-    let mut series = flows(r);
+    let mut series = flows(r.swaps.iter());
     series.extend(levels(r));
     let checks = checks(r, &state, now, service);
     let pages = vec![
@@ -143,6 +156,196 @@ pub(super) fn report(r: &Records, now: i64, service: Check, data: &Path) -> Repo
 
 fn total(title: &str, of: Ref, better: Better) -> Card {
     Card::new(title, Value::of(of), better)
+}
+
+pub(super) fn terminal(r: &Records, now: i64, service: Check, data: &Path) -> Report {
+    let state = Now::of(r);
+    let mut series = flows(r.operations());
+    series.extend(levels(r));
+    let checks = checks(r, &state, now, service);
+    let paid = state.under_way.iter().filter(|s| s.state == "paid").count();
+    let waiting = r.incoming.iter().filter(|s| s.state == "waiting").count();
+    let mut under_way = under_way_table(&state, true);
+    under_way.title = "Settlement queue · now".into();
+    let overview = Page::new(
+        "Overview",
+        vec![
+            vec![Panel::Cards(vec![
+                total("Settled", Ref::sum("volume"), Better::Up),
+                total("Gross fees", Ref::sum("fees"), Better::Up),
+                now_card(
+                    "In progress",
+                    Some(state.under_way.len() as i64),
+                    Unit::Count,
+                    format!("{paid} to collect"),
+                ),
+                total("Loss events", Ref::count("lost"), Better::Down),
+            ])],
+            vec![
+                Panel::Health(checks.clone()),
+                Panel::chart("Settled by route", "volume", Measure::Sum),
+            ],
+            vec![Panel::Table(under_way)],
+        ],
+    );
+    let activity = Page::new(
+        "Swaps",
+        vec![
+            vec![Panel::Cards(vec![
+                total("Completed", Ref::count("volume"), Better::Up),
+                total(
+                    "Refunded",
+                    Ref::count("failures").of(NEVER_CLAIMED),
+                    Better::Neither,
+                ),
+                now_card(
+                    "Requests",
+                    Some(waiting as i64),
+                    Unit::Count,
+                    "awaiting funds",
+                ),
+                Card::new("Completion", success(), Better::Up),
+            ])],
+            vec![Panel::Table(activity_log(r))],
+            vec![Panel::Table(failures(r))],
+        ],
+    );
+    let stock = &state.stock;
+    let liquidity = Page::new(
+        "Liquidity",
+        vec![
+            vec![Panel::Cards(vec![
+                total("Notes held", Ref::level("stock"), Better::Neither),
+                now_card(
+                    "Reserved",
+                    Some(stock.iter().map(|s| s.reserved).sum()),
+                    Unit::Msat,
+                    "awaiting locks",
+                ),
+                now_card(
+                    "Free to lock",
+                    Some(stock.iter().map(Stock::free).sum()),
+                    Unit::Msat,
+                    "before limits",
+                ),
+                now_card(
+                    "Onchain",
+                    Some(state.coins.0),
+                    Unit::Sat,
+                    format!("{} unspent coins", state.coins.1),
+                ),
+            ])],
+            vec![Panel::Table(hubs(&state))],
+            vec![
+                Panel::chart("Notes by hub", "stock", Measure::Level),
+                Panel::breakdown(
+                    "Stock trend",
+                    "stock",
+                    vec![
+                        Column::value("change", Ref::sum("stock")),
+                        Column::Runway {
+                            title: "runway".into(),
+                            of: "stock".into(),
+                        },
+                    ],
+                ),
+            ],
+        ],
+    );
+    let earnings = Page::new(
+        "Earnings",
+        vec![
+            vec![Panel::Cards(vec![
+                total("Gross fees", Ref::sum("fees"), Better::Up),
+                total("Completed", Ref::count("volume"), Better::Up),
+                total("Loss events", Ref::count("lost"), Better::Down),
+                total("Value affected", Ref::sum("lost"), Better::Down),
+            ])],
+            vec![Panel::chart(
+                "Gross fees · before operating costs",
+                "fees",
+                Measure::Sum,
+            )],
+            vec![Panel::breakdown(
+                "Routes · affected value includes partial losses",
+                "taken",
+                vec![
+                    Column::value("done", Ref::count("volume")),
+                    Column::value("settled", Ref::sum("volume")),
+                    Column::value("gross fees", Ref::sum("fees")),
+                    Column::value("affected", Ref::sum("lost")),
+                ],
+            )],
+        ],
+    );
+    let health = Page::new(
+        "Health",
+        vec![vec![Panel::Health(checks)], vec![Panel::Table(alerts(r))]],
+    );
+    Report {
+        title: "licash swaps".into(),
+        subtitle: format!("{} · {}", data.display(), r.network),
+        now,
+        since: r.created_at,
+        series,
+        pages: vec![overview, activity, liquidity, earnings, health],
+    }
+}
+
+fn operation_detail(s: &Swap, action: &str) -> String {
+    let mut detail = format!("{action} · {}", s.id.chars().take(16).collect::<String>());
+    if let Some(expiry) = s.expiry_from.filter(|_| !s.parts.is_empty()) {
+        detail.push_str(&format!(
+            " · {} first, block {expiry} (no separate claim status)",
+            short(&s.from)
+        ));
+        for part in &s.parts {
+            detail.push_str(&format!(
+                " · {} {} {}, block {}",
+                short(&part.hub),
+                licash_dashboard::amount(part.amount, Unit::Msat),
+                part.state,
+                part.expiry
+            ));
+        }
+    }
+    detail
+}
+
+fn activity_log(r: &Records) -> Table {
+    let mut rows = r
+        .operations()
+        .map(|s| {
+            let tone = match s.state.as_str() {
+                "lost" => Tone::Bad,
+                "failed" | "canceled" | "refunded" => Tone::Warn,
+                "done" => Tone::Good,
+                _ => Tone::Normal,
+            };
+            Row::new(
+                Some(s.updated_at),
+                tone,
+                vec![
+                    Cell::Time(s.updated_at),
+                    Cell::Text(s.route()),
+                    Cell::Msat(s.amount),
+                    if s.state == "done" {
+                        Cell::Msat(s.fee)
+                    } else {
+                        Cell::Empty
+                    },
+                    Cell::Text(operation_detail(s, &s.state)),
+                ],
+            )
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.at));
+    Table::in_range(
+        "Latest state",
+        &["updated", "route", "amount", "gross fee", "status"],
+        rows,
+        "no activity in this range",
+    )
 }
 
 fn now_card(title: &str, value: Option<i64>, unit: Unit, detail: impl Into<String>) -> Card {
@@ -336,25 +539,28 @@ fn swaps(r: &Records, state: &Now) -> Page {
                     Column::change("change", Ref::sum("volume")),
                 ],
             )],
-            vec![Panel::Table(under_way_table(state))],
+            vec![Panel::Table(under_way_table(state, false))],
             vec![Panel::Table(failures(r))],
         ],
     )
 }
 
 /// The swaps under way, the soonest due first.
-fn under_way_table(state: &Now) -> Table {
+fn under_way_table(state: &Now, interactive: bool) -> Table {
     let mut rows: Vec<(i64, Row)> = state
         .under_way
         .iter()
         .map(|s| {
             let left = state.left(s);
-            let what = match (s.state.as_str(), s.chain) {
-                ("accepted", _) if s.lightning => "paying the invoice",
-                ("accepted", false) => "locking",
-                ("accepted", true) => "paying the coin",
-                ("locked", false) => "client to claim",
-                ("locked", true) => "client to claim the coin",
+            let what = match (s.state.as_str(), s.kind) {
+                ("accepted", RouteKind::Invoice) => "paying the invoice",
+                ("accepted", RouteKind::Payout) => "paying the coin",
+                ("accepted", _) => "locking",
+                ("locking", _) => "confirming lock",
+                ("locked", RouteKind::Payout) => "client to claim the coin",
+                ("locked", _) => "client to claim",
+                ("paid", RouteKind::Deposit) => "sweeping deposit",
+                ("paid", RouteKind::Receipt) => "settling invoice",
                 _ => "claiming the client's lock",
             };
             let tone = match left {
@@ -369,8 +575,21 @@ fn under_way_table(state: &Now) -> Table {
                     Cell::Time(s.created_at),
                     Cell::Text(s.route()),
                     Cell::Msat(s.amount),
-                    left.map_or(Cell::Empty, Cell::Blocks),
-                    Cell::Text(what.into()),
+                    left.map_or_else(
+                        || {
+                            if interactive {
+                                Cell::Text("unknown".into())
+                            } else {
+                                Cell::Empty
+                            }
+                        },
+                        Cell::Blocks,
+                    ),
+                    Cell::Text(if interactive {
+                        operation_detail(s, what)
+                    } else {
+                        what.into()
+                    }),
                 ],
             );
             (left.unwrap_or(i64::MAX), row)
@@ -388,8 +607,7 @@ fn under_way_table(state: &Now) -> Table {
 /// The swaps that ended without paying, the latest first.
 fn failures(r: &Records) -> Table {
     let mut rows: Vec<Row> = r
-        .swaps
-        .iter()
+        .operations()
         .filter(|s| s.failure().is_some())
         .map(|s| {
             let tone = if s.state == "lost" {
@@ -589,10 +807,31 @@ fn alerts(r: &Records) -> Table {
 
 fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
     let mut checks = vec![service];
+    let unknown = state
+        .under_way
+        .iter()
+        .filter(|s| {
+            s.state == "paid"
+                && (s.expiry_from.is_none()
+                    || state.height(&s.from).is_none()
+                    || s.parts
+                        .iter()
+                        .any(|p| p.state == "open" && state.height(&p.hub).is_none()))
+        })
+        .count();
+    if unknown > 0 {
+        checks.push(Check::new(
+            "Deadlines",
+            Tone::Warn,
+            format!("{unknown} paid with unknown deadlines"),
+        ));
+    }
     let due: Vec<_> = state
         .under_way
         .iter()
-        .filter(|s| s.state == "paid" && state.left(s).is_some_and(|left| left <= SOON))
+        .filter(|s| s.state == "paid")
+        .filter_map(|s| state.left(s))
+        .filter(|left| *left <= SOON)
         .collect();
     let old = state
         .under_way
@@ -610,7 +849,12 @@ fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
         (d, _, _) => Check::new(
             "Swaps",
             Tone::Bad,
-            format!("{d} paid, the client's lock to claim within {SOON} blocks or lose it"),
+            match due.iter().min().copied().unwrap_or_default() {
+                n if n < 0 => format!("{d} at risk, earliest deadline passed"),
+                0 => format!("{d} at risk, collection due now"),
+                1 => format!("{d} at risk, collect within 1 block"),
+                n => format!("{d} at risk, collect within {n} blocks"),
+            },
         ),
     });
     let swapping: Vec<_> = state.stock.iter().filter(|s| s.swaps()).collect();
@@ -654,8 +898,7 @@ fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
         ),
     });
     let lost: Vec<_> = r
-        .swaps
-        .iter()
+        .operations()
         .filter(|s| s.state == "lost" && now - s.updated_at < 7 * DAY)
         .collect();
     checks.push(match lost.len() {
@@ -670,9 +913,8 @@ fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
         ),
     });
     let ended: Vec<_> = r
-        .swaps
-        .iter()
-        .filter(|s| !s.open() && now - s.updated_at < DAY)
+        .operations()
+        .filter(|s| !s.open() && s.state != "waiting" && now - s.updated_at < DAY)
         .collect();
     let failed = ended.iter().filter(|s| s.failure().is_some()).count();
     checks.push(match (failed, ended.len()) {

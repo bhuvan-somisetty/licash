@@ -252,6 +252,82 @@ fn swap(
 }
 
 #[test]
+fn terminal_counts_a_multipart_swap_once_and_warns_on_the_earliest_open_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, wallet) = provider(dir.path());
+    note(&wallet, 1, 200_000, NOW - DAY, None, None, 0);
+    note(&wallet, 2, 20_000, NOW - DAY, None, None, 1);
+    for (n, state) in [(1, "paid"), (2, "done")] {
+        swap(
+            &db,
+            n,
+            "chain",
+            "bitcoin:regtest",
+            15_000,
+            20,
+            1090,
+            state,
+            None,
+            NOW - 60,
+            NOW - 5,
+        );
+        db.execute(
+            "INSERT INTO provider_parts (id, idx, hub, lock, paid, expiry_from_height, state)
+             VALUES (?1, 1, 'http://b.test/', ?2, 1000000, 1003, ?3)",
+            params![
+                [n; 32],
+                [n + 10; 32],
+                if state == "done" { "claimed" } else { "open" }
+            ],
+        )
+        .unwrap();
+    }
+    let report = || {
+        pages::terminal(
+            &read(dir.path()).unwrap(),
+            NOW,
+            licash_dashboard::unasked(),
+            dir.path(),
+        )
+    };
+    let first = report();
+    assert_eq!(summed(&first, "volume", "2 hubs → on-chain"), (1, 15_000));
+    assert_eq!(summed(&first, "fees", "2 hubs → on-chain"), (1, 20));
+    assert_eq!(check(&first, "Swaps").0, Tone::Bad);
+    assert!(check(&first, "Swaps").1.contains("3 blocks"));
+    let queue = table(&first, "Settlement queue · now");
+    assert_eq!(queue.rows.len(), 1);
+    assert_eq!(queue.rows[0].cells[3], licash_dashboard::Cell::Blocks(3));
+    check_screens(&first);
+    let screen = licash_dashboard::testing::screen(&first, 0, 80, 24);
+    for text in [
+        "Settled",
+        "Gross fees",
+        "In progress",
+        "Loss events",
+        "Enter details",
+        "2 hubs",
+    ] {
+        assert!(screen.contains(text), "{text} missing\n{screen}");
+    }
+    db.execute(
+        "INSERT INTO provider_parts (id, idx, hub, lock, paid, expiry_from_height)
+         VALUES (?1, 2, 'http://missing.test', ?2, 1000000, 1001)",
+        params![[1u8; 32], [23u8; 32]],
+    )
+    .unwrap();
+    let partial = report();
+    assert_eq!(check(&partial, "Deadlines").0, Tone::Warn);
+    assert!(check(&partial, "Swaps").1.contains("3 blocks"));
+    db.execute("UPDATE provider_parts SET state = 'claimed'", [])
+        .unwrap();
+    assert_eq!(
+        table(&report(), "Settlement queue · now").rows[0].cells[3],
+        licash_dashboard::Cell::Blocks(90)
+    );
+}
+
+#[test]
 fn the_dashboard_reads_swaps_fees_losses_and_notes_from_the_records() {
     let dir = tempfile::tempdir().unwrap();
     let (swaps, wallet) = provider(dir.path());
