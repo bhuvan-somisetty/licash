@@ -2106,6 +2106,21 @@ async fn privacy_draws_a_wait_and_an_amount_once_and_keeps_them_to_the_ceiling()
     assert_eq!((urgent.amount, urgent.max_fee), (2_000, 600));
     assert_eq!(eco.client.cold_due_at(600, now).unwrap(), None);
 
+    // Past the ceiling, but no hub holds all but what is kept and its
+    // fees: the plan, without its wait.
+    let dear = ColdRules {
+        keep: 0,
+        max_fee_percent: 100.0,
+        ..rules(2_500)
+    };
+    (eco.client)
+        .set_cold(&tpub, Some(ColdScript::Wpkh), dear, 0)
+        .unwrap();
+    let due = (eco.client.cold_due_at(0, now).unwrap()).expect("the plan at once");
+    assert!((600..=700).contains(&due.amount), "{}", due.amount);
+    assert_eq!(due.max_fee, due.amount);
+    assert_eq!(eco.client.cold_due_at(600, now).unwrap(), None);
+
     // Drawn for a wait longer than the clock allows now: drawn again.
     let cold = set(5_000);
     assert_eq!(cold.plan, None);

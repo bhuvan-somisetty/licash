@@ -101,8 +101,10 @@ impl ColdPrivacy {
     /// A privacy for `threshold`, `keep` and `max_fee_percent`, to start
     /// from: a wait of an hour to a day, and an amount of three quarters
     /// to 39/40 of the threshold over what is kept, less where its fees
-    /// would not fit under it; none if that leaves no range. The ceiling
-    /// is twice the threshold.
+    /// would not fit under it; none if that leaves no range, or if what is
+    /// kept is more than half the threshold, where amounts that small would
+    /// make many withdrawals, each paying fees. The ceiling is twice the
+    /// threshold.
     pub fn suggested(threshold: u64, keep: u64, max_fee_percent: f64) -> Self {
         let gap = threshold.saturating_sub(keep);
         let rules = ColdRules {
@@ -113,9 +115,10 @@ impl ColdPrivacy {
         };
         let low = (gap as u128 * 3 / 4) as u64;
         let high = ((gap as u128 * 39 / 40) as u64).min(rules.largest_within(gap));
+        let wide = gap >= threshold / 2;
         Self {
             delay: Some((3_600, 86_400)),
-            amount: (low > 0 && low <= high).then_some((low, high)),
+            amount: (wide && low > 0 && low <= high).then_some((low, high)),
             ceiling: threshold.saturating_mul(2),
         }
     }
@@ -147,6 +150,31 @@ impl ColdPrivacy {
         }
         Ok(())
     }
+}
+
+/// The plan stored in `c`: for which address, and the plan itself.
+fn plan_stored(c: &rusqlite::Connection) -> Result<Option<(String, ColdPlan)>, Error> {
+    Ok(
+        c.query_row("SELECT address, due_at, amount FROM cold_plan", [], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                ColdPlan {
+                    due_at: r.get(1)?,
+                    amount: r.get::<_, Option<i64>>(2)?.map(|a| a as u64),
+                },
+            ))
+        })
+        .optional()?,
+    )
+}
+
+/// Whether `plan`, drawn for `address`, is in force at `now` under
+/// `privacy`, `next` being the address the next withdrawal pays: drawn for
+/// it, and for no longer a wait than `privacy` allows from now, as a clock
+/// set back since would make it.
+fn in_force(privacy: &ColdPrivacy, address: &str, plan: &ColdPlan, next: &str, now: i64) -> bool {
+    let longest = privacy.delay.map_or(0, |(_, max)| max);
+    address == next && plan.due_at <= now.saturating_add(longest.into())
 }
 
 /// A uniform integer between `low` and `high`, both included.
@@ -451,20 +479,7 @@ impl<T: Transport> Wallet<T> {
 
     /// The plan stored: for which address, and the plan itself.
     fn cold_plan(&self) -> Result<Option<(String, ColdPlan)>, Error> {
-        self.store.read(|c| {
-            Ok(
-                c.query_row("SELECT address, due_at, amount FROM cold_plan", [], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        ColdPlan {
-                            due_at: r.get(1)?,
-                            amount: r.get::<_, Option<i64>>(2)?.map(|a| a as u64),
-                        },
-                    ))
-                })
-                .optional()?,
-            )
-        })
+        self.store.read(plan_stored)
     }
 
     fn cold_config(&self) -> Result<Option<Config>, Error> {
@@ -563,9 +578,7 @@ impl<T: Transport> Wallet<T> {
         });
         let plan = match (config.rules.privacy, self.cold_plan()?) {
             (Some(privacy), Some((address, plan)))
-                if address == next
-                    && plan.due_at
-                        <= now.saturating_add(privacy.delay.map_or(0, |d| d.1).into()) =>
+                if in_force(&privacy, &address, &plan, &next, now) =>
             {
                 Some(plan)
             }
@@ -596,8 +609,9 @@ impl<T: Transport> Wallet<T> {
     /// hub holds it and its fees. `covered` is the satoshis of the notes
     /// not frozen that live contracts can recover, 0 if not known: what
     /// is held past it, unprotected, beyond the ceiling makes all but
-    /// what is kept due at once. Privacy off, `covered` counts for
-    /// nothing, and nothing is written.
+    /// what is kept due at once, or, while no hub holds that, the plan
+    /// without its wait. Privacy off, `covered` counts for nothing, and
+    /// nothing is written.
     pub fn cold_due(&self, covered: u64) -> Result<Option<ColdWithdrawal>, Error> {
         self.cold_due_at(covered, crate::store::now())
     }
@@ -646,35 +660,34 @@ impl<T: Transport> Wallet<T> {
             return Ok(None);
         };
         let most = richest.available.sat_floor();
-        let plan = match cold.plan {
-            Some(plan) => plan,
-            None => {
-                let delay = privacy
-                    .delay
-                    .map_or(0, |(min, max)| draw(min.into(), max.into(), &mut OsRng));
-                let plan = ColdPlan {
-                    due_at: now.saturating_add(delay as i64),
-                    amount: privacy
-                        .amount
-                        .map(|(low, high)| draw(low, high, &mut OsRng)),
-                };
-                self.store.write(|tx| {
-                    tx.execute(
-                        "INSERT OR REPLACE INTO cold_plan (id, address, due_at, amount)
-                         VALUES (1, ?1, ?2, ?3)",
-                        params![cold.next, plan.due_at, plan.amount.map(sql).transpose()?],
-                    )?;
-                    Ok(())
-                })?;
-                plan
+        let plan = self.store.write(|tx| {
+            if let Some((address, plan)) = plan_stored(tx)? {
+                if in_force(&privacy, &address, &plan, &cold.next, now) {
+                    return Ok(plan);
+                }
             }
-        };
-        if total.saturating_sub(covered) > privacy.ceiling {
-            return Ok(rules
-                .due(total, most)
-                .map(|due| withdrawal(&richest.hub, due)));
-        }
-        if now < plan.due_at {
+            let delay = privacy
+                .delay
+                .map_or(0, |(min, max)| draw(min.into(), max.into(), &mut OsRng));
+            let plan = ColdPlan {
+                due_at: now.saturating_add(delay as i64),
+                amount: privacy
+                    .amount
+                    .map(|(low, high)| draw(low, high, &mut OsRng)),
+            };
+            tx.execute(
+                "INSERT OR REPLACE INTO cold_plan (id, address, due_at, amount)
+                 VALUES (1, ?1, ?2, ?3)",
+                params![cold.next, plan.due_at, plan.amount.map(sql).transpose()?],
+            )?;
+            Ok(plan)
+        })?;
+        let urgent = total.saturating_sub(covered) > privacy.ceiling;
+        if urgent {
+            if let Some(due) = rules.due(total, most) {
+                return Ok(Some(withdrawal(&richest.hub, due)));
+            }
+        } else if now < plan.due_at {
             return Ok(None);
         }
         let Some(amount) = plan.amount else {
@@ -849,6 +862,14 @@ mod tests {
         assert_eq!(all_kept.amount, None);
         assert_eq!(all_kept.delay, Some((3_600, 86_400)));
         assert!(private(100_000, 100_000).check().is_ok());
+        // Most of the threshold kept: amounts that small would make many
+        // withdrawals, each paying fees; the wait only.
+        let most_kept = ColdPrivacy::suggested(1_000_000, 900_000, 1.0);
+        assert_eq!(most_kept.amount, None);
+        assert!(private(1_000_000, 900_000).check().is_ok());
+        assert!(ColdPrivacy::suggested(1_000_000, 500_000, 1.0)
+            .amount
+            .is_some());
         assert_eq!(ColdPrivacy::suggested(0, 0, 1.0).ceiling, 0);
     }
 
