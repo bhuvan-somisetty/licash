@@ -8,7 +8,7 @@
 // receive-more.tsx), Take a bearer note and Open a payment file.
 
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useAnswer, useCore } from "./app";
+import { useAnswer, useCore, useHostState } from "./app";
 import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
@@ -37,6 +37,7 @@ import {
 } from "./receive-logic";
 import { MoreWayView, OtherWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
 import { useRouter } from "./router";
+import { blockSeconds, blocksSpan } from "./vault-logic";
 import { sendSub } from "./send-logic";
 import type { Activity, Code, Failure, Hub, LightningInvoice, Scanned } from "./types";
 
@@ -257,6 +258,7 @@ function MainWay(props: {
   hubs: Hub[] | null;
 }) {
   const core = useCore();
+  const host = useHostState();
   const { way, amount, memo, editing, index } = props;
   const lightning = way === "lightning";
   const [made, setMade] = useState<{ key: string; code: Code } | null>(null);
@@ -328,7 +330,7 @@ function MainWay(props: {
   const waiting = !editing && !failure && (lightning ? amount !== null && !request : !code);
   const asking = lightning ? (amount !== null ? msat(amount) : "Choose an amount") : amount !== null ? (way === "onchain" ? sat(satsOf(amount)) : msat(amount)) : "Any amount";
   const paying = invoice?.request && amount ? invoiceWords(amount, invoice.asks_msat ?? amount, invoice.amount_msat) : null;
-  const says = way === "onchain" ? "Any Bitcoin wallet or exchange. Arrives once in a block, about 10 minutes." : paying ?? (lightning && amount !== null && !request ? invoice?.reason : null);
+  const says = way === "onchain" ? `Any Bitcoin wallet or exchange. Arrives once in a block, about ${blocksSpan(1, blockSeconds(host?.network ?? null))}.` : paying ?? (lightning && amount !== null && !request ? invoice?.reason : null);
   const copy = async () => {
     if (!shown) return;
     await navigator.clipboard.writeText(shown);

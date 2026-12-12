@@ -459,6 +459,7 @@ private fun PayoutTimeline(
     open: (String) -> Unit,
 ) {
     val p = payout.progress
+    val blockSecs = LocalBlockSeconds.current
     // Read once: a record's fields are mutable, so not smart cast.
     val coin = p.coin
     val coinHeight = p.coinHeight
@@ -510,7 +511,7 @@ private fun PayoutTimeline(
             detail = when {
                 coinConfirmed -> said(coinHeight?.let { "In block $it" })
                 coinHeight != null -> said("$coinDepth of ${p.depth} confirmations")
-                coin != null && !failed -> "About 10 min"
+                coin != null && !failed -> "About ${span(1, blockSecs)}"
                 else -> null
             },
             tag = "step coin-confirmed",
@@ -542,7 +543,7 @@ private fun PayoutTimeline(
             detail = when {
                 done -> said(claimHeight?.let { "In block $it" })
                 claimHeight != null -> said("${depthOf(claimHeight, p.tip)} of ${p.depth} confirmations")
-                claim != null && !failed -> "About 10 min"
+                claim != null && !failed -> "About ${span(1, blockSecs)}"
                 else -> null
             },
             last = true,

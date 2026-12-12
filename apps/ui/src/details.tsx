@@ -248,7 +248,7 @@ export function DetailsPage() {
       {activity.kind === "sent" && activity.state === "done" && core.caps.details ? <HandOver id={activity.id} /> : null}
       {details?.type === "payout" ? (
         <More label="Steps">
-          <PayoutTimeline activity={activity} payout={details} />
+          <PayoutTimeline activity={activity} payout={details} secs={secs} />
         </More>
       ) : null}
       {advanced && notes && (notes.spent.length > 0 || notes.made.length > 0) ? (
@@ -490,7 +490,7 @@ function HandOver(props: { id: string }) {
 }
 
 /** Each step of a payout: its notes set aside, the provider's coin, its confirmation, the claim, its arrival. */
-function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { type: "payout" }> }) {
+function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { type: "payout" }>; secs: number }) {
   const { activity: a, payout } = props;
   const p = payout.progress;
   const failed = a.state === "failed";
@@ -526,13 +526,13 @@ function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { 
       <Step
         mark={coinConfirmed ? "done" : failed || !coin ? "next" : "now"}
         title="Confirmed"
-        detail={coinConfirmed ? (p.coin_height !== null ? `In block ${digits(p.coin_height)}` : undefined) : coin && !failed ? "About 10 min" : undefined}
+        detail={coinConfirmed ? (p.coin_height !== null ? `In block ${digits(p.coin_height)}` : undefined) : coin && !failed ? `About ${blocksSpan(1, props.secs)}` : undefined}
       />
       <Step mark={claim ? "done" : failed || !coinConfirmed ? "next" : "now"} title="Sent to the address" detail={claim ? `Transaction ${middle(claim)}` : coinConfirmed && !failed ? "Claiming it" : undefined} />
       <Step
         mark={done ? "done" : failed || !claim ? "next" : "now"}
         title="Arrived"
-        detail={done ? (p.claim_height !== null ? `In block ${digits(p.claim_height)}` : undefined) : p.claim_height !== null ? `${depthOf(p.claim_height)} of ${p.depth} confirmations` : claim && !failed ? "About 10 min" : undefined}
+        detail={done ? (p.claim_height !== null ? `In block ${digits(p.claim_height)}` : undefined) : p.claim_height !== null ? `${depthOf(p.claim_height)} of ${p.depth} confirmations` : claim && !failed ? `About ${blocksSpan(1, props.secs)}` : undefined}
         last
       />
     </div>

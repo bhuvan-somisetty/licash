@@ -793,7 +793,7 @@ internal fun Receive(
             val waits = invoice?.reason?.takeIf { lightning && amount != null && request == null }
             val says = when (way) {
                 Way.SILENT -> "Found once in a block. Each payment lands at an address of its own."
-                Way.BITCOIN -> "Arrives once in a block, about 10 minutes."
+                Way.BITCOIN -> "Arrives once in a block, about ${span(1, LocalBlockSeconds.current)}."
                 Way.DONATIONS -> donations?.let { donationWords(it) }
                 Way.ADDRESS -> "Paid into your bridge account, held on its operator's word."
                 else -> paying ?: waits
