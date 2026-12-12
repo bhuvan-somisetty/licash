@@ -229,6 +229,16 @@ describe("the Balance page's Onchain row (Money.kt onchainSub)", () => {
     expect(onchainSub(b({ onchain: 500, moving: 40 }), false, true)).toBeNull();
   });
 
+  test("the row opens the Onchain page, and offering a contract is its own action on both", async () => {
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Money.kt").text();
+    const web = await Bun.file("src/money.tsx").text();
+    expect(kotlin).toContain("onClick = { go(ON_BITCOIN) },");
+    expect(kotlin).toContain('testTag("onchain-offer")');
+    expect(web).toContain('onClick={() => router.push({ page: "money", sub: "onchain" })}');
+    expect(web).toContain('testid="onchain-offer"');
+    expect(web).not.toContain("coin ? setOffering(true) : router.push");
+  });
+
   test("the words are Android's", async () => {
     const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Money.kt").text();
     expect(kotlin).toContain(`const val ADD_ONCHAIN = "${ADD_ONCHAIN}"`);

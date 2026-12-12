@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -225,13 +226,17 @@ private fun Summary(
             Divider()
         }
         // Where bitcoin held is added to the balance: said, since nothing else leads here.
+        val onchainSaid = onchainSub(b, ui.opening != null, onlyCoin != null, noFit = fits.isEmpty())
         Entry(
             "Onchain",
             value = said[held.size],
-            sub = onchainSub(b, ui.opening != null, onlyCoin != null, noFit = fits.isEmpty()),
+            sub = onchainSaid.takeIf { onlyCoin == null },
             tag = "onchain",
-            onClick = { if (onlyCoin != null) offering = true else go(ON_BITCOIN) },
+            onClick = { go(ON_BITCOIN) },
         )
+        if (onlyCoin != null && onchainSaid != null) {
+            TextButton(onClick = { offering = true }, modifier = Modifier.testTag("onchain-offer")) { Text(onchainSaid) }
+        }
         onWay?.let { (label, _) ->
             Divider()
             Entry(label, value = said[held.size + 1], tag = "opening", onClick = { go(ON_BITCOIN) })

@@ -135,15 +135,17 @@ function OnchainRow(props: { balance: Balance; value: string; opening: boolean; 
   useEffect(() => {
     if (!coin) setOffering(false);
   }, [coin]);
+  const said = onchainSub(props.balance, props.opening, coin !== null, props.noFit) ?? undefined;
   return (
     <>
       <Entry
         title="Onchain"
         value={props.value}
-        sub={onchainSub(props.balance, props.opening, coin !== null, props.noFit) ?? undefined}
-        onClick={() => (coin ? setOffering(true) : router.push({ page: "money", sub: "onchain" }))}
+        sub={coin ? undefined : said}
+        onClick={() => router.push({ page: "money", sub: "onchain" })}
         testid="onchain"
       />
+      {coin && said ? <Button label={said} kind="quiet" small onClick={() => setOffering(true)} testid="onchain-offer" /> : null}
       {offering && quote && coin ? <OfferSheet q={quote} coin={coin} toHub close={() => setOffering(false)} /> : null}
     </>
   );
