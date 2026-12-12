@@ -1914,7 +1914,7 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
     phone.fill_id("hub-address", hub).await?;
     phone.tap_id("add-address").await?;
     phone.by_id("hub", 60).await?;
-    phone.back_to("hubs").await?;
+    phone.back_past_sheet_to("hubs").await?;
     phone.back().await?;
     phone.home(60).await?;
     silently(phone, silent).await
