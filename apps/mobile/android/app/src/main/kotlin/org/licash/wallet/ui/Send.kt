@@ -1621,8 +1621,7 @@ private fun MakeBearer(engine: Engine, ui: Ui, moved: (Activity) -> Unit, make: 
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
-        // Too little to make it: still offered, its failure then saying how to add money.
-        BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null && (quote != null || short)) {
+        BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null && quote != null) {
             asked?.let(make)
         }
     }
