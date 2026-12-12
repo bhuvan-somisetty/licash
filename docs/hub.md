@@ -638,7 +638,13 @@ funding, spends the wallet's coins, which stay locked while the opening
 lives. A holder's first request, her Open, is signed (BIP-340) by the key
 of the coin she deposits, over her quote and her Open: the hub refuses one
 its coin did not sign before it asks its node of the coin or counts it
-among the 16 openings under way, so that only a coin's owner opens on it. An opening the hub gives up before it signs F
+among the 16 openings under way, so that only a coin's owner opens on it. Once
+its node confirms her coin, the hub holds her deposit for the opening, in
+memory, before it binds its own deposit or garbles anything: at most 16 are
+held, one opening at a time on a deposit, and none on a deposit a stored
+opening not given up spends. The same Open sent again while its task works is
+answered 202, another on its deposit is refused; the hold lasts as long as its
+task, a 202 or not, and is freed when it ends, stored or refused. An opening the hub gives up before it signs F
 (an hour idle) keeps its deposit from opening there again for 6 hours;
 another coin opens at once. The holder signs her deposit into F first, in her consent: the hub
 checks that signature, and that her deposit is still unspent in its node's

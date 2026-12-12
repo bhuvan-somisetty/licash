@@ -199,6 +199,10 @@ pub struct Openings {
     timing: std::sync::RwLock<Timing>,
     /// The openings a task is stepping.
     busy: Mutex<HashSet<[u8; 32]>>,
+    /// The deposits new openings are started on, each with its opening's
+    /// id: at most [`MAX_UNDER_WAY`], from the check of a deposit to the
+    /// end of its task ([`Openings::reserve`]).
+    reserved: Mutex<HashMap<bitcoin::OutPoint, [u8; 32]>>,
     /// A permit for each step or instance built at once: [`HEAVY`].
     heavy: Arc<tokio::sync::Semaphore>,
     /// Held from funding an F to locking its coins: no two take the same.
@@ -499,6 +503,7 @@ impl Openings {
             trust,
             timing: std::sync::RwLock::new(timing),
             busy: Mutex::new(HashSet::new()),
+            reserved: Mutex::default(),
             heavy: Arc::new(tokio::sync::Semaphore::new(HEAVY)),
             funding: tokio::sync::Mutex::new(()),
             watch: dispute::Watch::default(),
@@ -1531,6 +1536,10 @@ impl Openings {
 
     fn busy(&self) -> MutexGuard<'_, HashSet<[u8; 32]>> {
         self.busy.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn reserved(&self) -> MutexGuard<'_, HashMap<bitcoin::OutPoint, [u8; 32]>> {
+        self.reserved.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -2592,6 +2601,7 @@ mod tests {
             trust: crate::trust(profile).unwrap(),
             timing: std::sync::RwLock::new(Timing::of(profile, terms::RANGE).unwrap()),
             busy: Mutex::new(HashSet::new()),
+            reserved: Mutex::default(),
             heavy: Arc::new(tokio::sync::Semaphore::new(HEAVY)),
             funding: tokio::sync::Mutex::new(()),
             watch: dispute::Watch::default(),

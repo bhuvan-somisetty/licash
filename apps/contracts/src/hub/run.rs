@@ -32,6 +32,16 @@ impl Drop for Busy {
     }
 }
 
+/// Frees a deposit held for a new opening ([`Openings::reserve`]) however
+/// its task ends.
+pub(super) struct Held(Arc<Openings>, OutPoint);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.reserved().remove(&self.1);
+    }
+}
+
 /// What a message steps: the stored opening, or a new one on `quote`.
 enum Start {
     Stored,
@@ -116,6 +126,17 @@ impl Openings {
                 "her deposit is no confirmed coin of the chain as she says",
             ));
         }
+        // Her deposit held for this opening, one at a time and a few in all,
+        // before the deposit of the hub's is bound or anything is garbled:
+        // from here to the end of its task, not of this request. One stored
+        // already is not held again, as it is sent again.
+        let held = match new {
+            true => match self.reserve(open.deposit, envelope.id)? {
+                Some(held) => Some(held),
+                None => return Ok(Answer::Working),
+            },
+            false => None,
+        };
         // Her reserve returns to a deposit of the hub's that swaps it for
         // notes: bound to this contract, or refused, before she garbles.
         // From the slim graph she has none, and no default close: its Base
@@ -150,7 +171,9 @@ impl Openings {
         };
         // Its deposit unbound by its task if refused there, answered or
         // not; here too if that task did not end.
-        let answer = self.take(envelope.id, opening.open, start, false).await;
+        let answer = self
+            .take(envelope.id, opening.open, start, false, held)
+            .await;
         if answer.is_err() {
             self.unbind(&envelope.id);
         }
@@ -189,7 +212,35 @@ impl Openings {
             return Err(Refused::bad("a message of another opening"));
         }
         let patient = envelope.kind == Kind::Instance;
-        self.take(id, message, Start::Stored, patient).await
+        self.take(id, message, Start::Stored, patient, None).await
+    }
+
+    /// Hold `deposit` for the new opening `id`, or `None` if `id` already
+    /// holds it, its task still running: answered 202, as when it is busy.
+    /// Refused if another opening holds it, or is stored, not given up, on
+    /// it (looked at under the hold, so that none stored meanwhile is
+    /// missed), or if [`MAX_UNDER_WAY`] deposits are held. Nothing is waited
+    /// for under the hold.
+    fn reserve(self: &Arc<Self>, deposit: OutPoint, id: [u8; 32]) -> Result<Option<Held>, Refused> {
+        let mut reserved = self.reserved();
+        if let Some(holder) = reserved.get(&deposit) {
+            return match *holder == id {
+                true => Ok(None),
+                false => Err(Refused::bad("her deposit is another opening's")),
+            };
+        }
+        let stored = self.store().active_of(&deposit);
+        if stored
+            .map_err(Refused::unavailable)?
+            .is_some_and(|stored| stored != id)
+        {
+            return Err(Refused::bad("her deposit is another opening's"));
+        }
+        if reserved.len() >= MAX_UNDER_WAY {
+            return Err(Refused::unavailable("too many openings under way: later"));
+        }
+        reserved.insert(deposit, id);
+        Ok(Some(Held(self.clone(), deposit)))
     }
 
     /// Refused, as stepping it would refuse it, unless opening `id` waits
@@ -264,13 +315,15 @@ impl Openings {
     /// steps the opening; if `patient`, its frames once the other task
     /// and its own are done, however long they take. A new opening
     /// refused gives up its deposit ([`Self::unbind`]) once its task is
-    /// done, whether its answer was waited for or not.
+    /// done, whether its answer was waited for or not. The deposit `held`
+    /// for it is freed only then, after that: not by a 202.
     async fn take(
         self: &Arc<Self>,
         id: [u8; 32],
         message: Vec<u8>,
         start: Start,
         patient: bool,
+        held: Option<Held>,
     ) -> Result<Answer, Refused> {
         while !self.busy().insert(id) {
             if !patient {
@@ -289,6 +342,7 @@ impl Openings {
             if new && answer.is_err() {
                 this.unbind(&id);
             }
+            drop(held);
             answer
         });
         let waited = match patient {
@@ -793,12 +847,144 @@ mod tests {
             deposit: OutPoint::null(),
         };
         let id = [5; 32];
-        let answer = openings.take(id, Vec::new(), start, false).await;
+        let answer = openings.take(id, Vec::new(), start, false, None).await;
         assert!(matches!(answer, Ok(Answer::Working)));
         assert!(released.lock().unwrap().is_empty());
         while openings.busy().contains(&id) {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         assert_eq!(*released.lock().unwrap(), vec![id]);
+    }
+
+    fn reserving() -> (tempfile::TempDir, Arc<Openings>) {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = Arc::new(crate::hub::tests::test_openings(dir.path()));
+        (dir, openings)
+    }
+
+    /// One opening holds a deposit at a time: sent again, its holder is
+    /// told it works; another opening on it is refused until it is freed.
+    #[test]
+    fn a_deposit_is_held_for_one_opening_at_a_time() {
+        use crate::hub::tests::deposit;
+        let (_dir, openings) = reserving();
+        let held = openings.reserve(deposit(0), [1; 32]).unwrap();
+        assert!(held.is_some());
+        assert!(openings.reserve(deposit(0), [1; 32]).unwrap().is_none());
+        let refused = openings.reserve(deposit(0), [2; 32]).err().unwrap();
+        assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+        assert!(openings.reserve(deposit(1), [2; 32]).unwrap().is_some());
+        drop(held);
+        assert!(openings.reserve(deposit(0), [2; 32]).unwrap().is_some());
+    }
+
+    /// No more than [`MAX_UNDER_WAY`] deposits are held at once: one more
+    /// is refused, to try again, until one is freed.
+    #[test]
+    fn no_more_deposits_than_the_most_under_way_are_held() {
+        use crate::hub::tests::deposit;
+        let (_dir, openings) = reserving();
+        let mut held: Vec<_> = (0..MAX_UNDER_WAY as u8)
+            .map(|n| {
+                let held = openings.reserve(deposit(u32::from(n)), [n; 32]);
+                held.unwrap().unwrap()
+            })
+            .collect();
+        let late = deposit(99);
+        let refused = openings.reserve(late, [99; 32]).err().unwrap();
+        assert_eq!(refused.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(openings.reserved().len(), MAX_UNDER_WAY);
+        held.pop();
+        assert_eq!(openings.reserved().len(), MAX_UNDER_WAY - 1);
+        assert!(openings.reserve(late, [99; 32]).unwrap().is_some());
+    }
+
+    /// A deposit another opening, not given up, is stored on is refused
+    /// and held by none; its own opening, sent again, holds it; once given
+    /// up, another opens on it.
+    #[test]
+    fn a_deposit_of_a_stored_opening_is_held_only_for_it() {
+        use crate::hub::tests::{deposit, funded};
+        let (_dir, openings) = reserving();
+        let stored = [1; 32];
+        let at = deposit(0);
+        let store = openings.store();
+        assert!(store
+            .insert(&stored, 0, true, false, &at, &[0; 32], funded())
+            .unwrap());
+        drop(store);
+        let refused = openings.reserve(at, [2; 32]).err().unwrap();
+        assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+        assert!(openings.reserved().is_empty());
+        assert!(openings.reserve(at, stored).unwrap().is_some());
+        assert!(openings.reserved().is_empty());
+        let given_up = openings.store().abandon(&stored, i64::MAX).unwrap();
+        assert!(given_up.is_some());
+        assert!(openings.reserve(at, [2; 32]).unwrap().is_some());
+    }
+
+    /// A new opening answered 202 keeps its deposit held, others refused
+    /// on it, until its task is done and has given up its deposit; then
+    /// it is held for none, whatever the answer was.
+    #[tokio::test(start_paused = true)]
+    async fn an_opening_answered_202_keeps_its_deposit_held_until_its_task_ends() {
+        use crate::hub::tests::deposit;
+        let node = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = node.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = node.accept().await {
+                held.push(socket);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = crate::hub::tests::test_openings(dir.path());
+        openings.source = format!("http://{at}").parse().unwrap();
+        let openings = Arc::new(openings);
+        let released = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = released.clone();
+        openings.close_with(
+            Arc::new(|_: &[u8], _, _, _, _| Ok(())),
+            Arc::new(move |id: &[u8; 32]| told.lock().unwrap().push(*id)),
+        );
+        let quote = Quote::from_base(&licash_contract::opening::testing::base(&[3; 32]));
+        let id = [5; 32];
+        let at = deposit(0);
+        let held = openings.reserve(at, id).unwrap();
+        let start = Start::New {
+            quote: Box::new(quote),
+            deposit: at,
+        };
+        let answer = openings.take(id, Vec::new(), start, false, held).await;
+        assert!(matches!(answer, Ok(Answer::Working)));
+        assert_eq!(openings.reserved().get(&at), Some(&id));
+        assert!(openings.reserve(at, id).unwrap().is_none());
+        assert!(openings.reserve(at, [6; 32]).is_err());
+        while !openings.reserved().is_empty() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(*released.lock().unwrap(), vec![id]);
+        assert!(openings.reserve(at, [6; 32]).unwrap().is_some());
+    }
+
+    /// A message of an opening another task steps is answered 202 and
+    /// frees the deposit held for it, which that task holds no more than
+    /// its own.
+    #[tokio::test]
+    async fn an_opening_turned_away_as_busy_frees_its_held_deposit() {
+        use crate::hub::tests::deposit;
+        let (_dir, openings) = reserving();
+        let id = [5; 32];
+        let at = deposit(0);
+        assert!(openings.busy().insert(id));
+        let held = openings.reserve(at, id).unwrap();
+        let quote = Quote::from_base(&licash_contract::opening::testing::base(&[3; 32]));
+        let start = Start::New {
+            quote: Box::new(quote),
+            deposit: at,
+        };
+        let answer = openings.take(id, Vec::new(), start, false, held).await;
+        assert!(matches!(answer, Ok(Answer::Working)));
+        assert!(openings.reserved().is_empty());
     }
 }

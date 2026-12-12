@@ -744,6 +744,19 @@ impl Store {
         )?)
     }
 
+    /// The opening not given up that spends the holder's deposit `deposit`,
+    /// if any: at most one, as the index of [`Self::insert`] keeps.
+    pub fn active_of(&self, deposit: &OutPoint) -> Result<Option<[u8; 32]>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT id FROM openings WHERE deposit = ?1 AND abandoned = 0",
+                params![serialize(deposit)],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// How many openings are under way: not given up, the hub's
     /// signatures not given.
     pub fn under_way(&self) -> Result<usize> {
