@@ -164,13 +164,13 @@ fn public_address(host: &str, addrs: Vec<SocketAddr>) -> Result<SocketAddr> {
 /// faked, with no network.
 #[derive(Default)]
 struct Wire {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     fake: Option<FakeWire>,
 }
 
 impl Wire {
     async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         if let Some(fake) = &self.fake {
             return Ok(fake.resolve(host, port));
         }
@@ -178,7 +178,7 @@ impl Wire {
     }
 
     async fn connect(&self, to: SocketAddr) -> std::io::Result<TcpStream> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         if let Some(fake) = &self.fake {
             return fake.connect(to).await;
         }
@@ -186,12 +186,12 @@ impl Wire {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 const PUBLIC: &str = "8.8.8.8";
 
 /// What the names of a test resolve to, and every address connected to,
 /// which is reached on this machine's own port of that number.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 #[derive(Default)]
 struct FakeWire {
     names: std::collections::HashMap<String, Vec<std::net::IpAddr>>,
@@ -200,7 +200,7 @@ struct FakeWire {
     dialed: Mutex<Vec<SocketAddr>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 impl FakeWire {
     fn resolve(&self, host: &str, port: u16) -> Vec<SocketAddr> {
         let ips = self.names.get(host).unwrap_or(&self.otherwise);
@@ -948,11 +948,17 @@ impl Fleet {
     #[cfg(test)]
     fn fast(mut self) -> Self {
         self.poll = Duration::from_millis(5);
+        self.simulate_public_machine();
+        self
+    }
+
+    /// Simulate a public machine with a listener on the same port on loopback.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn simulate_public_machine(&mut self) {
         self.wire.fake = Some(FakeWire {
             otherwise: vec![PUBLIC.parse().unwrap()],
             ..FakeWire::default()
         });
-        self
     }
 }
 

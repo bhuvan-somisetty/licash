@@ -1010,7 +1010,7 @@ mod tests {
                 tag: Some(launch.tag.clone()),
                 usd_hour: 0.4,
                 state: State::Running,
-                ports: vec![(launch.port, "127.0.0.1".into(), self.port)],
+                ports: vec![(launch.port, "8.8.8.8".into(), self.port)],
                 ends: None,
             });
             Ok(Some(id))
@@ -1229,6 +1229,7 @@ esac"#
             &ssh,
         )
         .unwrap();
+        renting.fleet.simulate_public_machine();
         renting.pullable = Arc::new(|_| Box::pin(async { Pull::Yes }));
         let renting = Arc::new(renting).spawn(reports, Duration::from_millis(200));
         let told: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -1369,6 +1370,7 @@ esac"#
             &ssh,
         )
         .unwrap();
+        renting.fleet.simulate_public_machine();
         renting.pullable = Arc::new(|_| Box::pin(async { Pull::Yes }));
         let renting = Arc::new(renting).spawn(reports, Duration::from_millis(200));
         let told: Arc<Mutex<Vec<String>>> = Arc::default();
