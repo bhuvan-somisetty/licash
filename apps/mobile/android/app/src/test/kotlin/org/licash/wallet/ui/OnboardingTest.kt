@@ -4,8 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
+import org.licash.core.Hub
 import org.licash.core.Network
+import org.licash.core.Rate
 import org.licash.wallet.Ui
 
 class OnboardingTest {
@@ -45,6 +48,30 @@ class OnboardingTest {
         assertNull(noneFound(none = false))
         // Nothing says a network has no hubs: that is for discovery to find.
         assertFalse(NONE_AVAILABLE.contains("test network"))
+    }
+
+    private fun reached(url: String) = Hub(
+        url = url, feeBaseMsat = 0uL, feeOutputMsat = 0uL, silent = false, mailbox = false,
+        lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), contracts = null,
+    )
+
+    @Test
+    fun every_recommended_hub_is_added_and_a_failure_does_not_stop_the_rest() = runBlocking {
+        val a = Known("https://a.example", "a")
+        val b = Known("https://b.example", "b")
+        val c = Known("https://c.example", "c")
+        val asked = mutableListOf<String>()
+        val problem = addRecommended(listOf(a, b, c)) {
+            asked += it.url
+            if (it == b) Result.failure(IllegalStateException("down")) else Result.success(reached(it.url))
+        }
+        assertEquals(listOf(a.url, b.url, c.url), asked)
+        assertTrue(problem!!.startsWith("b.example: "))
+        assertFalse(problem.contains("a.example"))
+        assertFalse(problem.contains("c.example"))
+        assertNull(addRecommended(listOf(a)) { Result.success(reached(it.url)) })
+        // None recommended: nothing asked, nothing said.
+        assertNull(addRecommended(emptyList()) { error("not asked") })
     }
 
     @Test

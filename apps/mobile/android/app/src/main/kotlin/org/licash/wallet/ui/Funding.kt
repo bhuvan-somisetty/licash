@@ -178,7 +178,8 @@ internal fun openingProgress(ui: Ui, at: FundingStage = stage(ui)): Float? {
  * was said once. A wallet in use that never asked is not.
  */
 internal fun setupDue(ui: Ui, since: Long? = ui.guideSince): Boolean =
-    ui.hubs.isEmpty() || guiding(ui) || guideAsked(ui, since) || (since != null && stage(ui, since) == FundingStage.READY)
+    if (ui.hubs.isEmpty()) since != null
+    else guiding(ui) || guideAsked(ui, since) || (since != null && stage(ui, since) == FundingStage.READY)
 
 /**
  * Whether there is anything to send with: a balance, or a vault open or

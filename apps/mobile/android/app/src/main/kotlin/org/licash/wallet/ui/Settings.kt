@@ -90,8 +90,8 @@ private const val TOR_MEANS =
  * opens a page of its own.
  */
 @Composable
-fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, back: () -> Unit) {
-    var page by rememberSaveable { mutableStateOf<Page?>(null) }
+fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, hubs: Boolean = false, back: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(if (hubs) Page.Hubs else null) }
     // The tour again, as shown before the wallet was made.
     var touring by rememberSaveable { mutableStateOf(false) }
     // A bridge opened on Connected apps: Back closes it, back to the list.
@@ -271,6 +271,9 @@ private fun NetworkPage(engine: Engine, ui: Ui, open: (Page) -> Unit) {
 private fun HubsPage(engine: Engine, ui: Ui) {
     val scope = rememberCoroutineScope()
     var shown by remember { mutableStateOf<Hub?>(null) }
+    var removing by remember { mutableStateOf<Hub?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
     // Approving a hub's fees: its sheet stays while it is done.
     var approving by remember { mutableStateOf(false) }
     var approveError by remember { mutableStateOf<String?>(null) }
@@ -320,9 +323,30 @@ private fun HubsPage(engine: Engine, ui: Ui) {
             approving = approving,
             approveError = approveError,
             approveWait = approveWait,
+            remove = {
+                shown = null
+                problem = null
+                removing = hub
+            },
         ) {
             shown = null
             approveError = null
+        }
+    }
+    removing?.let { hub ->
+        Sheet("Remove ${name(hub.url)}?", { removing = null }, dismissable = !busy) {
+            Problem("You'll stop receiving payments at this hub. Share a new Licash address after removing it.", error = false)
+            problem?.let { Problem(it) }
+            BigButton("Remove hub", Modifier.fillMaxWidth().testTag("remove-confirm"), danger = true, busy = busy) {
+                busy = true
+                scope.launch {
+                    engine.removeHub(hub.url)
+                        .onSuccess { removing = null; feel.confirm() }
+                        .onFailure { problem = explain(it); feel.reject() }
+                    busy = false
+                }
+            }
+            BigButton("Cancel", Modifier.fillMaxWidth(), enabled = !busy, quiet = true) { removing = null }
         }
     }
 }

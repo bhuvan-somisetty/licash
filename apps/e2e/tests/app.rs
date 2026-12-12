@@ -1899,8 +1899,15 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
     phone.wait("24 of 24", 10).await?;
     phone.tap_id("restore").await?;
     // Its keys only: no hub until one is added again.
-    phone.by_id("choose-hub", 120).await?;
-    phone.connect(hub).await?;
+    phone.home(120).await?;
+    phone.tap_id("receive").await?;
+    phone.tap_id("add-hub").await?;
+    phone.fill_id("hub-address", hub).await?;
+    phone.tap_id("add-address").await?;
+    phone.by_id("hub", 60).await?;
+    phone.back_to("hubs").await?;
+    phone.back().await?;
+    phone.home(60).await?;
     silently(phone, silent).await
 }
 

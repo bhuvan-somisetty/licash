@@ -16,6 +16,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -119,7 +120,9 @@ import org.licash.core.setLogger
 import org.licash.core.stateBundleMost
 import org.licash.core.upgradeSummary
 import org.licash.core.walletExists
+import org.licash.wallet.ui.addRecommended
 import org.licash.wallet.ui.fitting
+import org.licash.wallet.ui.recommendedHubs
 import org.licash.wallet.ui.shownName
 
 /** What the screens show. */
@@ -220,6 +223,10 @@ data class Ui(
     val guideSince: Long? = null,
     /** Why the last protection asked for was not set up, until another is asked for. In memory only. */
     val openFailed: String? = null,
+    /** Whether the hubs recommended are being added to the wallet just made. In memory only. */
+    val addingHubs: Boolean = false,
+    /** Why a hub recommended was not added, until another is. In memory only. */
+    val hubsProblem: String? = null,
 )
 
 /** A line of the history's own key: lines of different kinds can share an id. */
@@ -1439,10 +1446,13 @@ class Engine(context: Context) {
      * A new wallet of the network chosen, born at the chain's height if its
      * light client is caught up (it is not before the network is chosen),
      * else at the block this release pins (mined before it, so nothing of the
-     * wallet's is earlier): never scanned from the first block.
+     * wallet's is earlier): never scanned from the first block. The hubs
+     * recommended for its network are then added behind it, once: only here,
+     * never on a restart, an upgrade or a restore.
      */
     suspend fun create(): Result<Unit> = io {
-        mutex.withLock {
+        startingHubs?.cancel()
+        val recommended = mutex.withLock {
             val light = light
             // Chosen by making the wallet, if not before: its chain follows from now on.
             val network = prefs.network
@@ -1455,13 +1465,27 @@ class Engine(context: Context) {
             // And set up step by step, to its first vault.
             guide(System.currentTimeMillis() / 1000)
             AppLog.info("wallet made at block $birthday")
+            recommendedHubs(network).also { known ->
+                state.update { it.copy(addingHubs = known.isNotEmpty(), hubsProblem = null) }
+            }
         }
         // Running since the app started, of this network: shown at once,
         // not waiting on it.
         scope.launch { lightLock.withLock { startLight() } }
         refresh()
         poke()
+        // Behind the wallet's first screens: its backup is not held up by them.
+        if (recommended.isNotEmpty()) {
+            startingHubs = scope.launch {
+                val problem = addRecommended(recommended) { addHub(it.url, it.name) }
+                problem?.let { AppLog.warn("hubs recommended not added: $it") }
+                state.update { it.copy(addingHubs = false, hubsProblem = problem) }
+            }
+        }
     }
+
+    /** The adding of the hubs recommended to the wallet just made, while it runs. */
+    private var startingHubs: Job? = null
 
     /** The 24 words restoring this wallet's keys: secret, shown only when asked, never logged. */
     suspend fun backupPhrase(): Result<List<String>> = io { local { it.backupPhrase() }.split(" ") }
@@ -1734,6 +1758,7 @@ class Engine(context: Context) {
                     s.copy(
                         hubsReached = s.hubsReached + (added.url to true),
                         hubsMs = if (ms == null) s.hubsMs - added.url else s.hubsMs + (added.url to ms),
+                        hubsProblem = null,
                     )
                 }
             }
@@ -1743,6 +1768,16 @@ class Engine(context: Context) {
         refresh()
         poke()
         hub
+    }
+
+    suspend fun removeHub(url: String): Result<Unit> = io {
+        locked {
+            it.removeHub(url)
+            if (it.hubs().isEmpty()) guide(null)
+        }
+        state.update { it.copy(hubsReached = it.hubsReached - url, hubsMs = it.hubsMs - url) }
+        refresh()
+        poke()
     }
 
     /** The name the hub at `url` announced itself under when added, if any. */
@@ -2655,6 +2690,7 @@ class Engine(context: Context) {
 
     /** Forget the wallet: for developers, on test networks. */
     suspend fun delete(): Result<Unit> = io {
+        startingHubs?.cancel()
         mutex.withLock {
             wallet?.destroy()
             wallet = null

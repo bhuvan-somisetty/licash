@@ -36,16 +36,13 @@ screen (`ui/Setup.kt`), in Home's place:
    a backup: check the last successful write and that the folder syncs
    off the phone. Restored wallets and earlier installations keep their
    existing reminder state.
-2. **Choose a hub.** On a network with recommended hubs (Mutinynet only,
-   for now), each is asked what it says of itself: the first with room
-   for a contract is "Recommended" and added in a tap, one saying it has
-   none (`full`, or its wallet funding none: see [the hub](hub.md)) is
-   grayed, with why, and still usable ("Use it anyway": a contract funded
-   whole by its holder opens there). A hub saying nothing of it, as hubs
-   of earlier versions, reads as having room. "Choose another", or a
-   failure, lists the hubs announced on Nostr, those with no room grayed
-   too, and takes one by its address; the back gesture returns to those
-   recommended. None found says "No hubs available".
+2. **Hubs.** A new wallet adds the recommended hubs for its network
+   (Mutinynet only for now) while you back it up. If none are available,
+   find one on Nostr, enter its address or choose Later. In Settings,
+   Hubs, you can add more or remove an unused hub. Payments sent to a
+   removed hub are no longer collected there. Share a new Licash address
+   after removing a hub. Reopening, restoring or upgrading a wallet
+   doesn't add recommendations.
 3. **Fund.** "Send at least 50,000 sat.": one figure at every hub; under it, from the
    first hub's live terms, where it goes as a flow picture of her side only
    ("You send" on the left; on the right "To spend now", "Back when it ends"
@@ -173,8 +170,8 @@ one for what is on Bitcoin), the history behind Activity (or a swipe up),
 and behind its chart button Stats, what the history came to, what a payment
 cost and how it was made behind its line, what a word means
 behind its (i). Times are said as times, never as blocks; ids, notes and
-providers show in advanced mode only. With no hub yet, Home lists the hubs
-announced on Nostr to pick from, or takes one by its address. While a new
+providers show in advanced mode only. With no hub, Receive offers to add
+one instead of making a Licash address. While a new
 wallet first catches up with Bitcoin, Home says the step under way in
 plain words and how far (each step, block numbers and all, in advanced
 mode), the headers this release pins counted as downloaded, then as

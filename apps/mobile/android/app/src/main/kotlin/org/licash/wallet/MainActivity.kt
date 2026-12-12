@@ -108,6 +108,7 @@ internal sealed interface Screen {
         val bearerOnly: Boolean = false,
     ) : Screen
     data object Settings : Screen
+    data object Hubs : Screen
 
     /** A bearer note waiting, opened from `from`: its code, to hand over, and taking it back. `id` is its id. */
     data class Bearers(val from: Screen, val id: String) : Screen
@@ -433,6 +434,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 takeFile = { screen = Screen.Send(it, from = s) },
                                 takeBearer = { screen = Screen.Send(null, from = s, bearerOnly = true) },
                                 initial = s.tab,
+                                addHub = { screen = Screen.Hubs },
                             ) { screen = Screen.Home }
                             is Screen.Send -> Send(
                                 engine,
@@ -446,9 +448,10 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 progress = { screen = Screen.Details(it, s.from) },
                                 bearerOnly = s.bearerOnly,
                             ) { screen = s.from }
-                            Screen.Settings -> Settings(
+                            Screen.Settings, Screen.Hubs -> Settings(
                                 engine,
                                 ui,
+                                hubs = s == Screen.Hubs,
                                 balance = { screen = Screen.Money(Screen.Settings) },
                                 guide = {
                                     engine.guide(System.currentTimeMillis() / 1000)

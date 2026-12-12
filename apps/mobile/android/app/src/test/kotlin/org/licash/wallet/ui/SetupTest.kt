@@ -57,6 +57,18 @@ class SetupTest {
     }
 
     @Test
+    fun a_backup_due_before_a_hub_came_stays_though_the_recommended_one_is_added_meanwhile() {
+        assertEquals(SetupPage.BACKUP, setupPage(fresh, backup = true, another = false, choosing = false, started = true))
+        // Put off or done: the funding.
+        assertEquals(SetupPage.FUND, setupPage(fresh, backup = false, another = false, choosing = false, started = true))
+        // Not due before the hub: Home's to suggest, as before.
+        assertEquals(SetupPage.FUND, setupPage(fresh, backup = true, another = false, choosing = false, started = false))
+        // With none yet, still its backup first, then the hub.
+        assertEquals(SetupPage.BACKUP, setupPage(none, backup = true, another = false, choosing = false, started = true))
+        assertEquals(SetupPage.HUB, setupPage(none, backup = false, another = false, choosing = false, started = true))
+    }
+
+    @Test
     fun the_vault_is_a_page_only_once_asked_for_with_one_offered() {
         val offered = arrived.copy(offer = offer)
         // Nothing opens unasked.
@@ -78,11 +90,11 @@ class SetupTest {
     }
 
     @Test
-    fun setting_up_shows_until_left_and_always_with_no_hub() {
+    fun setting_up_can_be_left_even_without_a_hub() {
         assertTrue(settingUp(fresh, left = false))
         assertFalse(settingUp(fresh, left = true))
-        // Nothing works without a hub: Home has nothing to show.
-        assertTrue(settingUp(none, left = true))
+        assertFalse(settingUp(none, left = true))
+        assertTrue(settingUp(none.copy(guideSince = 200L), left = false))
         // A wallet in use, never guided: Home, as before.
         val held = fresh.copy(balance = Balance(10_000uL, 0uL, 0uL, 0uL, 0uL, 0uL, 0uL))
         assertFalse(settingUp(held, left = false))
@@ -91,7 +103,8 @@ class SetupTest {
         assertFalse(settingUp(held.copy(guideSince = 200L), left = startsAtHome(held)))
         // With nothing yet, or no hub: at what it lacks.
         assertFalse(startsAtHome(fresh))
-        assertFalse(startsAtHome(none))
+        assertTrue(startsAtHome(none))
+        assertFalse(startsAtHome(none.copy(guideSince = 200L)))
         assertFalse(startsAtHome(Ui()))
     }
 

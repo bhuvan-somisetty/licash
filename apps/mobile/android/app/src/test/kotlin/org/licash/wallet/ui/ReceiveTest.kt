@@ -24,6 +24,16 @@ class ReceiveTest {
     }
 
     @Test
+    fun the_licash_code_is_open_only_once_a_hub_is_added() {
+        assertFalse(licashCodeOpen(loaded = false, hubs = 0))
+        // Still loading: whatever the hubs are so far.
+        assertFalse(licashCodeOpen(loaded = false, hubs = 2))
+        assertFalse(licashCodeOpen(loaded = true, hubs = 0))
+        assertTrue(licashCodeOpen(loaded = true, hubs = 1))
+        assertEquals("Add a hub to get a Licash address.", NO_HUB)
+    }
+
+    @Test
     fun an_invoice_asks_the_amount_entered_and_says_what_the_wallet_gets() {
         // No fee: nothing to say.
         assertNull(invoiceWords(4_000_000u, 4_000_000u, 4_000_000u))

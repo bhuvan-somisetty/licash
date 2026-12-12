@@ -34,6 +34,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.licash.core.ContractRange
 import org.licash.core.FeesRaised
@@ -166,6 +168,7 @@ internal fun HubFees(
     approving: Boolean = false,
     approveError: String? = null,
     approveWait: Wait? = null,
+    remove: (() -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
     val blockSecs = LocalBlockSeconds.current
@@ -245,6 +248,9 @@ internal fun HubFees(
                 Entry("Holding one", value = charge(hub.lockFee))
                 Divider()
                 Entry("Refunding one", value = charge(hub.refundFee))
+            }
+            if (remove != null) {
+                BigButton("Remove hub", Modifier.fillMaxWidth().testTag("remove-hub"), enabled = !approving, danger = true, onClick = remove)
             }
         }
     }
@@ -407,6 +413,9 @@ internal fun noneFound(none: Boolean): String? = if (none) NONE_AVAILABLE else n
 /** No hub found for a wallet without one: what to do instead. */
 internal const val NONE_AVAILABLE = "Ask a hub's operator for its address and enter it below."
 
+/** Said while the hubs recommended are added to the wallet just made. */
+internal const val ADDING_RECOMMENDED = "Adding the recommended hub…"
+
 /** A hub shipped with the app, to start with: its address and the name shown. */
 internal data class Known(val url: String, val name: String)
 
@@ -442,6 +451,16 @@ internal fun noRoom(hub: Hub): String? = noRoom(hub.contracts != null, hub.contr
  * if all are known to have none.
  */
 internal fun pick(hubs: List<Known>, full: Map<String, String>): Known? = hubs.firstOrNull { it.url !in full }
+
+/**
+ * Each of `known` added by `add`, one after another, a failure not stopping
+ * the rest: why each that failed did, in a line, none if all were added.
+ */
+internal suspend fun addRecommended(known: List<Known>, add: suspend (Known) -> Result<Hub>): String? =
+    known.mapNotNull { k ->
+        currentCoroutineContext().ensureActive()
+        add(k).exceptionOrNull()?.let { "${name(k.url)}: ${explain(it)}" }
+    }.joinToString(" ").ifEmpty { null }
 
 /**
  * Choosing a hub: with none yet, those recommended for the wallet's
@@ -499,7 +518,9 @@ internal fun FirstHub(engine: Engine, ui: Ui) {
         }
     }
     val listed = recommended.isNotEmpty() && !others
-    BackHandler(enabled = first && others && recommended.isNotEmpty() && !adding) { others = false }
+    // Those recommended are being added already, as the wallet was made: not again by hand meanwhile.
+    val busy = adding || ui.addingHubs
+    BackHandler(enabled = first && others && recommended.isNotEmpty() && !busy) { others = false }
     Column(Modifier.fillMaxWidth()) {
         if (first) {
             Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
@@ -508,6 +529,15 @@ internal fun FirstHub(engine: Engine, ui: Ui) {
             }
         }
         if (listed) {
+            if (ui.addingHubs) {
+                Text(
+                    ADDING_RECOMMENDED,
+                    modifier = Modifier.padding(top = 12.dp).testTag("adding-recommended"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            ui.hubsProblem?.let { Problem(it) }
             val picked = pick(recommended, full)
             for (known in recommended) {
                 val why = full[known.url]
@@ -534,19 +564,19 @@ internal fun FirstHub(engine: Engine, ui: Ui) {
                         known == picked -> {
                             Spacer(Modifier.height(16.dp))
                             BigButton(
-                                if (adding) "Connecting…" else "Use this hub",
+                                if (busy) "Connecting…" else "Use this hub",
                                 Modifier.fillMaxWidth().testTag("use-recommended"),
-                                busy = adding,
-                                enabled = !adding,
+                                busy = busy,
+                                enabled = !busy,
                             ) { use(known) }
-                            Waited(rememberWait(adding))
+                            Waited(rememberWait(busy))
                         }
                         why != null -> TextButton(
                             onClick = { use(known, anyway = true) },
                             modifier = Modifier.testTag("use-anyway"),
-                            enabled = !adding,
+                            enabled = !busy,
                         ) { Text("Use it anyway") }
-                        else -> TextButton(onClick = { use(known) }, modifier = Modifier.testTag("use-other"), enabled = !adding) {
+                        else -> TextButton(onClick = { use(known) }, modifier = Modifier.testTag("use-other"), enabled = !busy) {
                             Text("Use this one")
                         }
                     }
@@ -555,10 +585,10 @@ internal fun FirstHub(engine: Engine, ui: Ui) {
             TextButton(
                 onClick = { others = true },
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).testTag("choose-another"),
-                enabled = !adding,
+                enabled = !busy,
             ) { Text("Choose another") }
         } else {
-            error?.let { Problem(it) }
+            (error ?: ui.hubsProblem)?.let { Problem(it) }
             Group("") { FoundHubs(engine, ui, auto = true) }
             Group("Or its address") { AddHub(engine, "Connect") }
         }

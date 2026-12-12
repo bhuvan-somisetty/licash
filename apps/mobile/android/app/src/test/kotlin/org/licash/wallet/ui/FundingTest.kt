@@ -167,7 +167,8 @@ class FundingTest {
     @Test
     fun a_wallet_is_set_up_until_its_vault_was_said_ready_and_not_one_in_use() {
         // No hub, or one and nothing yet: set up.
-        assertTrue(setupDue(fresh.copy(hubs = emptyList())))
+        assertFalse(setupDue(fresh.copy(hubs = emptyList(), guideSince = null)))
+        assertTrue(setupDue(fresh.copy(hubs = emptyList(), guideSince = 200L)))
         assertTrue(setupDue(fresh))
         // In use, never asked: as before this, no screen of it, with a vault or without.
         val held = fresh.copy(balance = balance(notes = 10_000_000uL))

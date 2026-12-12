@@ -67,10 +67,13 @@ internal enum class SetupPage { BACKUP, HUB, FUND, VAULT, READY }
  * wallet made here, while that is due and not put off (`backup`), then
  * choosing one. With one: the funding, step by step, until its vault
  * protects, said once; aside from it, `another` hub asked for, and the
- * vault offered once asked for (`choosing`), while it is.
+ * vault offered once asked for (`choosing`), while it is. The backup stays
+ * though a hub came meanwhile (the recommended ones are added as the
+ * wallet is made), if it was due before one did (`started`).
  */
-internal fun setupPage(ui: Ui, backup: Boolean, another: Boolean, choosing: Boolean): SetupPage {
+internal fun setupPage(ui: Ui, backup: Boolean, another: Boolean, choosing: Boolean, started: Boolean = false): SetupPage {
     if (ui.hubs.isEmpty()) return if (backup) SetupPage.BACKUP else SetupPage.HUB
+    if (backup && started) return SetupPage.BACKUP
     val at = stage(ui)
     return when {
         at == FundingStage.READY -> SetupPage.READY
@@ -154,10 +157,9 @@ class SetupNav(left: Boolean = false) {
  * use, holding or having paid ([guiding] not), whose Home leads there.
  * Only one with nothing yet starts at what it lacks.
  */
-internal fun startsAtHome(ui: Ui): Boolean = ui.wallet && ui.hubs.isNotEmpty() && !guiding(ui)
+internal fun startsAtHome(ui: Ui): Boolean = ui.wallet && if (ui.hubs.isEmpty()) !setupDue(ui) else !guiding(ui)
 
-/** Whether setting up shows in Home's place: while due ([setupDue]) and not left, which with no hub it cannot be. */
-internal fun settingUp(ui: Ui, left: Boolean): Boolean = setupDue(ui) && (!left || ui.hubs.isEmpty())
+internal fun settingUp(ui: Ui, left: Boolean): Boolean = setupDue(ui) && !left
 
 /**
  * Whether leaving the funding at `at` ends the guide too, of a wallet in
@@ -189,8 +191,16 @@ fun Setup(
     var wordsDue by remember { mutableStateOf(engine.prefs.wordsDue) }
     // Its backup's page stays once the words were shown, for the automatic backup beside them: until passed.
     val due = remember { engine.prefs.wordsDue }
-    SideEffect { if (due) nav.backup = true }
-    val page = setupPage(ui, backup = (due || nav.backup) && !nav.later, another = nav.another, choosing = nav.choosing)
+    // Due before a hub was there, or while the recommended ones are added: it stays though one comes.
+    val owed = due && (ui.hubs.isEmpty() || ui.addingHubs)
+    SideEffect { if (owed) nav.backup = true }
+    val page = setupPage(
+        ui,
+        backup = (due || nav.backup) && !nav.later,
+        another = nav.another,
+        choosing = nav.choosing,
+        started = owed || nav.backup,
+    )
     val at = stage(ui)
     val feel = rememberFeel()
     // A step of the funding reached in sight is felt: not those reached before, nor those told of
@@ -253,7 +263,15 @@ fun Setup(
                     SetupPage.HUB -> Column(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.Center,
-                    ) { FirstHub(engine, ui) }
+                    ) {
+                        FirstHub(engine, ui)
+                        if (!nav.another) {
+                            BigButton("Later", Modifier.fillMaxWidth().testTag("hubs-later"), quiet = true) {
+                                engine.guide(null)
+                                nav.left = true
+                            }
+                        }
+                    }
                     SetupPage.FUND -> Fund(
                         engine,
                         ui,
@@ -399,6 +417,8 @@ private fun ColumnScope.Fund(
                 textAlign = TextAlign.Center,
             )
         }
+        // A recommended hub that did not join, though another did: said, and added from Settings.
+        ui.hubsProblem?.let { Problem(it) }
         if (at == FundingStage.WAITING) {
             // Where to send bitcoin, and how much.
             val deposit = @Composable {

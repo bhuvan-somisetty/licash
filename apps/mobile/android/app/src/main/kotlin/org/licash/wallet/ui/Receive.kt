@@ -164,6 +164,19 @@ internal fun ways(lightning: Boolean, silent: Boolean, donations: Boolean = fals
     )
 
 /**
+ * Whether the wallet's Licash code can be paid: only with a hub added, the
+ * hubs `loaded`. Not while they load, nor with none: no code is asked for,
+ * shown, copied or shared then.
+ */
+internal fun licashCodeOpen(loaded: Boolean, hubs: Int): Boolean = loaded && hubs > 0
+
+/** Said in place of the Licash code while no hub is added: nobody can pay it. */
+internal const val NO_HUB = "Add a hub to get a Licash address."
+
+/** Said in place of the Licash code while the hubs are still loading. */
+internal const val LOADING_HUBS = "Loading your hubs…"
+
+/**
  * Whether Lightning is offered, `found` saying whether a provider takes it:
  * while still unknown (null), it is, so that a tap on it asks the amount at
  * once rather than waiting on providers; closed once none is found.
@@ -255,7 +268,8 @@ internal fun invoiceWords(amount: ULong, asks: ULong, gets: ULong): String? = li
  * file to open are listed under the Other tab. Under the code, what it is
  * and the amount asked, and nothing else. What was received, once said,
  * opens its line of the history (`open`). It opens on `initial` if that is
- * open, else on the wallet's code.
+ * open, else on the wallet's code. While no hub is added the wallet's code
+ * is not made, nor shown: Add a hub (`addHub`, Settings' Hubs) stands in its place.
  */
 @Composable
 internal fun Receive(
@@ -264,6 +278,7 @@ internal fun Receive(
     takeFile: (String) -> Unit,
     takeBearer: () -> Unit,
     initial: Way? = null,
+    addHub: (() -> Unit)? = null,
     back: () -> Unit,
 ) {
     val clipboard = LocalClipboard.current
@@ -348,6 +363,9 @@ internal fun Receive(
     }
     val way = shownWay(chosen, ways)
     val lightning = way == Way.LIGHTNING
+    val hubUrls = ui.hubs.map { it.url }
+    val codeOpen = licashCodeOpen(ui.loaded, hubUrls.size)
+    val noHub = way == Way.CODE && !codeOpen
     // What the way shown asks: its own amount.
     val amount = when (way) {
         Way.LIGHTNING -> lightningAmount
@@ -387,15 +405,16 @@ internal fun Receive(
         Way.SILENT -> silent?.let { way.label to it }
         Way.DONATIONS -> donations?.let { way.label to (donationName(it, registered) ?: it.lnurl) }
         Way.ADDRESS -> address?.let { way.label to it }
-        Way.CODE -> code?.let { way.label to it.text }
+        Way.CODE -> code?.takeIf { codeOpen }?.let { way.label to it.text }
         Way.BITCOIN -> bitcoin?.address?.let { way.label to it }
     }
     LaunchedEffect(received) {
         codes = engine.codes().getOrDefault(emptyList())
     }
-    LaunchedEffect(codeAmount, received, codeIndex) {
+    LaunchedEffect(codeAmount, received, codeIndex, codeOpen, hubUrls) {
         code = null
         error = null
+        if (!codeOpen) return@LaunchedEffect
         val asked = codeAmount?.toULong()
         val made = if (codeIndex == 0) engine.code(asked) else engine.extraCode(codeIndex.toUInt(), asked)
         made.onSuccess { code = it }.onFailure { error = explain(it) }
@@ -637,6 +656,16 @@ internal fun Receive(
                 }
                 return@Column
             }
+            if (noHub) {
+                Text(
+                    if (ui.loaded) NO_HUB else LOADING_HUBS,
+                    modifier = Modifier.testTag("no-hub"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                return@Column
+            }
             // Which identity the Licash address is: said where it shows, and picked from there.
             if (way == Way.CODE && !editing) {
                 Pill(
@@ -790,6 +819,11 @@ internal fun Receive(
         Row(Modifier.padding(vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (listing) {
                 // The list has no amount to ask or code to copy.
+            } else if (noHub) {
+                // No code to copy or amount to ask: a hub to add, once the hubs are known.
+                if (ui.loaded && addHub != null) {
+                    BigButton("Add a hub", Modifier.weight(1f).testTag("add-hub"), onClick = addHub)
+                }
             } else if (editing) {
                 BigButton("Cancel", Modifier.weight(1f), quiet = true) { editing = false }
                 BigButton("Done", Modifier.weight(1f).testTag("done")) { done() }
