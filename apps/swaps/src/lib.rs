@@ -654,7 +654,7 @@ pub async fn step<T: Transport + 'static>(provider: Arc<Provider<T>>, every: Dur
         // never prevents pending swaps from being advanced next round.
         // The notes its hubs know the amounts of (swaps paid in public) are
         // paid to itself, to hide them.
-        if let Err(e) = provider.wallet().refresh().await {
+        if let Err(e) = provider.refresh().await {
             tracing::info!("refreshing the notes deferred: {e}");
         }
         match provider.check_stock() {

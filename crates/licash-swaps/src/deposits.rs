@@ -978,17 +978,12 @@ impl<T: Transport> Provider<T> {
         let address = Address::from_bytes(&deposit.address).map_err(licash_wallet::Error::from)?;
         // Past all the millisatoshis there are, no lock is made.
         let amount = Msat::from_sat(deposit.amount).unwrap_or(Msat::MAX);
-        let mut tries = 0;
-        let locked = loop {
-            let locked = self
-                .wallet
-                .lock(&deposit.hub, &address, amount, *hash, Some(expiry))
-                .await;
-            match locked {
-                Err(licash_wallet::Error::NoteTaken) if tries < 3 => tries += 1,
-                locked => break locked,
-            }
-        };
+        let locked = self
+            .locking(|| {
+                self.wallet
+                    .lock(&deposit.hub, &address, amount, *hash, Some(expiry))
+            })
+            .await;
         match locked {
             Ok(lock) => {
                 let id = crate::lock_id(&lock.id)?;

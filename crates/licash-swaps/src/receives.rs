@@ -861,17 +861,12 @@ impl<T: Transport> Provider<T> {
     ) -> Result<(), Error> {
         let hash = &receipt.hash;
         let address = Address::from_bytes(&receipt.address).map_err(licash_wallet::Error::from)?;
-        let mut tries = 0;
-        let locked = loop {
-            let locked = self
-                .wallet
-                .lock(&receipt.hub, &address, receipt.amount, *hash, Some(expiry))
-                .await;
-            match locked {
-                Err(licash_wallet::Error::NoteTaken) if tries < 3 => tries += 1,
-                locked => break locked,
-            }
-        };
+        let locked = self
+            .locking(|| {
+                self.wallet
+                    .lock(&receipt.hub, &address, receipt.amount, *hash, Some(expiry))
+            })
+            .await;
         match locked {
             Ok(lock) => {
                 let id = crate::lock_id(&lock.id)?;

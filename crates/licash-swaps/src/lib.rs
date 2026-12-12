@@ -1499,28 +1499,21 @@ impl<T: Transport> Provider<T> {
     async fn lock(&self, id: &[u8; 32]) -> Result<(), Error> {
         let row = self.row(id)?.expect("recorded");
         let address = Address::from_bytes(&row.address).map_err(licash_wallet::Error::from)?;
-        let mut tries = 0;
-        let locked = loop {
-            let (to, amount, expiry) = (&row.to, row.amount, Some(row.expiry));
-            let locked = match &row.point {
-                Some(point) => {
-                    let lock = self
-                        .wallet
-                        .lock_point(to, &address, amount, &point.to, expiry);
-                    lock.await
+        let (to, address, point) = (&row.to, &address, &row.point);
+        let (amount, hash, expiry) = (row.amount, row.hash, Some(row.expiry));
+        let locked = self
+            .locking(|| async move {
+                match point {
+                    Some(point) => {
+                        let lock = self
+                            .wallet
+                            .lock_point(to, address, amount, &point.to, expiry);
+                        lock.await
+                    }
+                    None => self.wallet.lock(to, address, amount, hash, expiry).await,
                 }
-                None => {
-                    let lock = self.wallet.lock(to, &address, amount, row.hash, expiry);
-                    lock.await
-                }
-            };
-            // Another payment of the wallet, such as a refresh, took a
-            // note it chose: nothing was locked.
-            match locked {
-                Err(licash_wallet::Error::NoteTaken) if tries < 3 => tries += 1,
-                locked => break locked,
-            }
-        };
+            })
+            .await;
         match locked {
             Ok(lock) => {
                 let lock_id = lock_id(&lock.id)?;
@@ -1634,17 +1627,8 @@ impl<T: Transport> Provider<T> {
         for (id, reason) in &resumed.pending {
             tracing::debug!(%id, reason, "payment pending");
         }
-        // Notes whose hub knows what they were worth (issued in public) are
-        // paid to the wallet itself, so that a swap's notes are not known.
-        // Held back from what a request is checked against: while they are
-        // in flight the wallet does not count them as available, and what
-        // is read without waiting takes what it held before.
-        {
-            let _taking = self.taking.lock().await;
-            let _refreshing = Refreshing::begin(&self.refreshing, self.wallet.balance()?);
-            if let Err(e) = self.wallet.refresh().await {
-                tracing::warn!("notes stay known to their hubs for now: {e}");
-            }
+        if let Err(e) = self.refresh().await {
+            tracing::warn!("notes stay known to their hubs for now: {e}");
         }
         // Of payouts, those whose clients claimed their coins only: the rest
         // follow the chain (Provider::follow_payouts).
@@ -1668,6 +1652,44 @@ impl<T: Transport> Provider<T> {
             }
         }
         Ok(pending)
+    }
+
+    /// Pay the notes whose hub knows what they were worth (issued in
+    /// public) to the wallet itself, so that a swap's notes are not known:
+    /// [`Wallet::refresh`], how many. Held back from what a request is
+    /// checked against: while they are in flight the wallet does not count
+    /// them as available, and what is read without waiting takes what it
+    /// held before. A lock that found them in flight waits for it
+    /// (`Provider::locking`).
+    pub async fn refresh(&self) -> Result<usize, Error> {
+        let _taking = self.taking.lock().await;
+        let _refreshing = Refreshing::begin(&self.refreshing, self.wallet.balance()?);
+        Ok(self.wallet.refresh().await?)
+    }
+
+    /// The wallet's `lock`, made again if another payment of the wallet
+    /// took a note it chose or held them all in flight, nothing locked: a
+    /// refresh (`Provider::refresh`) waited for first, after which the notes
+    /// it paid are there again. Three times more at most.
+    async fn locking<F>(
+        &self,
+        lock: impl Fn() -> F,
+    ) -> Result<licash_wallet::Lock, licash_wallet::Error>
+    where
+        F: std::future::Future<Output = Result<licash_wallet::Lock, licash_wallet::Error>>,
+    {
+        let mut tries = 0;
+        loop {
+            match lock().await {
+                Err(
+                    licash_wallet::Error::NoteTaken | licash_wallet::Error::Insufficient { .. },
+                ) if tries < 3 => {
+                    tries += 1;
+                    drop(self.taking.lock().await);
+                }
+                locked => break locked,
+            }
+        }
     }
 
     async fn step_one(&self, id: &[u8; 32]) -> Result<(), Error> {
