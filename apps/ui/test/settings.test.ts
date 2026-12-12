@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
-import { ADDRESS_AUTO, ADDRESS_RECEIVING, appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawLimit, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
+import { ADDRESS_AUTO, ADDRESS_RECEIVING, appBudget, appWords, coldAmountText, coldDelayText, coldPlanText, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawLimit, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torSwitch, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
@@ -127,6 +127,37 @@ describe("connected apps", () => {
     expect(needsScript("xpub6CUG")).toBe(true);
     expect(needsScript(" tpubD6N")).toBe(true);
     expect(needsScript("zpub6r")).toBe(false);
+  });
+
+  const range = { min_delay_secs: 3600, max_delay_secs: 86_400, min_amount: 600_000, max_amount: 780_000, ceiling: 2_000_000 };
+
+  test("words the wait of varied withdrawals in hours or minutes, as Android does (ColdTest.kt)", () => {
+    expect(coldDelayText(range)).toBe("Waits 1 to 24 hours");
+    expect(coldDelayText({ ...range, min_delay_secs: 1800, max_delay_secs: 5400 })).toBe("Waits 30 to 90 minutes");
+    expect(coldDelayText({ ...range, min_delay_secs: 1800 })).toBe("Waits 30 minutes to 24 hours");
+    expect(coldDelayText({ ...range, min_delay_secs: 7200, max_delay_secs: 7200 })).toBe("Waits 2 hours");
+    expect(coldDelayText({ ...range, min_delay_secs: null, max_delay_secs: 3600 })).toBe("Waits up to 1 hour");
+    expect(coldDelayText({ ...range, min_delay_secs: null, max_delay_secs: null })).toBe("No wait");
+  });
+
+  test("words the amount of varied withdrawals as a range, or all but what is kept", () => {
+    expect(coldAmountText(range)).toBe("600,000 to 780,000 sat");
+    expect(coldAmountText({ ...range, min_amount: null, max_amount: null })).toBe("All but what is kept");
+  });
+
+  test("words the next withdrawal with its time, and its date when not today", () => {
+    const now = new Date(2026, 11, 12, 9, 0);
+    const at = (d: Date) => d.getTime() / 1000;
+    expect(coldPlanText({ due_at: at(new Date(2026, 11, 12, 15, 5)), amount: 600_000 }, now)).toBe("600,000 sat after 3:05 PM");
+    expect(coldPlanText({ due_at: at(new Date(2026, 11, 13, 8, 30)), amount: null }, now)).toBe("All but what is kept after Dec 13, 8:30 AM");
+  });
+
+  test("sends the choice to vary timing and amounts when cold storage is saved, off unless chosen", async () => {
+    const source = await Bun.file("src/settings-apps.tsx").text();
+    expect(source).toContain('useState(b?.privacy != null)');
+    expect(source).toMatch(/core\.call\("set_cold", \{[^}]*\bprivacy,/);
+    expect(source).toContain('testid="cold-privacy"');
+    expect(source).toContain('cold.privacy ? "Check now" : "Withdraw now"');
   });
 });
 

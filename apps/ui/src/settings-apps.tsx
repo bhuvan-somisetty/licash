@@ -20,6 +20,8 @@ import type {
   BridgeApp,
   BridgeTopUp,
   BudgetPeriod,
+  ColdPlanned,
+  ColdPrivacySettings,
   ColdStorage,
   ConnectedApp,
   ExportedNotes,
@@ -721,8 +723,47 @@ export const COLD_MEANS =
 export const BRING_BACK =
   "To bring funds back, send them from your cold storage to an onchain address shown in Receive. Licash finds the coin and offers to protect it or move it into your balance.";
 
-/** Whether `key` is an extended key whose kind of address must be said. */
+export const COLD_PRIVACY_MEANS =
+  "Withdrawals wait a random time and send a varying amount, so they are harder to link to payments you receive. This can mean more withdrawals and fees, and more money stays here for up to a day.";
+
+export const ALL_BUT_KEPT = "All but what is kept";
+
+/** Whether `key` is an extended key whose kind of address must be said (Cold.kt `needsScript`). */
 export const needsScript = (key: string) => /^[xt]pub/.test(key.trim());
+
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+
+/** `secs` as whole hours when it is, else as minutes (at least one): `1 hour`, `90 minutes`. */
+const span = (secs: number): { n: number; unit: "hour" | "minute" } =>
+  secs > 0 && secs % 3600 === 0 ? { n: secs / 3600, unit: "hour" } : { n: Math.max(1, Math.round(secs / 60)), unit: "minute" };
+
+/** What the wait is: `Waits 1 to 24 hours`, `No wait` when none is drawn (Cold.kt `coldDelayText`). */
+export function coldDelayText(p: ColdPrivacySettings): string {
+  const lo = p.min_delay_secs ?? 0;
+  const hi = p.max_delay_secs ?? 0;
+  if (!hi) return "No wait";
+  const b = span(hi);
+  if (!lo) return `Waits up to ${plural(b.n, b.unit)}`;
+  const a = span(lo);
+  if (a.n === b.n && a.unit === b.unit) return `Waits ${plural(b.n, b.unit)}`;
+  return a.unit === b.unit ? `Waits ${a.n} to ${plural(b.n, b.unit)}` : `Waits ${plural(a.n, a.unit)} to ${plural(b.n, b.unit)}`;
+}
+
+/** How much a withdrawal sends: `600,000 to 780,000 sat`, or all but what is kept when none is drawn (Cold.kt `coldAmountText`). */
+export function coldAmountText(p: ColdPrivacySettings): string {
+  const { min_amount: lo, max_amount: hi } = p;
+  if (lo == null || hi == null) return ALL_BUT_KEPT;
+  return `${Math.round(lo).toLocaleString("en-US")} to ${sat(hi)}`;
+}
+
+/** The next withdrawal drawn: `600,000 sat after 3:05 PM`, with the date when it is not today (Cold.kt `coldPlanText`). */
+export function coldPlanText(plan: ColdPlanned, now: Date = new Date()): string {
+  const due = new Date(plan.due_at * 1000);
+  const time = due.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ");
+  const today = due.toDateString() === now.toDateString();
+  const at = today ? time : `${due.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+  return `${plan.amount == null ? ALL_BUT_KEPT : sat(plan.amount)} after ${at}`;
+}
 
 export function Cold() {
   const core = useCore();
@@ -745,11 +786,19 @@ export function Cold() {
         <Line label="Coins" value={String(cold.coins)} testid="cold-coins" />
         <Line label="Checked" value={cold.scanned ? `from block ${cold.birthday} to ${cold.scanned}` : "Not yet, on the next sync"} />
         {cold.pending ? <Line label="Withdrawal" value="Under way" testid="cold-pending" /> : null}
+        {cold.privacy && cold.plan && !cold.pending ? <Line label="Next withdrawal" value={coldPlanText(cold.plan)} testid="cold-plan" /> : null}
       </Group>
       <Group title="Rules">
         <Line label="Withdraw above" value={sat(cold.threshold)} />
         <Line label="Keep" value={sat(cold.keep)} />
         <Line label="Most in fees" value={`${cold.max_fee_percent}%`} />
+        {cold.privacy ? (
+          <>
+            <Line label="Timing" value={coldDelayText(cold.privacy)} />
+            <Line label="Amount" value={coldAmountText(cold.privacy)} />
+            <Line label="At once above" value={`${sat(cold.privacy.ceiling)} unprotected`} />
+          </>
+        ) : null}
         <div class="stack">
           <p class="hint">Next address</p>
           <Copy text={cold.next} full testid="cold-next" />
@@ -762,7 +811,7 @@ export function Cold() {
       </Group>
       {act.failure ? <Problem title="Couldn't do it" failure={act.failure} /> : null}
       <div class="stack">
-        <Button label="Withdraw now" kind="quiet" onClick={async () => { await act.run(() => core.call("run_cold")); setAgain((n) => n + 1); }} testid="cold-run" />
+        <Button label={cold.privacy ? "Check now" : "Withdraw now"} kind="quiet" onClick={async () => { await act.run(() => core.call("run_cold")); setAgain((n) => n + 1); }} testid="cold-run" />
         <Button label="Change rules" kind="quiet" onClick={() => setEditing(true)} testid="cold-edit" />
         <Button label="Stop withdrawing" kind="danger" onClick={async () => { await act.run(() => core.call("clear_cold")); setAgain((n) => n + 1); }} testid="cold-clear" />
       </div>
@@ -779,6 +828,7 @@ function ColdSetup(props: { before: ColdStorage | null; done: () => void }) {
   const [keep, setKeep] = useState(b ? String(b.keep) : "");
   const [percent, setPercent] = useState(b ? String(b.max_fee_percent) : "1");
   const [birthday, setBirthday] = useState("");
+  const [privacy, setPrivacy] = useState(b?.privacy != null);
   const { failure, run } = useAction();
   const t = parseSats(threshold);
   const k = keep.trim() === "0" ? 0 : parseSats(keep);
@@ -801,6 +851,7 @@ function ColdSetup(props: { before: ColdStorage | null; done: () => void }) {
           <Field label="Keep (sat)" hint="Left in Licash after a withdrawal, at most the threshold"><input inputMode="numeric" value={keep} onInput={(e) => setKeep(e.currentTarget.value)} data-testid="cold-keep" /></Field>
           <Field label="Most in fees (%)" hint="Of each withdrawal; skipped while it costs more"><input inputMode="decimal" value={percent} onInput={(e) => setPercent(e.currentTarget.value)} data-testid="cold-fee" /></Field>
           <Field label="Wallet birthday (block, optional)" hint="Where to start counting its coins; empty for now"><input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} data-testid="cold-birthday" /></Field>
+          <Toggle title="Vary timing and amounts" on={privacy} set={setPrivacy} means={COLD_PRIVACY_MEANS} testid="cold-privacy" />
           {failure ? <Problem title="Couldn't save" failure={failure} /> : null}
           <Button
             label="Save"
@@ -814,6 +865,7 @@ function ColdSetup(props: { before: ColdStorage | null; done: () => void }) {
                   keep: k,
                   max_fee_percent: p,
                   birthday: birthday.trim() ? Number(birthday) : null,
+                  privacy,
                 }),
               );
               if (saved !== undefined) props.done();

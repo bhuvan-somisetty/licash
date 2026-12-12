@@ -28,10 +28,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.launch
+import org.licash.core.ColdPlanned
+import org.licash.core.ColdPrivacySettings
 import org.licash.core.ColdStorage
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
+import org.licash.wallet.digits
 import org.licash.wallet.explain
 import org.licash.wallet.sat
 
@@ -63,6 +70,12 @@ private const val COLD_FEE_PERCENT = "1"
 private const val COLD_MEANS =
     "Automatically send extra bitcoin to a fresh cold storage address. Licash can see that account's balance but can't spend it. Never enter private keys."
 
+private const val ALL_BUT_KEPT = "All but what is kept"
+
+private const val COLD_PRIVACY_MEANS =
+    "Withdrawals wait a random time and send a varying amount, so they are harder to link to payments you receive. " +
+        "This can mean more withdrawals and fees, and more money stays here for up to a day."
+
 private const val BRING_BACK =
     "To bring funds back, send them from your cold storage to an onchain address shown in Receive. " +
         "Licash finds the coin and offers to protect it or move it into your balance."
@@ -89,11 +102,53 @@ internal fun coldScriptName(script: String): String = COLD_SCRIPTS.firstOrNull {
 internal fun destinationChanged(beforeKey: String?, beforeScript: String?, key: String, script: String): Boolean =
     beforeKey == null || beforeKey != key.trim() || beforeScript != script
 
-internal fun coldRulePreview(f: ColdForm): String {
+internal fun coldRulePreview(f: ColdForm, privacy: Boolean = false): String {
+    if (privacy) {
+        return "Above ${sat(f.threshold)} in Licash, wait a random time, then send a varying amount to cold storage, " +
+            "always leaving at least ${sat(f.keep)}. " +
+            "Wait if fees exceed ${f.maxFeePercent}% or no single hub can cover the withdrawal and fees."
+    }
     val least = f.threshold - f.keep
     val minimum = if (least > 0uL) " Minimum withdrawal: ${sat(least)}." else ""
     return "Above ${sat(f.threshold)} in Licash, send the excess over ${sat(f.keep)} to cold storage, before fees.$minimum " +
         "Wait if fees exceed ${f.maxFeePercent}% or no single hub can cover the withdrawal and fees."
+}
+
+private fun plural(n: Long, unit: String) = "$n $unit${if (n == 1L) "" else "s"}"
+
+/** `secs` as whole hours when it is, else as minutes (at least one): `1 hour`, `90 minutes`. */
+private fun span(secs: UInt): Pair<Long, String> =
+    if (secs > 0u && secs % 3600u == 0u) (secs / 3600u).toLong() to "hour" else maxOf(1L, Math.round(secs.toDouble() / 60.0)) to "minute"
+
+/** What the wait is: `Waits 1 to 24 hours`, `No wait` when none is drawn. */
+internal fun coldDelayText(p: ColdPrivacySettings): String {
+    val lo = p.minDelaySecs ?: 0u
+    val hi = p.maxDelaySecs ?: 0u
+    if (hi == 0u) return "No wait"
+    val a = span(lo)
+    val b = span(hi)
+    return when {
+        lo == 0u -> "Waits up to ${plural(b.first, b.second)}"
+        a == b -> "Waits ${plural(b.first, b.second)}"
+        a.second == b.second -> "Waits ${a.first} to ${plural(b.first, b.second)}"
+        else -> "Waits ${plural(a.first, a.second)} to ${plural(b.first, b.second)}"
+    }
+}
+
+/** How much a withdrawal sends: `600,000 to 780,000 sat`, or all but what is kept when none is drawn. */
+internal fun coldAmountText(p: ColdPrivacySettings): String {
+    val lo = p.minAmount
+    val hi = p.maxAmount
+    return if (lo == null || hi == null) ALL_BUT_KEPT else "${digits(lo)} to ${sat(hi)}"
+}
+
+/** The next withdrawal drawn: `600,000 sat after 3:05 PM`, with the date when it is not today. */
+internal fun coldPlanText(plan: ColdPlanned, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {
+    val due = Instant.ofEpochSecond(plan.dueAt).atZone(zone)
+    val time = due.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+    val today = due.toLocalDate() == now.atZone(zone).toLocalDate()
+    val at = if (today) time else "${due.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))}, $time"
+    return "${plan.amount?.let { sat(it) } ?: ALL_BUT_KEPT} after $at"
 }
 
 /**
@@ -118,6 +173,11 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
             Divider()
             Line("Withdrawal", "Under way", tag = "cold-pending")
         }
+        val plan = cold.plan
+        if (cold.privacy != null && plan != null && cold.pending == null) {
+            Divider()
+            Line("Next withdrawal", coldPlanText(plan), tag = "cold-plan")
+        }
     }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -131,6 +191,14 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
         Divider()
         Line("Most in fees", "${cold.maxFeePercent}%")
         Divider()
+        cold.privacy?.let {
+            Line("Timing", coldDelayText(it))
+            Divider()
+            Line("Amount", coldAmountText(it))
+            Divider()
+            Line("At once above", "${sat(it.ceiling)} unprotected")
+            Divider()
+        }
         // Too long for a line's end: whole, under their names.
         Fact("Next address", cold.next, copy, tag = "cold-next")
         Divider()
@@ -159,6 +227,7 @@ private fun ColdSetup(engine: Engine, before: ColdStorage?, done: () -> Unit) {
     val birthdaySet = remember { birthday.isNotBlank() }
     var scanning by remember { mutableStateOf(false) }
     var reviewing by remember { mutableStateOf(false) }
+    var privacy by remember { mutableStateOf(before?.privacy != null) }
     val form = coldForm(threshold, keep, percent)
     val born = birthday.trim().ifEmpty { null }?.let { it.toUIntOrNull() ?: return@let null }
     val bornOk = birthday.isBlank() || born != null
@@ -168,12 +237,13 @@ private fun ColdSetup(engine: Engine, before: ColdStorage?, done: () -> Unit) {
             key.trim(),
             kind,
             form,
+            privacy = privacy,
             changed = destinationChanged(before?.key, before?.script, key, kind),
             error = error,
             back = { reviewing = false; error = null },
         ) {
             scope.launch {
-                engine.setCold(key.trim(), if (needsScript(key)) script else null, form.threshold, form.keep, form.maxFeePercent, born)
+                engine.setCold(key.trim(), if (needsScript(key)) script else null, form.threshold, form.keep, form.maxFeePercent, born, privacy)
                     .onSuccess { done() }
                     .onFailure { error = explain(it) }
             }
@@ -225,7 +295,8 @@ private fun ColdSetup(engine: Engine, before: ColdStorage?, done: () -> Unit) {
             birthdayField()
         }
     }
-    form?.let { Say(coldRulePreview(it)) }
+    Toggle("Vary timing and amounts", privacy, means = COLD_PRIVACY_MEANS) { privacy = it }
+    form?.let { Say(coldRulePreview(it, privacy)) }
     error?.let { Problem(it) }
     BigButton(
         "Review",
@@ -252,6 +323,7 @@ private fun ColdReview(
     key: String,
     script: String,
     form: ColdForm,
+    privacy: Boolean,
     changed: Boolean,
     error: String?,
     back: () -> Unit,
@@ -269,7 +341,8 @@ private fun ColdReview(
         Divider()
         Line("Address type", coldScriptName(script), tag = "cold-review-script")
     }
-    Say(coldRulePreview(form))
+    Say(coldRulePreview(form, privacy))
+    Line("Vary timing and amounts", if (privacy) "On" else "Off", tag = "cold-review-privacy")
     if (changed) {
         Say(ADDRESS_LATER)
         Toggle("Matches my cold storage", matches, sub = "The public key and address type are the same there") { matches = it }

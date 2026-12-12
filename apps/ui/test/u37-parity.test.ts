@@ -143,6 +143,8 @@ describe("the meanings behind an (i) are Android's", () => {
     ["Cold.kt", "COLD_MEANS", "settings-apps.tsx"],
     ["Bridges.kt", "ADDRESS_AUTO", "settings-apps.tsx"],
     ["Bridges.kt", "ADDRESS_RECEIVING", "settings-apps.tsx"],
+    ["Cold.kt", "COLD_PRIVACY_MEANS", "settings-apps.tsx"],
+    ["Cold.kt", "ALL_BUT_KEPT", "settings-apps.tsx"],
     ["Protect.kt", "CLAIM_MEANS", "vaults.tsx"],
     ["Protect.kt", "OUTPUT_MEANS", "vault-logic.ts"],
     ["Choose.kt", "NO_RANGE", "choose-logic.ts"],

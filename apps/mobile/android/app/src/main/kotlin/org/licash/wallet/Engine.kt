@@ -2662,9 +2662,10 @@ class Engine(context: Context) {
         keep: ULong,
         maxFeePercent: Double,
         birthday: UInt?,
+        privacy: Boolean,
     ): Result<ColdStorage> = io {
-        val cold = locked { it.setCold(key, script, threshold, keep, maxFeePercent, birthday) }
-        AppLog.info("cold storage set: past $threshold sat, keeping $keep, at most $maxFeePercent% in fees")
+        val cold = locked { it.setCold(key, script, threshold, keep, maxFeePercent, birthday, privacy) }
+        AppLog.info("cold storage set: past $threshold sat, keeping $keep, at most $maxFeePercent% in fees, varied: $privacy")
         state.update { it.copy(cold = cold) }
         poke()
         cold

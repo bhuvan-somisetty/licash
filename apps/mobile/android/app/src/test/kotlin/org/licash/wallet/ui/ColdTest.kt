@@ -1,10 +1,14 @@
 package org.licash.wallet.ui
 
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.licash.core.ColdPlanned
+import org.licash.core.ColdPrivacySettings
 
 class ColdTest {
     @Test
@@ -56,6 +60,40 @@ class ColdTest {
         assertFalse(destinationChanged("xpubA", "wpkh", " xpubA ", "wpkh"))
     }
 
+    private fun settings(
+        minDelay: UInt? = 3600u,
+        maxDelay: UInt? = 86_400u,
+        minAmount: ULong? = 600_000uL,
+        maxAmount: ULong? = 780_000uL,
+    ) = ColdPrivacySettings(minDelay, maxDelay, minAmount, maxAmount, 2_000_000uL)
+
+    @Test
+    fun the_wait_is_said_in_hours_or_minutes() {
+        assertEquals("Waits 1 to 24 hours", coldDelayText(settings()))
+        assertEquals("Waits 30 to 90 minutes", coldDelayText(settings(1800u, 5400u)))
+        assertEquals("Waits 30 minutes to 24 hours", coldDelayText(settings(1800u, 86_400u)))
+        assertEquals("Waits 2 hours", coldDelayText(settings(7200u, 7200u)))
+        assertEquals("Waits up to 1 hour", coldDelayText(settings(null, 3600u)))
+        assertEquals("No wait", coldDelayText(settings(null, null)))
+        assertEquals("No wait", coldDelayText(settings(0u, 0u)))
+    }
+
+    @Test
+    fun the_amount_is_a_range_or_all_but_what_is_kept() {
+        assertEquals("600,000 to 780,000 sat", coldAmountText(settings()))
+        assertEquals("All but what is kept", coldAmountText(settings(minAmount = null, maxAmount = null)))
+    }
+
+    @Test
+    fun the_next_withdrawal_says_when_and_how_much() {
+        val zone = ZoneId.of("UTC")
+        val now = ZonedDateTime.of(2026, 12, 12, 9, 0, 0, 0, zone)
+        val soon = ZonedDateTime.of(2026, 12, 12, 15, 5, 0, 0, zone).toEpochSecond()
+        val later = ZonedDateTime.of(2026, 12, 13, 8, 30, 0, 0, zone).toEpochSecond()
+        assertEquals("600,000 sat after 3:05 PM", coldPlanText(ColdPlanned(soon, 600_000uL), now.toInstant(), zone))
+        assertEquals("All but what is kept after Dec 13, 8:30 AM", coldPlanText(ColdPlanned(later, null), now.toInstant(), zone))
+    }
+
     @Test
     fun the_rules_say_when_withdrawals_start_and_what_pauses_them() {
         val preview = coldRulePreview(ColdForm(1_000_000uL, 200_000uL, 1.0))
@@ -64,5 +102,9 @@ class ColdTest {
         assertTrue(preview.contains("Minimum withdrawal: 800,000 sat"))
         assertTrue(preview.contains("fees exceed 1.0%"))
         assertTrue(preview.contains("no single hub"))
+        val varied = coldRulePreview(ColdForm(1_000_000uL, 200_000uL, 1.0), privacy = true)
+        assertTrue(varied.contains("random time"))
+        assertTrue(varied.contains("at least 200,000 sat"))
+        assertFalse(varied.contains("Minimum withdrawal"))
     }
 }
