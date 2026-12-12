@@ -1132,6 +1132,21 @@ pub fn held_in_contracts<T: Transport>(
     Ok(held(&all, tip, &reserves, receipts, &returned_at, time_of))
 }
 
+/// What the contracts count for the statistics: each one's cap and cost, in
+/// sat, by its id, and the transactions funding those signed; `tip` is the
+/// chain's height.
+pub fn stats_of_contracts<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+) -> Result<(HashMap<String, (u64, u64)>, Vec<Txid>), LicashError> {
+    let all = holder::list(wallet.path()).map_err(failed)?;
+    let by_id = listed(wallet, tip, &all)?
+        .iter()
+        .map(|c| (c.id.clone(), (c.cap, cost(c.price, c.reserve))))
+        .collect();
+    Ok((by_id, all.iter().filter_map(|c| c.funding).collect()))
+}
+
 /// What `contracts` hold of her money at `tip` that is neither a coin nor
 /// a note, for the balance's past to count as the balance counts it now:
 /// her reserve in each (`reserves`, by id) until it is over, and her funded

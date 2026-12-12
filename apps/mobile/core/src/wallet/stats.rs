@@ -391,18 +391,8 @@ impl Wallet {
     /// Blocks' times are asked of `chain` where not known yet.
     pub fn stats(&self, chain: Arc<dyn ChainSource>) -> Result<Stats, LicashError> {
         let _timed = crate::log::timed("stats");
-        let contracts = self
-            .contracts()?
-            .iter()
-            .map(|c| {
-                (
-                    c.id.clone(),
-                    (c.cap, super::contracts::cost(c.price, c.reserve)),
-                )
-            })
-            .collect();
+        let (contracts, fundings) = super::contracts::stats_of_contracts(&self.wallet, self.tip())?;
         let history = self.history()?;
-        let fundings = self.fundings()?;
         let time_of = |height| self.block_time(chain.as_ref(), height);
         let parts = StatsParts {
             history,

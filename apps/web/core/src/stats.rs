@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use bitcoin::Txid;
 use licash_mobile::{
     samples::{self, BalanceSample},
     stats::{self as shared, BalancePoint, Held, Stats, StatsParts},
@@ -19,14 +20,35 @@ use crate::{history::history, views::*};
 pub fn stats<T: Transport>(
     wallet: &Wallet<T>,
     times: &HashMap<u32, i64>,
+    tip: u32,
 ) -> Result<Stats, Failure> {
+    let (contracts, fundings) = of_contracts(wallet, tip)?;
     let parts = StatsParts {
         history: history(wallet, times)?,
-        contracts: HashMap::new(),
-        fundings: Vec::new(),
+        contracts,
+        fundings,
         time_of: &|height| times.get(&height).copied(),
     };
     Ok(shared::stats(wallet, parts)?)
+}
+
+/// What each contract protects and costs, and the transactions funding
+/// those signed, as the Android core counts them: none without the `vaults`
+/// feature.
+#[cfg(feature = "vaults")]
+fn of_contracts<T: Transport>(
+    wallet: &Wallet<T>,
+    tip: u32,
+) -> Result<(HashMap<String, (u64, u64)>, Vec<Txid>), Failure> {
+    Ok(licash_mobile::contracts::stats_of_contracts(wallet, tip)?)
+}
+
+#[cfg(not(feature = "vaults"))]
+fn of_contracts<T: Transport>(
+    _wallet: &Wallet<T>,
+    _tip: u32,
+) -> Result<(HashMap<String, (u64, u64)>, Vec<Txid>), Failure> {
+    Ok((HashMap::new(), Vec::new()))
 }
 
 /// What the contracts hold of the wallet's money at `tip`, as the Android
@@ -162,7 +184,7 @@ mod tests {
 
         // Its block's time not learned: an event with no time, no point of it.
         let none = HashMap::new();
-        let events = stats(&wallet, &none).unwrap().events;
+        let events = stats(&wallet, &none, 0).unwrap().events;
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].amount_msat, events[0].at), (40_000_000, None));
         let at = vec![1_700_000_100];
@@ -172,7 +194,7 @@ mod tests {
         );
 
         let times = HashMap::from([(coin.height, 1_700_000_000)]);
-        let events = stats(&wallet, &times).unwrap().events;
+        let events = stats(&wallet, &times, 0).unwrap().events;
         assert_eq!(events[0].at, Some(1_700_000_000));
         let points = balance_over(&wallet, &times, 0, at).unwrap();
         assert_eq!(points[0].bitcoin_msat, 40_000_000);
@@ -207,5 +229,38 @@ mod tests {
         assert_eq!(held.len(), 1);
         assert_eq!((held[0].id, held[0].price), ([1; 32], 23_000));
         balance_over(&wallet, &times, 100, vec![1_700_000_000]).unwrap();
+    }
+
+    #[cfg(feature = "vaults")]
+    #[test]
+    fn the_statistics_know_the_contracts_and_the_fundings_signed_as_android_does() {
+        use bitcoin::hashes::Hash as _;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Fake::new(Chain::new(3)),
+        )
+        .unwrap();
+        let (contracts, fundings) = of_contracts(&wallet, 100).unwrap();
+        assert!(contracts.is_empty() && fundings.is_empty());
+        licash_contracts::holder::seed_contract(
+            wallet.path(),
+            "https://hub.example",
+            &Default::default(),
+        )
+        .unwrap();
+        let (contracts, fundings) = of_contracts(&wallet, 100).unwrap();
+        assert_eq!(contracts.len(), 1);
+        assert!(fundings.is_empty());
+        rusqlite::Connection::open(wallet.path())
+            .unwrap()
+            .execute("UPDATE contracts SET funding = ?1", [[7u8; 32]])
+            .unwrap();
+        let (contracts, fundings) = of_contracts(&wallet, 100).unwrap();
+        assert_eq!(contracts.len(), 1);
+        assert_eq!(fundings, [Txid::from_byte_array([7; 32])]);
+        stats(&wallet, &HashMap::new(), 100).unwrap();
     }
 }

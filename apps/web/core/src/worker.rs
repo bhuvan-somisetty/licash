@@ -1680,7 +1680,12 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         };
         "stats" false () => {
             let times = WORKER.with_borrow(|worker| worker.times.clone());
-            crate::stats::stats(w()?.as_ref(), &times)?
+            let wallet = w()?;
+            #[cfg(feature = "vaults")]
+            let tip = crate::vault::vaults().tip(wallet.as_ref());
+            #[cfg(not(feature = "vaults"))]
+            let tip = 0;
+            crate::stats::stats(wallet.as_ref(), &times, tip)?
         };
         "balance_over" false (instants: Vec<i64>) => {
             let times = WORKER.with_borrow(|worker| worker.times.clone());
