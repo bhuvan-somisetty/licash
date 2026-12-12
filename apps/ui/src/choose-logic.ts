@@ -334,6 +334,15 @@ export const EXIT_MEANS =
 export const MOCK = "This contract is a test one: it protects nothing.";
 /** How long opening a contract is said to take before its own pace says more: the core's first estimate, `FIRST_GUESS` (Protect.kt `SETUP_TAKES`). */
 export const SETUP_TAKES = "About 15 min";
+
+/** `bytes` in megabytes, to a tenth below 10: `0.4 MB`, `12 MB` (Words.kt `megabytes`). */
+const megabytes = (bytes: number): string => {
+  const mb = bytes / 1_000_000;
+  return mb < 10 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`;
+};
+
+/** What opening a contract is said to take and upload to the hub, before it is confirmed: `About 15 min · 251 MB upload`, `download` bytes of it (Protect.kt `setupSays`). */
+export const setupSays = (download: number): string => `${SETUP_TAKES} · ${megabytes(download)} upload`;
 export const PROTECTED_AMOUNT = "Protected amount";
 export const USE_LESS = "The same contract, moving out only the cost, the reserve and 1,000 sat. The hub funds nearly all of it and charges interest on it, so it costs more.";
 export const BOUGHT_BY = "A swap provider turns your balance into the onchain coin that pays for this.";

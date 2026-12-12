@@ -33,6 +33,7 @@ import {
   offeredCoin,
   openingOf,
   plan,
+  setupSays,
   sized,
   termsOf,
   type Ask,
@@ -185,6 +186,17 @@ describe("what it is for (Choose.kt Intent)", () => {
     expect(await fitFor(500, 300, at)).toEqual({ cap: 1, funded: 1 });
     expect(seen).toEqual([500, 300, 0]);
     expect(await intentFit(100, 0, INTENTS[1]!, 1_000, async (l) => ({ cap: l, funded: 0 }))).toEqual({ cap: 200, funded: 0 });
+  });
+});
+
+describe("what opening says before it is confirmed (Protect.kt setupSays)", () => {
+  test("how long it takes and what it uploads, in megabytes to a tenth below 10", () => {
+    expect(setupSays(251_000_000)).toBe("About 15 min · 251 MB upload");
+    expect(setupSays(2_510_000)).toBe("About 15 min · 2.5 MB upload");
+  });
+  test("the same words as Android's", async () => {
+    const source = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Protect.kt").text();
+    expect(source).toContain('"$SETUP_TAKES · ${megabytes(download)} upload"');
   });
 });
 

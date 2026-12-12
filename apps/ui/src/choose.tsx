@@ -17,7 +17,7 @@ import {
   DECLINED_KEY,
   EXIT_MEANS,
   MOCK,
-  SETUP_TAKES,
+  setupSays,
   NO_COIN,
   NO_FIT,
   PROTECTED_AMOUNT,
@@ -338,6 +338,7 @@ export function Choosing(props: ChoosingProps) {
         <Line label="Covers up to" value={sat(s.cap)} testid="quote-cap" />
         <Line label="Lasts" value={blocksSpan(protectsFor, blockSecs)} testid="quote-for" />
         <Line label="Cost" value={sat(cost)} testid="quote-price" />
+        <Line label="Opening" value={setupSays(q.download)} testid="quote-opening" />
         <Line label={s.bought ? "From your balance" : "Paid with"} value={s.bought ? sat(s.value) : `${sat(s.value)} onchain`} testid="contract-paid-with" />
         <ContractFlowPicture flow={offerFlow(s.value, cost, range.reserve, s.funded, s.cap - s.funded)} />
         {warned ? <ExitLine blocks={q.exit_blocks} blockSecs={blockSecs} /> : null}
@@ -383,7 +384,6 @@ export function Choosing(props: ChoosingProps) {
             </div>
           ) : null}
           {warned ? null : <ExitLine blocks={q.exit_blocks} blockSecs={blockSecs} />}
-          <Line label="Takes" value={SETUP_TAKES} />
         </More>
       </div>
       {core.caps.watchesClosed ? (
