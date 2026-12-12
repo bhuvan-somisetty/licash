@@ -441,6 +441,14 @@ pub fn wallet_command(wallet: &Path, args: &[&str], input: Option<&str>, collect
     run(command(wallet, args, collect), input)
 }
 
+/// [`wallet`] with endless zeros on its stdin.
+#[cfg(unix)]
+pub fn wallet_reading_zeros(wallet: &Path, args: &[&str]) -> Output {
+    let mut command = command(wallet, args, false);
+    command.stdin(std::fs::File::open("/dev/zero").unwrap());
+    command.spawn().unwrap().wait_with_output().unwrap()
+}
+
 /// [`wallet`], its diagnostics on stderr as JSON, filtered by `rust_log`.
 pub fn wallet_logged(wallet: &Path, args: &[&str], rust_log: &str) -> Output {
     let mut command = command(wallet, args, false);

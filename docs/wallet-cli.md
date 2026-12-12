@@ -87,7 +87,10 @@ numbers of sat, with decimals when not whole. Amounts on Bitcoin
 code, with an AMOUNT a code asking for it, `--lightning` an invoice,
 `--deposit` an address on Bitcoin paying notes, `--onchain` the code to pay
 on Bitcoin and `--address` the Licash address. Given a FILE instead (`-`
-for stdin), it takes the payment handed over in it. `receive` takes `--qr`
+for stdin), it takes the payment handed over in it. What the wallet reads
+from a file or stdin (`receive`, `tx-lock accept @file`, `bridge import`,
+`device import`) is at most 128 MiB, a trailing line ending apart: more is
+refused before any of it is decoded, never cut short. `receive` takes `--qr`
 to also draw what it prints as a QR code, black on white, for a payer's
 phone to scan off the screen. It is drawn only when stdout is a terminal
 and without `--json`: a script reading stdout gets the same text as without

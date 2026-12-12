@@ -517,6 +517,52 @@ fn a_transaction_lock_hands_each_payee_a_handover_a_wallet_without_contracts_ref
         .is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn an_import_over_128_mib_is_refused_by_what_reads_it_not_cut_short() {
+    let dir = tempfile::tempdir().unwrap();
+    let (file, _) = party(dir.path(), "reader", None);
+    let over = "more than 134217728 bytes";
+
+    // An endless file, read to the limit and no further.
+    for args in [
+        vec!["receive", "/dev/zero"],
+        vec!["bridge", "import", "/dev/zero"],
+        vec!["device", "import", "/dev/zero"],
+        vec![
+            "tx-lock",
+            "accept",
+            "@/dev/zero",
+            "--txid",
+            &"00".repeat(32),
+            "--amount",
+            "1",
+            "--depth",
+            "1",
+            "--expiry",
+            "1",
+        ],
+    ] {
+        failed(wallet(&file, &args, None), 1, over);
+    }
+    failed(
+        support::wallet_reading_zeros(&file, &["receive", "-"]),
+        1,
+        over,
+    );
+
+    // A file holding less is read: refused for what it holds, not its size.
+    let small = dir.path().join("small.hex");
+    std::fs::write(&small, "zz\n").unwrap();
+    let small = small.to_str().unwrap();
+    for args in [
+        vec!["bridge", "import", small],
+        vec!["device", "import", small],
+    ] {
+        failed(wallet(&file, &args, None), 1, "not an export of notes");
+    }
+}
+
 #[test]
 fn a_lock_pays_on_its_preimage_or_returns_once_expired() {
     let hub = Server::start(FEE);

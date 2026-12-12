@@ -2967,7 +2967,7 @@ async fn tx_lock(wallet: &Wallet<Http>, command: TxLockCommand, json: bool) -> a
             expiry,
         } => {
             let hex = match handover.strip_prefix('@') {
-                Some(file) => std::fs::read_to_string(file).context("the handover file")?,
+                Some(file) => read_file(Path::new(file)).context("the handover file")?,
                 None => handover,
             };
             let blob = hex::decode(hex.trim()).context("a handover is hex")?;
@@ -3292,15 +3292,42 @@ fn write_payment(payment: &Payment, out: Option<&Path>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read(path: &Path) -> anyhow::Result<String> {
-    let mut text = String::new();
-    if path == Path::new("-") {
-        std::io::stdin().read_to_string(&mut text)?;
+/// The most text an import reads from a file or stdin, before its trailing
+/// line ending: no format of it has a limit of its own, and the largest a
+/// wallet holds is far under this.
+const MAX_INPUT_BYTES: u64 = 128 * 1024 * 1024;
+
+/// All of `source` as text, refused (not cut short) if more than `limit`
+/// bytes long, one trailing line ending (`\n` or `\r\n`) apart. It reads no
+/// more than `limit` and that ending, and one byte over to know.
+fn read_limited(source: impl Read, limit: u64) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    source.take(limit + 3).read_to_end(&mut bytes)?;
+    let ending = if bytes.ends_with(b"\r\n") {
+        2
     } else {
-        text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        usize::from(bytes.ends_with(b"\n"))
+    };
+    if bytes.len() - ending > limit as usize {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("more than {limit} bytes"),
+        ));
     }
-    Ok(text)
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// The text of the file at `path`, at most [`MAX_INPUT_BYTES`] long.
+fn read_file(path: &Path) -> std::io::Result<String> {
+    read_limited(std::fs::File::open(path)?, MAX_INPUT_BYTES)
+}
+
+fn read(path: &Path) -> anyhow::Result<String> {
+    if path == Path::new("-") {
+        Ok(read_limited(std::io::stdin(), MAX_INPUT_BYTES)?)
+    } else {
+        read_file(path).with_context(|| format!("reading {}", path.display()))
+    }
 }
 
 fn encode(address: &Address) -> String {
@@ -3479,5 +3506,61 @@ mod presentation_tests {
             "{text}"
         );
         assert!(!text.contains("Connection reset"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod read_limited_tests {
+    use super::*;
+
+    fn read(bytes: &[u8], limit: u64) -> std::io::Result<String> {
+        read_limited(bytes, limit)
+    }
+
+    #[test]
+    fn what_fits_is_read_whole_with_or_without_its_line_ending() {
+        for ending in ["", "\n", "\r\n"] {
+            let text = format!("abcd{ending}");
+            assert_eq!(read(text.as_bytes(), 4).unwrap(), text);
+        }
+        assert_eq!(read(b"", 4).unwrap(), "");
+        assert_eq!(read(b"\n", 0).unwrap(), "\n");
+    }
+
+    #[test]
+    fn what_is_one_byte_over_is_refused_not_cut_short() {
+        for text in [
+            "abcde",
+            "abcde\n",
+            "abcde\r\n",
+            "abcdef\n",
+            "abcd\n\n",
+            "abcd\r\n\n",
+        ] {
+            let e = read(text.as_bytes(), 4).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{text:?}");
+            assert!(e.to_string().contains("more than 4 bytes"), "{e}");
+        }
+    }
+
+    #[test]
+    fn an_endless_source_is_read_no_further_than_the_limit_and_its_ending() {
+        struct Counting(u64);
+        impl Read for Counting {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0 += buf.len() as u64;
+                buf.fill(b'a');
+                Ok(buf.len())
+            }
+        }
+        let mut counting = Counting(0);
+        assert!(read_limited(&mut counting, 10).is_err());
+        assert!(counting.0 <= 13, "{}", counting.0);
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_is_refused() {
+        let e = read(&[0xff, b'a'], 4).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
     }
 }

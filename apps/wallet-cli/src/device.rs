@@ -117,8 +117,8 @@ pub async fn run(wallet: &Wallet<Http>, command: DeviceCommand, json: bool) -> a
             );
         }
         DeviceCommand::Import { file } => {
-            let text = std::fs::read_to_string(&file)
-                .with_context(|| format!("{}: not read", file.display()))?;
+            let text =
+                crate::read_file(&file).with_context(|| format!("{}: not read", file.display()))?;
             let export = hex::decode(text.trim())
                 .map_err(|_| anyhow::anyhow!("{}: not an export of notes", file.display()))?;
             let imported = wallet.import_notes(&export)?;

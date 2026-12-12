@@ -431,7 +431,7 @@ pub async fn run(
             show(json, imported_json(&imported), imported_text(&imported));
         }
         BridgeCommand::Import { file } => {
-            let text = std::fs::read_to_string(&file)?;
+            let text = crate::read_file(&file)?;
             let export = hex::decode(text.trim())
                 .map_err(|_| anyhow::anyhow!("{}: not an export of notes", file.display()))?;
             let imported = wallet.import_notes(&export)?;
