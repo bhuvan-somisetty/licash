@@ -31,9 +31,14 @@ const scrolledNow = (): number => document.scrollingElement?.scrollTop ?? 0;
 /** Whether `target` is in a sheet or a dialog laid over the page, whose touches are its own. */
 const overDialog = (target: EventTarget | null): boolean => target instanceof Element && target.closest("[role=dialog], dialog") !== null;
 
-/** The touch handlers to put on Home's page: `up` is called on a swipe up. */
-export function useSwipeUp(up: () => void) {
+/**
+ * The touch handlers to put on Home's page: `up` is called on a swipe up.
+ * With `on` false (the web page, where a finger's drag is the browser's:
+ * scrolling the page, not opening another screen) there are none.
+ */
+export function useSwipeUp(up: () => void, on: boolean) {
   const drag = useRef<Drag | null>(null);
+  if (!on) return {};
   return {
     onTouchStart: (e: TouchEvent) => {
       const t = e.touches[0];

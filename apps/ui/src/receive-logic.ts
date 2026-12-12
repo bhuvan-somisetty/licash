@@ -22,6 +22,27 @@ export type Tab = "licash" | "lightning" | "onchain" | "other";
  */
 export const tabOf = (way: string, listing: boolean): Tab => (!listing && (way === "licash" || way === "lightning" || way === "onchain") ? way : "other");
 
+/**
+ * Whether the wallet's Licash code can be paid: only with a hub added. `hubs` is
+ * null while the list is still loading, and none is open then either.
+ */
+export const licashCodeOpen = (hubs: readonly unknown[] | null): boolean => hubs !== null && hubs.length > 0;
+
+/** Said in place of the Licash code while no hub is added: nobody can pay it. */
+export const NO_HUB = "Add a hub to get a Licash address.";
+
+/** Said in place of the Licash code while the hubs are still loading. */
+export const LOADING_HUBS = "Loading your hubs…";
+
+/** Where Add a hub leads: Settings, Hubs. */
+export const ADD_HUB_ROUTE = { page: "settings", sub: "hubs" } as const;
+
+/**
+ * What identifies the hubs of the wallet, so a Licash code made for others is
+ * not shown for these: the codes of a hub list that changed are let go of.
+ */
+export const hubsKey = (hubs: readonly { url: string }[] | null): string => (hubs ?? []).map((h) => h.url).join(",");
+
 /** The sub-page of Receive's route that opens it on Onchain. */
 export const ONCHAIN_SUB = "onchain";
 

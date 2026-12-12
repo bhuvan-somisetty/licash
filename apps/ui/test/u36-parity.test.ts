@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { closingNotices, unseen } from "../src/keep-open-logic";
 import { TOLD_MOST, readExitsTold, writeExitsTold } from "../src/prefs";
+import { lockPage, type PageLock } from "../src/parts";
 import { PULL_FIRST, SWIPE_AT, isSwipeUp, type Drag } from "../src/swipe-up";
 
 const memory = () => {
@@ -28,6 +29,43 @@ describe("a swipe up on Home", () => {
     expect(isSwipeUp(drag({ scrolled: 10 }), 200, 300, 40)).toBe(false);
     // Already at the page's end, what is left over counts.
     expect(isSwipeUp(drag({ scrolled: 40 }), 200, 300, 40)).toBe(true);
+  });
+});
+
+describe("a sheet keeps the page still behind it", () => {
+  const page = (scrollY: number) => {
+    const classes = new Set<string>();
+    const scrolls: number[] = [];
+    const doc: PageLock = {
+      defaultView: { scrollY, scrollTo: (_x, y) => void scrolls.push(y) },
+      documentElement: { classList: { add: (n) => void classes.add(n), remove: (n) => void classes.delete(n) } },
+      body: { style: { top: "" } },
+    };
+    return { doc, classes, scrolls };
+  };
+
+  test("opening pins the page where it was and closing gives the scroll back", () => {
+    const { doc, classes, scrolls } = page(240);
+    const release = lockPage(doc);
+    expect(classes.has("sheet-open")).toBe(true);
+    expect(doc.body.style.top).toBe("-240px");
+    release();
+    expect(classes.has("sheet-open")).toBe(false);
+    expect(doc.body.style.top).toBe("");
+    expect(scrolls).toEqual([240]);
+  });
+
+  test("a sheet over a sheet keeps it until the last one closes, and a second release counts for nothing", () => {
+    const { doc, classes, scrolls } = page(90);
+    const first = lockPage(doc);
+    const second = lockPage(doc);
+    second();
+    second();
+    expect(classes.has("sheet-open")).toBe(true);
+    expect(scrolls).toEqual([]);
+    first();
+    expect(classes.has("sheet-open")).toBe(false);
+    expect(scrolls).toEqual([90]);
   });
 });
 

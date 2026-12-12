@@ -136,7 +136,7 @@ function Total(props: { balance: Balance | null; opening: boolean }) {
 export function Home(props: { state: HostState }) {
   const core = useCore();
   const router = useRouter();
-  const swipe = useSwipeUp(() => router.push({ page: "activity" }));
+  const swipe = useSwipeUp(() => router.push({ page: "activity" }), core.kind === "desktop");
   const desktop = useDesktop();
   const balance = useAnswer<Balance>("balance");
   const history = useAnswer<Activity[]>("history");

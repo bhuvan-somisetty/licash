@@ -677,8 +677,74 @@ test("8. hubs are found announced on Nostr", async () => {
   await c.getByTestId("find-hubs").click();
   await expect(c.getByText("hub1")).toBeVisible({ timeout: MINUTE });
   await expect(c.getByText("hub2")).toBeVisible();
-  await addHub(c);
+  // One found is added by a tap, and the wallet opens on Home with it.
+  await c.getByTestId("add-found").filter({ hasText: "hub1" }).click();
+  await expect(c.getByTestId("hub-added")).toHaveCount(1, { timeout: MINUTE });
+  await c.getByTestId("hubs-done").click();
+  await expect(c.getByTestId("home")).toBeVisible();
+  await c.getByTestId("home").evaluate((target) => {
+    for (const [type, clientY] of [["touchstart", 550], ["touchend", 100]] as const) {
+      const finger = new Touch({ identifier: 1, target, clientX: 140, clientY });
+      target.dispatchEvent(new TouchEvent(type, { changedTouches: [finger], touches: type === "touchstart" ? [finger] : [], bubbles: true }));
+    }
+  });
+  await expect(c.getByTestId("home")).toBeVisible();
+
+  // Settings, Hubs: finding again returns the other one, not the one added.
+  await c.getByRole("button", { name: "Settings" }).click();
+  await c.getByTestId("to-hubs").click();
+  await expect(c.getByTestId("hub")).toHaveCount(1);
+  await c.getByTestId("find-hubs").click();
+  await expect(c.getByTestId("add-found")).toHaveCount(1, { timeout: MINUTE });
+  await expect(c.getByTestId("add-found")).toContainText("hub2");
+  await expect(c.getByText("hub1")).toHaveCount(0);
+
+  // The last hub is removed, empty: back on the list, which has none.
+  await c.getByTestId("hub").click();
+  await c.getByTestId("remove-hub").click();
+  await c.getByTestId("remove-confirm").click();
+  await expect(c.getByText("No hubs yet")).toBeVisible({ timeout: MINUTE });
+  await expect(c.getByTestId("hub")).toHaveCount(0);
+  await expect(c.getByTestId("problem")).toHaveCount(0);
+
+  // With no hub there is no Licash address to share: Receive offers to add one.
+  await c.getByRole("button", { name: "Home" }).click();
+  await c.getByTestId("to-receive").click();
+  await expect(c.getByTestId("no-hub")).toBeVisible({ timeout: MINUTE });
+  await expect(c.getByTestId("address")).toHaveCount(0);
+  await expect(c.getByTestId("copy")).toHaveCount(0);
+
+  // Add a hub from there, by Settings' Hubs: back on Receive, the address is made.
+  await c.getByTestId("add-hub").click();
+  await c.getByTestId("find-hubs").click();
+  await c.getByTestId("add-found").filter({ hasText: "hub1" }).click();
+  await c.getByTestId("add-hub").click();
+  await expect(c.getByTestId("joined")).toBeVisible({ timeout: MINUTE });
+  await expect(c.getByTestId("hub")).toHaveCount(1);
+  await c.getByTestId("back").click();
+  await expect(c.getByTestId("address")).toBeAttached({ timeout: 2 * MINUTE });
+  await expect(c.getByTestId("no-hub")).toHaveCount(0);
   await carol.close();
+});
+
+test("8b. the page says it is opening while the wallet's code is still loading", async () => {
+  const erin = await browser.newContext();
+  await watch(erin, "erin");
+  let delayed = false;
+  await erin.route("**/app.js", async (route) => {
+    delayed = true;
+    await new Promise((resolve) => setTimeout(resolve, 4_000));
+    await route.continue();
+  });
+  const e = await erin.newPage();
+  await e.goto("/", { waitUntil: "commit" });
+  const opening = e.getByRole("status").filter({ hasText: "Opening Licash" });
+  await expect(opening).toBeVisible();
+  // Then the wallet's own first page replaces it.
+  await expect(e.getByTestId("tour-skip")).toBeVisible({ timeout: MINUTE });
+  await expect(opening).toHaveCount(0);
+  expect(delayed).toBe(true);
+  await erin.close();
 });
 
 test("9. a payment mailed to the wallet's mailbox is collected", async () => {

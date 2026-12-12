@@ -3,9 +3,8 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { useCore, useHostState } from "./app";
-import { HUB_SAYS, noRoomWhy, pick, recommendedHubs, type Known, type Room } from "./first-hub-logic";
+import { addRecommended, recommendedHubs } from "./first-hub-logic";
 import { failureOf } from "./core";
-import { explain } from "./send-logic";
 import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
@@ -18,7 +17,7 @@ import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem,
 import { HUB_MEANS, aboutHub } from "./settings-hubs";
 import { Tour } from "./tour";
 import { UpgradeWallet } from "./upgrade";
-import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
+import type { Failure, FoundHub, Hub, HostState, HubsFound, Network } from "./types";
 
 type Page = "welcome" | "restore" | "backup" | "words" | "hub";
 
@@ -92,6 +91,12 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
   const [failure, setFailure] = useState<Failure | null>(null);
   const [password, setPassword] = useState("");
   const [repeated, setRepeated] = useState("");
+  const recommendations = recommendedHubs(network);
+  const [defaults, setDefaults] = useState<"none" | "connecting" | string[]>("none");
+  const connected = Array.isArray(defaults) && !defaults.length;
+  useEffect(() => {
+    if (page === "hub" && connected) props.onDone();
+  }, [page, connected]);
 
   const making = () => ({
     network,
@@ -104,6 +109,10 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
     props.onStarted();
     try {
       await core.call("create", { ...making(), ...(core.caps.lock ? { password } : {}) });
+      if (recommendations.length) {
+        setDefaults("connecting");
+        void addRecommended(core, recommendations).then(setDefaults);
+      }
       setPassword("");
       setRepeated("");
       // Stored where it stays: Android's page (the words, the backup, or later); in a tab's memory, nothing survives it, so the words come first and are required.
@@ -122,7 +131,8 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
     case "words":
       return <WordsFirst onDone={() => setPage("hub")} />;
     case "hub":
-      return <FirstHub onDone={props.onDone} />;
+      if (connected || defaults === "connecting") return <main class="page loading"><span role="status">Connecting to hubs…</span></main>;
+      return <AddHub onDone={props.onDone} problem={defaults === "none" ? null : defaults.join(" ")} />;
   }
   return (
     <main class="page" data-testid="welcome">
@@ -131,6 +141,7 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
           finale: (
             <>
       <NetworkChoices network={network} select={setNetwork} />
+      {recommendations.length ? <p class="hint">Hubs for new wallets: {recommendations.map((h) => h.name).join(", ")}</p> : null}
       {!core.caps.persistent ? <NotSaved /> : null}
       {core.caps.onchain || core.caps.tor ? (
         <More label="Advanced">
@@ -250,118 +261,14 @@ function WordsFirst(props: { onDone: () => void }) {
   );
 }
 
-/**
- * Choosing a first hub, as Android's (Hubs.kt `FirstHub`): where the app
- * recommends one for the network, a card each with its name and one button to
- * use it, and Choose another for those announced or one by its address; each
- * recommended is asked what it says of itself first, so a deposit is not sent
- * to one with no room.
- */
-function FirstHub(props: { onDone: () => void }) {
-  const core = useCore();
-  const network = useHostState()?.network ?? null;
-  const recommended = recommendedHubs(network);
-  const [others, setOthers] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Those that said they have no room, by URL: why.
-  const [full, setFull] = useState<Record<string, string>>({});
-  const ask = async (known: Known): Promise<string | null> => {
-    let why: string | null = null;
-    try {
-      const says = await core.call<Hub>("hub_says", { url: known.url });
-      const room = says.contracts && core.caps.vaults ? await core.call<Room>("contract_room", { terms: says.contracts }).catch(() => null) : null;
-      why = core.caps.vaults ? noRoomWhy(!!says.contracts, room) : null;
-    } catch {
-      // It did not say: no word against it.
-    }
-    setFull((all) => {
-      const { [known.url]: _gone, ...rest } = all;
-      return why === null ? rest : { ...rest, [known.url]: why };
-    });
-    return why;
-  };
-  const key = recommended.map((k) => k.url).join();
-  useEffect(() => {
-    for (const known of recommended) void ask(known);
-  }, [key]);
-  // Start at `from`, then the next recommended with room: the first that answers. `anyway`, though it has none.
-  const use = async (from: Known, anyway = false) => {
-    setAdding(true);
-    setError(null);
-    let last: unknown = null;
-    for (const known of [from, ...recommended.filter((k) => k !== from)]) {
-      // Asked now, not as it said a while ago.
-      if (!(anyway && known === from) && (await ask(known)) !== null) continue;
-      try {
-        await core.call("add_hub", { url: known.url });
-        setAdding(false);
-        return props.onDone();
-      } catch (e) {
-        last = e;
-      }
-    }
-    // Not reached: the others to choose from instead. Else all are full, and say so.
-    if (last) {
-      setError(`${from.name}: ${explain(failureOf(last))}`);
-      setOthers(true);
-    }
-    setAdding(false);
-  };
-  // The network is not told yet (the wallet was made a moment ago): which hubs are recommended is not known, and the manual page is not to flash before the card.
-  if (network === null) {
-    return (
-      <main class="page first-hub" data-testid="first-hub-wait">
-        <header class="top home-top">
-          <Wordmark />
-        </header>
-      </main>
-    );
-  }
-  if (!recommended.length || others) {
-    return <AddHub onDone={props.onDone} back={recommended.length && !adding ? () => setOthers(false) : undefined} problem={error} />;
-  }
-  const picked = pick(recommended, full);
-  return (
-    <main class="page first-hub" data-testid="first-hub">
-      <header class="top home-top">
-        <Wordmark />
-        <NetworkChip network={network} />
-      </header>
-      <div class="first-hub-body">
-        <div class="first-hub-title">
-          <h1 data-testid="choose-hub">Choose a hub</h1>
-          <Info title="Hubs" text={HUB_MEANS} />
-        </div>
-        {recommended.map((known) => {
-          const why = full[known.url];
-          return (
-            <section key={known.url} class={why ? "hub-card faint" : "hub-card"}>
-              {known === picked ? <p class="hub-card-label">Recommended</p> : null}
-              <h2 data-testid={known === picked ? "recommended-hub" : "other-hub"}>{known.name}</h2>
-              <p class="hub-card-says" data-testid={why ? "hub-full" : "hub-says"}>
-                {why ?? HUB_SAYS}
-              </p>
-              {known === picked ? (
-                <Button label={adding ? "Connecting…" : "Use this hub"} disabled={adding} onClick={() => use(known)} testid="use-recommended" />
-              ) : (
-                <Button label={why ? "Use it anyway" : "Use this one"} kind="text" disabled={adding} onClick={() => use(known, !!why)} testid={why ? "use-anyway" : "use-other"} />
-              )}
-            </section>
-          );
-        })}
-        <Button label="Choose another" kind="text" disabled={adding} onClick={() => setOthers(true)} testid="choose-another" />
-      </div>
-    </main>
-  );
-}
-
 /** Add a hub by its address, or one found announced. */
 export function AddHub(props: { onDone: () => void; back?: () => void; problem?: string | null; title?: string }) {
   const core = useCore();
   const [url, setUrl] = useState("");
   const [added, setAdded] = useState<Hub[]>([]);
   const [found, setFound] = useState<FoundHub[] | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [searchFailure, setSearchFailure] = useState<Failure | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const add = async (to: string) => {
     setFailure(null);
@@ -374,11 +281,14 @@ export function AddHub(props: { onDone: () => void; back?: () => void; problem?:
     }
   };
   const find = async () => {
-    setFailure(null);
+    setLooking(true);
+    setSearchFailure(null);
     try {
-      setFound(await core.call<FoundHub[]>("discover_hubs"));
+      setFound((await core.call<HubsFound>("find_hubs", { relays: [] })).hubs);
     } catch (e) {
-      setFailure(failureOf(e));
+      setSearchFailure(failureOf(e));
+    } finally {
+      setLooking(false);
     }
   };
   // Those announced are looked for at once (Android's `FoundHubs(auto = true)`).
@@ -412,9 +322,10 @@ export function AddHub(props: { onDone: () => void; back?: () => void; problem?:
         ))}
         {shown && shown.length === 0 ? <Entry title={added.length ? "None more" : "No hubs available"} testid="none-found" /> : null}
         <div class="stack">
-          <Button label={found ? "Look again" : "Find hubs"} kind="text" onClick={find} testid="find-hubs" />
+          <Button label={looking ? "Looking for hubs…" : found ? "Look again" : "Find hubs"} disabled={looking} kind="text" onClick={find} testid="find-hubs" />
         </div>
       </Group>
+      {searchFailure ? <Problem title="Couldn't find hubs" failure={searchFailure} /> : null}
       {/* A first hub with none found to start with: said plainly, and the way left (Hubs.kt `noneFound`). */}
       {shown && shown.length === 0 && !added.length ? <p class="hint none-available" data-testid="none-available">Ask a hub's operator for its address and enter it below.</p> : null}
       <Group title="Or its address">

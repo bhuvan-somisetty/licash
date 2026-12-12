@@ -349,6 +349,40 @@ export function tabbable(node: HTMLElement): HTMLElement[] {
   });
 }
 
+/** The parts of a document `lockPage` touches. */
+export interface PageLock {
+  defaultView: { scrollY: number; scrollTo(x: number, y: number): void } | null;
+  documentElement: { classList: { add(name: string): void; remove(name: string): void } };
+  body: { style: { top: string } };
+}
+
+let locks = 0;
+let lockedAt = 0;
+
+/**
+ * Keeps the page still behind a sheet, which iOS Safari otherwise scrolls
+ * (and bounces) under a finger on it. The first lock marks the page open
+ * (style.css pins the body on a touch screen, at the scroll it had) and the
+ * last release gives the scroll back, so sheets over sheets count. Returns
+ * the release, safe to call twice.
+ */
+export function lockPage(doc: PageLock): () => void {
+  if (locks++ === 0) {
+    lockedAt = doc.defaultView?.scrollY ?? 0;
+    doc.body.style.top = `-${lockedAt}px`;
+    doc.documentElement.classList.add("sheet-open");
+  }
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    if (--locks > 0) return;
+    doc.documentElement.classList.remove("sheet-open");
+    doc.body.style.top = "";
+    doc.defaultView?.scrollTo(0, lockedAt);
+  };
+}
+
 /**
  * What a tap asked for, over the page: from the bottom on a phone, in the
  * middle on a desktop. Focus stays inside it, Escape or a tap outside
@@ -361,9 +395,10 @@ export function Sheet(props: { title: string; close: () => void; busy?: boolean;
   const close = useRef(props.close);
   close.current = props.close;
   useEffect(() => {
+    const unlock = lockPage(document);
     const before = document.activeElement as HTMLElement | null;
     const node = panel.current!;
-    node.focus();
+    node.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy.current) {
         e.stopPropagation();
@@ -382,6 +417,7 @@ export function Sheet(props: { title: string; close: () => void; busy?: boolean;
     document.addEventListener("keydown", key, true);
     return () => {
       document.removeEventListener("keydown", key, true);
+      unlock();
       before?.focus?.();
     };
   }, []);

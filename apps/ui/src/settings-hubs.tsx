@@ -12,6 +12,7 @@ import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, spa
 import { wayRows, outLine } from "./hub-ways-logic";
 import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
+import { useRouter } from "./router";
 import { blockSeconds, blocksSpan } from "./vault-logic";
 import { ScanSheet } from "./scanner";
 import type { Contracts, FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubWays, HubsFound } from "./types";
@@ -121,15 +122,7 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
   const join = useAction();
   const shown = found?.hubs.filter((f) => !props.hubs?.some((h) => h.url === f.hub.url));
   const find = async () => {
-    const answer = await look.run(async () => {
-      try {
-        return await core.call<HubsFound>("find_hubs", { relays: [] });
-      } catch (e) {
-        // A host without relays of its own to ask: the announced ones.
-        const hubs = await core.call<FoundHub[]>("discover_hubs").catch(() => Promise.reject(e));
-        return { hubs, silent: 0, silent_onion: 0 };
-      }
-    });
+    const answer = await look.run(() => core.call<HubsFound>("find_hubs", { relays: [] }));
     if (answer) setFound(answer);
   };
   const silent = found?.silent ? `${found.silent === 1 ? "1 more did not answer" : `${found.silent} more did not answer`}${!core.caps.tor || found.silent_onion === 0 ? "" : ": try with Tor on"}` : null;
@@ -230,6 +223,7 @@ function VaultTerms(props: { contracts: Contracts; secs: number }) {
 /** One hub: where it is, what it says and charges now, and what can be done with it. */
 export function HubPage(props: { url: string }) {
   const core = useCore();
+  const router = useRouter();
   const [advanced] = useAdvanced();
   const [again, setAgain] = useState(0);
   const listed = useAnswer<Hub[]>("hubs")?.find((h) => h.url === props.url) ?? null;
@@ -242,7 +236,9 @@ export function HubPage(props: { url: string }) {
   const hub = says ?? listed;
   const secs = blockSeconds(useHostState()?.network ?? null);
   const action = useAction();
-  const [sheet, setSheet] = useState<"unfreeze" | "export" | null>(null);
+  const [sheet, setSheet] = useState<"unfreeze" | "export" | "remove" | null>(null);
+  const remove = useAction();
+  const [removing, setRemoving] = useState(false);
   return (
     <>
       {/* Plain, as Android's (Hubs.kt `HubFees`): small and monospace under the name, to be selected, no button of its own. */}
@@ -292,7 +288,23 @@ export function HubPage(props: { url: string }) {
       <Group>
         <Entry title="Ask the hub again" sub="Learn its fees afresh" icon="history" onClick={() => action.run(async () => { await core.call("relearn_hub", { url: props.url }); setAgain((n) => n + 1); })} testid="relearn-hub" />
         {advanced && core.caps.recoveryDevice && !frozen ? <Entry title="Export to a recovery device" icon="shield" onClick={() => setSheet("export")} testid="export-hub" /> : null}
+        {listed ? <Entry title="Remove hub" danger onClick={() => { remove.clear(); setSheet("remove"); }} testid="remove-hub" /> : null}
       </Group>
+      {sheet === "remove" ? (
+        <Sheet title={`Remove ${shortHost(props.url)}?`} close={() => setSheet(null)} busy={removing}>
+          <Say text="You’ll stop receiving payments at this hub. Share a new Licash address after removing it." />
+          {remove.failure ? <Problem title="Couldn't remove hub" failure={remove.failure} /> : null}
+          <Button label="Remove hub" kind="danger" testid="remove-confirm" onClick={async () => {
+            setRemoving(true);
+            await remove.run(async () => {
+              await core.call("remove_hub", { url: props.url });
+              router.pop();
+            });
+            setRemoving(false);
+          }} />
+          <Button label="Cancel" kind="quiet" disabled={removing} onClick={() => setSheet(null)} />
+        </Sheet>
+      ) : null}
       {sheet === "unfreeze" && frozen ? <UnfreezeSheet hub={props.url} close={() => setSheet(null)} /> : null}
       {sheet === "export" ? <ExportSheet hub={props.url} code="" close={() => setSheet(null)} /> : null}
     </>

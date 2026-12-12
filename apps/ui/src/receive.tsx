@@ -8,7 +8,7 @@
 // receive-more.tsx), Take a bearer note and Open a payment file.
 
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useCore } from "./app";
+import { useAnswer, useCore } from "./app";
 import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
@@ -16,11 +16,29 @@ import { msat, msatDigits, msatOf, sat, satsOf } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
 import { Actions, AmountField, Button, Entry, Field, Outcome, Pill, Problem, Qr, Segmented, TopBar } from "./parts";
-import { MAX_MEMO, NOT_LICASH, TAKE_BEARER, fileWay, NO_LIGHTNING, initialWay, invoiceWords, lightningOpen, memoOf, tabOf, type MoreWay, type Tab } from "./receive-logic";
+import {
+  ADD_HUB_ROUTE,
+  LOADING_HUBS,
+  MAX_MEMO,
+  NOT_LICASH,
+  NO_HUB,
+  TAKE_BEARER,
+  fileWay,
+  hubsKey,
+  NO_LIGHTNING,
+  initialWay,
+  invoiceWords,
+  licashCodeOpen,
+  lightningOpen,
+  memoOf,
+  tabOf,
+  type MoreWay,
+  type Tab,
+} from "./receive-logic";
 import { MoreWayView, OtherWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
 import { useRouter } from "./router";
 import { sendSub } from "./send-logic";
-import type { Activity, Code, Failure, LightningInvoice, Scanned } from "./types";
+import type { Activity, Code, Failure, Hub, LightningInvoice, Scanned } from "./types";
 
 type Main = "licash" | "lightning" | "onchain";
 type Way = Main | MoreWay;
@@ -68,6 +86,7 @@ export function Receive() {
   const others = useMoreWays();
   const unprotected = useUnprotected();
   const { codes, add } = useCodes();
+  const hubs = useAnswer<Hub[]>("hubs");
   // Which identity the Licash address is, said and picked on its tab, as Android's (Receive.kt).
   const identity = hasIdentities(core) ? { value: codeName(index, codes), pick: () => setPicking(true) } : undefined;
   const tabs: { tab: Tab; label: string }[] = [
@@ -192,6 +211,7 @@ export function Receive() {
           cancel={() => setEditing(false)}
           done={done}
           note={unprotected && main !== "onchain" ? <Unprotected /> : null}
+          hubs={hubs}
         />
       ) : (
         <MoreWayView way={way as MoreWay} more={others} unprotected={unprotected} />
@@ -233,20 +253,26 @@ function MainWay(props: {
   cancel: () => void;
   done: () => void;
   note: preact.JSX.Element | null;
+  /** The hubs added, null while they load. */
+  hubs: Hub[] | null;
 }) {
   const core = useCore();
   const { way, amount, memo, editing, index } = props;
   const lightning = way === "lightning";
-  const [code, setCode] = useState<Code | null>(null);
+  const [made, setMade] = useState<{ key: string; code: Code } | null>(null);
   const [invoice, setInvoice] = useState<LightningInvoice | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [copied, setCopied] = useState(false);
+  // The Licash code is asked only with a hub added, and is shown only as asked for the hubs now added.
+  const licashClosed = way === "licash" && !licashCodeOpen(props.hubs);
+  const hubs = way === "licash" ? hubsKey(props.hubs) : "";
+  const askedKey = `${way}|${index}|${amount}|${hubs}`;
+  const code = made?.key === askedKey ? made.code : null;
 
-  // The wallet's code, or an address onchain: asked again for another amount or identity.
+  // The wallet's code, or an address onchain: asked again for another amount, identity or (Licash) hubs.
   useEffect(() => {
-    if (lightning) return;
-    setCode(null);
     setFailure(null);
+    if (lightning || licashClosed) return;
     const asked =
       way === "onchain"
         ? core.call<Code>("bitcoin_code", { amount: amount === null ? null : satsOf(amount) })
@@ -255,13 +281,13 @@ function MainWay(props: {
           : core.call<Code>("payment_code", amount === null ? {} : { amount_msat: amount });
     let live = true;
     asked.then(
-      (made) => live && setCode(made),
+      (got) => live && setMade({ key: askedKey, code: got }),
       (e) => live && setFailure(failureOf(e)),
     );
     return () => {
       live = false;
     };
-  }, [core, way, index, amount]);
+  }, [core, way, index, amount, licashClosed, askedKey]);
 
   // An invoice, for an amount and a memo, once typed.
   useEffect(() => {
@@ -288,6 +314,7 @@ function MainWay(props: {
     return () => clearInterval(timer);
   }, [core, invoice?.hash, invoice?.state]);
 
+  if (licashClosed) return <NoHub loading={props.hubs === null} />;
   if (!editing && invoice?.state === "done") return <Outcome mark="done" title="Received" line={msat(invoice.amount_msat)} cheer />;
   if (!editing && invoice?.state === "failed") {
     return (
@@ -380,6 +407,25 @@ function MainWay(props: {
           </>
         )}
       </Actions>
+    </>
+  );
+}
+
+/** The Licash tab while no hub is added (or the hubs are still loading): no code, nothing to copy or share, and the way to add a hub. */
+function NoHub(props: { loading: boolean }) {
+  const router = useRouter();
+  return (
+    <>
+      <div class="receive-body">
+        <p class="hint center" data-testid={props.loading ? "licash-loading" : "no-hub"}>
+          {props.loading ? LOADING_HUBS : NO_HUB}
+        </p>
+      </div>
+      {props.loading ? null : (
+        <Actions>
+          <Button label="Add a hub" onClick={() => router.push(ADD_HUB_ROUTE)} testid="add-hub" />
+        </Actions>
+      )}
     </>
   );
 }

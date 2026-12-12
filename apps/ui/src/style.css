@@ -161,7 +161,38 @@ ol {
 .page.loading {
   align-items: center;
   justify-content: center;
+  gap: 16px;
   color: var(--on-var);
+  text-align: center;
+}
+
+/* The spinner is drawn here, not in the markup, so the page index.html shows before any script and every "Opening" page after it look alike. */
+.page.loading::before {
+  content: "";
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--outline-v);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: loading-spin 0.9s linear infinite;
+}
+
+@keyframes loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page.loading::before {
+    animation-duration: 3s;
+  }
+}
+
+.loading-slow {
+  max-width: 28ch;
+  font-size: 14px;
 }
 
 @media (min-width: 960px) {
@@ -1393,6 +1424,21 @@ textarea:focus {
   align-items: flex-end;
   justify-content: center;
   background: var(--scrim);
+  overscroll-behavior: contain;
+}
+
+/* While a sheet is open (lockPage in parts.tsx) a touch screen's page is pinned where it was: iOS Safari scrolls what is behind a sheet otherwise, nested sheets included. */
+@media (hover: none) and (pointer: coarse) {
+  html.sheet-open {
+    overscroll-behavior: none;
+  }
+  html.sheet-open body {
+    position: fixed;
+    left: 0;
+    right: 0;
+    width: 100%;
+    overflow: hidden;
+  }
 }
 
 .sheet {
@@ -1400,6 +1446,8 @@ textarea:focus {
   max-width: 640px;
   max-height: 90dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 12px 24px calc(32px + env(safe-area-inset-bottom));
   border-radius: 28px 28px 0 0;
   background: var(--sheet);
@@ -3330,17 +3378,6 @@ body {
   margin-top: 0;
 }
 
-/* ---- U18: choosing a first hub (Hubs.kt `FirstHub`), the tour-first welcome ---- */
-
-.first-hub-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding-bottom: 48px;
-  min-width: 0;
-}
-
 .first-hub-title {
   display: flex;
   align-items: center;
@@ -3353,56 +3390,6 @@ body {
   line-height: 32px;
   font-weight: 400;
   letter-spacing: 0;
-}
-
-.hub-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  margin-top: 16px;
-  padding: 16px;
-  border-radius: 16px;
-  background: var(--card);
-  min-width: 0;
-}
-
-.hub-card.faint {
-  opacity: 0.6;
-}
-
-.hub-card-label {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--primary);
-}
-
-.hub-card h2 {
-  font-size: 22px;
-  line-height: 28px;
-  font-weight: 500;
-  letter-spacing: 0;
-  overflow-wrap: anywhere;
-}
-
-.hub-card-says {
-  margin: 0;
-  color: var(--on-var);
-}
-
-.hub-card > .button {
-  margin-top: 16px;
-}
-
-.hub-card > .button.text {
-  margin-top: 0;
-  align-self: flex-start;
-}
-
-.first-hub-body > .button.text {
-  align-self: center;
-  margin-top: 8px;
 }
 
 /* The first run's tour, as Android's: the wordmark and Skip over the slide, its last page the way to make a wallet. */

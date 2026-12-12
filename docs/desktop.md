@@ -171,6 +171,9 @@ cd ../desktop/app && cargo run --release
 The hubs a first run recommends are chosen when the view is built, by the
 environment variable `LICASH_RECOMMENDED_HUBS`, JSON of hubs by network
 (`{"mutinynet":[{"url":"https://hub.example.org","name":"example.org"}]}`).
+New wallets add them all while you back up. Restoring, reopening or
+upgrading a wallet leaves its hubs alone. Settings, Hubs lets you add
+more or remove unused ones. Receive makes no Licash address without a hub.
 Unset or empty, none: a first run then lists the hubs it finds on Nostr, or
 takes one by its address. A value of another shape fails the build. CI reads
 it from the repository variable of the same name, for the desktop builds and

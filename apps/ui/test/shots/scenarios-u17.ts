@@ -6,7 +6,6 @@
 
 import type { Page } from "playwright";
 import type { HostState } from "../../src/types";
-import { hubWithVaults } from "../fixtures";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
 import { scenariosU19 } from "./scenarios-u19";
@@ -58,54 +57,27 @@ const SKIP = async (page: Page) => click(page, "tour-skip");
 /** A wallet just made, on its way to its first hub: the network it was made on told by the host. */
 const toHub = async (page: Page) => {
   await SKIP(page);
+  await page.getByTestId("network-regtest").check();
   await click(page, "create");
   // Where the wallet stays (the desktop's): Android's page, put off with Later.
   await page.getByTestId("setup-backup").waitFor();
   await click(page, "backup-later");
 };
-const made = { create: {}, words: "abandon ".repeat(23) + "art", discover_hubs: [] };
-const mutinynet = { network: "mutinynet" } as Partial<HostState>;
-const says = (room: string) => ({ ...made, hub_says: hubWithVaults, contract_room: room });
+const made = { create: {}, words: "abandon ".repeat(23) + "art", find_hubs: { hubs: [], silent: 0, silent_onion: 0 } };
 
 export const scenariosU17: Record<string, Scenario> = {
   // A first hub: its address typed on one row with its button, Find hubs under as text.
-  "setup-add-hub": over("welcome", () => ({ create: {}, words: "abandon ".repeat(23) + "art" }), async (page) => {
-    await click(page, "tour-skip");
-    await click(page, "create");
-    await page.getByTestId("setup-backup").waitFor();
-    await click(page, "backup-later");
+  "setup-add-hub": over("welcome", () => made, async (page) => {
+    await toHub(page);
     await page.getByTestId("add-hub").waitFor();
   }, { network: "regtest" } as Partial<HostState>),
   // Android's first-run order: the tour, its last page the way to make a wallet.
   "welcome-tour-last": over("welcome", () => ({}), SKIP),
-  // A first hub, as Android's: the one recommended for the network in a card, one button to use it.
-  "setup-recommended-hub": over("welcome", () => says("open"), async (page) => {
-    await toHub(page);
-    await page.getByTestId("use-recommended").waitFor();
-  }, mutinynet),
-  // The recommended hub says it has no room: said, and the card dimmed, its button still there.
-  "setup-recommended-full": over("welcome", () => says("full"), async (page) => {
-    await toHub(page);
-    await page.getByTestId("hub-full").waitFor();
-  }, mutinynet),
-  // The wallet just made, its network not told yet: nothing of the manual page flashes before the card (it waits, neutral).
-  "setup-first-hub-wait": over("welcome", () => says("open"), async (page) => {
-    await toHub(page);
-    await page.getByTestId("first-hub-wait").waitFor();
-    await page.waitForTimeout(300);
-    if (await page.getByTestId("add-hub").count()) throw new Error("the manual hub page shows while the network is not known");
-  }, { network: null } as Partial<HostState>),
   // A build that recommends none: the page looks for hubs at once, and says plainly when there are none.
   "setup-no-recommended": over("welcome", () => made, async (page) => {
     await toHub(page);
     await page.getByTestId("none-available").waitFor();
   }, { network: "regtest" } as Partial<HostState>),
-  // Choose another: those announced, or one by its address.
-  "setup-another-hub": over("welcome", () => ({ ...says("open"), discover_hubs: [] }), async (page) => {
-    await toHub(page);
-    await click(page, "choose-another");
-    await page.getByTestId("hub-url").waitFor();
-  }, mutinynet),
   // A line of the history exported as JSON, in advanced mode: said first what it holds, then saved as a file.
   "details-export": over("details-advanced", () => ({}), async (page) => {
     await base("details-advanced").script!(page);

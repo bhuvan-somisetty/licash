@@ -5,8 +5,14 @@ import { oneAtATime } from "./one-at-a-time";
 import type { Failure, HostState } from "./types";
 
 export type Request = { id: number; method: string; args: Record<string, unknown> };
+/** How far the worker's start has got, told to the page that waits for the first state. */
+export type Stage = "engine" | "storage" | "settings";
+/** The longest the deploy's defaults are waited for, in milliseconds; past it the wallet starts with none, as when they are not there. */
+const CONFIG_WAIT = 8000;
+
 export type Reply =
   | { storage: "opfs" | "memory"; state: HostState }
+  | { stage: Stage }
   | { state: HostState }
   | { id: number; ok: unknown }
   | { id: number; error: Failure }
@@ -18,7 +24,7 @@ const fatal = (e: unknown) => post({ fatal: failureOf(e).message });
 
 async function config() {
   try {
-    const response = await fetch(configURL(import.meta.url), { mode: "same-origin", credentials: "omit" });
+    const response = await fetch(configURL(import.meta.url), { mode: "same-origin", credentials: "omit", signal: AbortSignal.timeout(CONFIG_WAIT) });
     if (response.ok) {
       const { hubs, providers, relays, chain, cdn } = await response.json();
       const strings = (value: unknown) =>
@@ -61,9 +67,14 @@ async function answer({ id, method, args }: Request) {
 }
 
 async function start() {
+  post({ stage: "engine" });
+  // Asked for beside the engine and the storage, not after them; the wallet still starts only once it is applied.
+  const defaults = config();
   await init({ module_or_path: new URL("licash_web_bg.wasm", import.meta.url) });
+  post({ stage: "storage" });
   const mode = await storage();
-  await call("configure", await config());
+  post({ stage: "settings" });
+  await call("configure", await defaults);
   worker.onmessage = (event: MessageEvent<Request>) => void answer(event.data).catch(fatal);
   worker.onmessageerror = () => fatal(new Error("Couldn't read a wallet request"));
   setInterval(() => void catchUp(false).catch(fatal), 20_000);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ONCHAIN_SUB, RECEIVED_UNPROTECTED, buyNameLabel, closedWays, donationName, donationRange, donationWords, initialWay, openWays, tabOf, unprotectedWay } from "../src/receive-logic";
+import { ADD_HUB_ROUTE, ONCHAIN_SUB, RECEIVED_UNPROTECTED, buyNameLabel, closedWays, donationName, donationRange, donationWords, hubsKey, initialWay, licashCodeOpen, openWays, tabOf, unprotectedWay } from "../src/receive-logic";
 import { donation } from "./fixtures";
 
 const SILENT_AND_DONATIONS = { silent: true, donations: true, address: false };
@@ -81,5 +81,25 @@ describe("the Lightning Address of a donation address", () => {
     expect(buyNameLabel({ ...unnamed, reachable: false }, null)).toBeNull();
     expect(buyNameLabel(unnamed, { lnurl: unnamed.lnurl, name: "me@new.example" })).toBeNull();
     expect(buyNameLabel({ ...unnamed, address: "me@example.com" }, null)).toBeNull();
+  });
+});
+
+describe("the Licash code without a hub", () => {
+  test("is open only once a hub is added: not while the hubs load, not with none", () => {
+    expect(licashCodeOpen(null)).toBe(false);
+    expect(licashCodeOpen([])).toBe(false);
+    expect(licashCodeOpen([{ url: "http://hub.example" }])).toBe(true);
+  });
+
+  test("Add a hub leads to Settings, Hubs", () => {
+    expect(ADD_HUB_ROUTE).toEqual({ page: "settings", sub: "hubs" });
+  });
+
+  test("the hubs added are told apart, so a code made for others is let go of", () => {
+    expect(hubsKey(null)).toBe("");
+    expect(hubsKey([])).toBe("");
+    expect(hubsKey([{ url: "a" }])).not.toBe(hubsKey([{ url: "a" }, { url: "b" }]));
+    expect(hubsKey([{ url: "a" }])).not.toBe(hubsKey([]));
+    expect(hubsKey([{ url: "a" }, { url: "b" }])).toBe(hubsKey([{ url: "a" }, { url: "b" }]));
   });
 });

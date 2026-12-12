@@ -315,8 +315,13 @@ defaults; with none, the wallet finds hubs and providers on Nostr.
 `LICASH_PAGES_CHAIN` names an Esplora API other than mutinynet.com's.
 `LICASH_RECOMMENDED_HUBS`, JSON of hubs by network
 (`{"mutinynet":[{"url":"https://hub.example.org","name":"example.org"}]}`),
-is read when the page is built: the hubs a first run recommends, in a card
-with one button to use it. Unset or empty, none, and a first run lists the hubs
+is read when the page is built. A new wallet adds these hubs for its network
+while you back it up. The deploy's discovery URLs alone don't grant trust.
+Restoring, reopening or upgrading a wallet leaves its hubs alone. In Settings,
+Hubs you can find more or remove unused hubs. Share a new address after a
+removal: the wallet stops collecting payments at that hub. Without a hub,
+Receive offers to add one instead of generating a Licash address.
+Unset or empty, none, and a first run lists the hubs
 it finds on Nostr; a value of another shape fails the build. The job
 runs for a push to `main` or a manual run, after the web wallet's tests
 pass, never for a pull request. One manual step, once: Settings, Pages,

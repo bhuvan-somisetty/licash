@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { activityJson, exportName } from "../src/details-export";
-import { noRoomWhy, pick, recommendedHubs } from "../src/first-hub-logic";
+import { addRecommended, recommendedHubs } from "../src/first-hub-logic";
 import { parseRecommended } from "../src/recommended-hubs";
 import type { NotesOf } from "../src/types";
 import { history } from "./fixtures";
@@ -23,20 +23,17 @@ describe("the hubs recommended to start with", () => {
   test("none in a build that was given none", () => {
     expect(recommendedHubs("mutinynet")).toEqual([]);
   });
-  test("the first not known to have no room, none if all have none", () => {
-    const a = { url: "https://a", name: "a" };
-    const b = { url: "https://b", name: "b" };
-    expect(pick([a, b], {})).toBe(a);
-    expect(pick([a, b], { "https://a": "No room for new contracts right now." })).toBe(b);
-    expect(pick([a, b], { "https://a": "x", "https://b": "y" })).toBeNull();
-    expect(pick([], {})).toBeNull();
-  });
-  test("why not to start at a hub, in Android's words", () => {
-    expect(noRoomWhy(false, null)).toBe("It opens no contracts.");
-    expect(noRoomWhy(true, "full")).toBe("No room for new contracts right now.");
-    expect(noRoomWhy(true, "unfunded")).toBe("It can't fund new contracts right now.");
-    expect(noRoomWhy(true, "open")).toBeNull();
-    expect(noRoomWhy(true, null)).toBeNull();
+  test("tries every distinct recommendation even when one fails", async () => {
+    const tried: string[] = [];
+    const call = async <T>(method: string, args?: Record<string, unknown>) => {
+      tried.push(`${method} ${args?.url}`);
+      if (args?.url === EXAMPLE.url) throw new Error("offline");
+      return {} as T;
+    };
+    const failed = await addRecommended({ call }, [EXAMPLE, { ...EXAMPLE, url: EXAMPLE.url + "/" }, { name: "b", url: "https://b" }]);
+    expect(tried).toEqual([`add_hub ${EXAMPLE.url}`, "add_hub https://b"]);
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toContain(EXAMPLE.name);
   });
 });
 

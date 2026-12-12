@@ -5,7 +5,7 @@ import { Button, Outcome } from "./parts";
 import { browserRisk } from "./storage-risk";
 import type { Failure, FolderBackup, HostState } from "./types";
 import { FolderBackups, dirOf, idbKv, pickDirectory, supportsFolder, type Prepared } from "./web-folder";
-import type { Reply, Request } from "./worker";
+import type { Reply, Request, Stage } from "./worker";
 
 // The browser's worker constructor accepts TrustedScriptURL at runtime.
 type TrustedWindow = Window & {
@@ -19,7 +19,34 @@ type TrustedWindow = Window & {
 const root = document.getElementById("app")!;
 const reload = () => location.reload();
 
+const STAGE_TEXT: Record<Stage, string> = {
+  engine: "Loading the wallet…",
+  storage: "Opening your wallet's storage…",
+  settings: "Almost ready…",
+};
+/** How long, in milliseconds, before the opening page says it is taking longer than usual. */
+const SLOW_AFTER = 6000;
+// What the page before the first state says (the same markup as index.html's, so the first paint and this are one page).
+let opening: string = "Opening Licash…";
+let slow = false;
+let slowTimer: ReturnType<typeof setTimeout> | undefined;
+
+function drawOpening() {
+  render(
+    <main class="page loading">
+      <span role="status">{opening}</span>
+      {slow ? <p class="loading-slow">This is taking longer than usual. The first visit loads the wallet engine.</p> : null}
+    </main>,
+    root,
+  );
+}
+
+function endOpening() {
+  clearTimeout(slowTimer);
+}
+
 function stopped(title: string, message: string | undefined, button: string) {
+  endOpening();
   render(
     <main class="page">
       <Outcome mark="failed" title={title} line={message}>
@@ -50,6 +77,7 @@ function start() {
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Failure): void }>();
   let next = 0;
   let failure: Failure | undefined;
+  let started = false;
 
   const fail = (message: string) => {
     if (failure) return;
@@ -84,11 +112,16 @@ function start() {
   worker.onmessage = ({ data }: MessageEvent<Reply>) => {
     if ("fatal" in data) {
       fail(data.fatal);
+    } else if ("stage" in data) {
+      opening = STAGE_TEXT[data.stage];
+      if (!failure && !started) drawOpening();
     } else if ("state" in data) {
       lastState = data.state;
       void folder?.seen(data.state.revision);
       watchers.tell(withBackup(data.state));
       if ("storage" in data) {
+        started = true;
+        endOpening();
         const persistent = data.storage === "opfs";
         if (persistent) void navigator.storage.persist?.().catch(() => {});
         // Automatic backups to a folder, where the browser can write to one and the wallet is kept (web-folder.ts).
@@ -135,7 +168,10 @@ function start() {
 }
 
 async function open() {
-  render(<main class="page loading">Opening…</main>, root);
+  slowTimer = setTimeout(() => {
+    slow = true;
+    drawOpening();
+  }, SLOW_AFTER);
   if (!navigator.locks) return start();
   await navigator.locks.request("licash-wallet", { ifAvailable: true }, (lock) => {
     if (!lock) return stopped("Licash is open in another tab", undefined, "Try again");
