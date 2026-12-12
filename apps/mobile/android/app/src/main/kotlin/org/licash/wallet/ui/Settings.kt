@@ -334,7 +334,7 @@ private fun HubsPage(engine: Engine, ui: Ui) {
         }
     }
     removing?.let { hub ->
-        Sheet("Remove ${name(hub.url)}?", { removing = null }, dismissable = !busy) {
+        Sheet("Remove ${engine.called(hub.url)}?", { removing = null }, dismissable = !busy) {
             Problem("You'll stop receiving payments at this hub. Share a new Licash address after removing it.", error = false)
             problem?.let { Problem(it) }
             BigButton("Remove hub", Modifier.fillMaxWidth().testTag("remove-confirm"), danger = true, busy = busy) {

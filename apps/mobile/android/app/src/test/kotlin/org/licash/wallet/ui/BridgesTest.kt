@@ -187,8 +187,8 @@ class BridgesTest {
 
     @Test
     fun a_top_up_says_which_hub_it_is_paid_from() {
-        assertTrue(topUpMeans(hub).contains("notes at hub.example"))
-        assertTrue(topUpMeans(hub).contains("another hub is not used"))
+        assertTrue(topUpMeans("hub.example").contains("hold at hub.example"))
+        assertTrue(topUpMeans("hub.example").contains("another hub is not used"))
     }
 
     @Test

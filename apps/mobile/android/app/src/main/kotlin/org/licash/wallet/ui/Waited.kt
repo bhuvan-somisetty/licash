@@ -49,9 +49,10 @@ class Wait {
         }
     }
 
-    /** What [Waited] says at `now`: the seconds so far, how long it took, or nothing. */
-    fun says(now: Long): String? =
-        since?.let { ticking(((now - it) / 1000).toULong()) } ?: took?.takeIf { it >= NOTICED_MS }?.let { "Took ${lasted(it)}" }
+    /** What [Waited] says at `now`: the seconds so far, or in advanced mode (`developer`) how long it took, or nothing. */
+    fun says(now: Long, developer: Boolean = false): String? =
+        since?.let { ticking(((now - it) / 1000).toULong()) }
+            ?: took?.takeIf { developer && it >= NOTICED_MS }?.let { "Took ${lasted(it)}" }
 
     private companion object {
         /** A wait shorter goes unsaid once over: nothing was waited on. */
@@ -62,6 +63,9 @@ class Wait {
 /** `ms` as said once over: `0.4 s` and `9.9 s`, then as a clock ticks them. */
 fun lasted(ms: Long): String =
     if (ms < 10_000) "${ms / 1000}.${ms % 1000 / 100} s" else ticking((ms / 1000).toULong())
+
+/** Whether advanced mode is on, for what only it says: set once at the root. */
+val LocalDeveloper = compositionLocalOf { false }
 
 /** The wait of a screen, `waiting` or not now, and `failed` if what it waited on did. */
 @Composable
@@ -89,7 +93,7 @@ internal fun waitLines(stage: String?, seconds: String, leave: Boolean): List<St
  * What is waited on, in one place: while it lasts, a spinner with the
  * `stage` it is in (only one the code knows), the seconds ticking, and,
  * `leave`, that the screen may be left because the work goes on without
- * it. With neither, just the seconds, softly. Once over, how long it took.
+ * it. With neither, just the seconds, softly. Once over, how long it took in advanced mode alone.
  * Nothing before any wait. The view's `Waited` (parts.tsx) says the same.
  */
 @Composable
@@ -101,6 +105,7 @@ fun Waited(
     leave: Boolean = false,
 ) {
     wait ?: return
+    val developer = LocalDeveloper.current
     val since = wait.since
     val now by produceState(SystemClock.elapsedRealtime(), since) {
         while (since != null) {
@@ -108,7 +113,7 @@ fun Waited(
             value = SystemClock.elapsedRealtime()
         }
     }
-    val says = wait.says(maxOf(now, since ?: 0L)) ?: return
+    val says = wait.says(maxOf(now, since ?: 0L), developer) ?: return
     val colors = MaterialTheme.colorScheme
     val align = if (center) TextAlign.Center else null
     if (since == null || (stage == null && !leave)) {

@@ -28,9 +28,10 @@ class WaitedTest {
         // Told again while still waiting: the start stays.
         wait.turn(true, 2_000)
         wait.turn(false, 4_250)
-        assertEquals("Took 3.2 s", wait.says(9_000))
+        assertNull(wait.says(9_000))
+        assertEquals("Took 3.2 s", wait.says(9_000, developer = true))
         wait.turn(false, 9_000)
-        assertEquals("Took 3.2 s", wait.says(10_000))
+        assertEquals("Took 3.2 s", wait.says(10_000, developer = true))
     }
 
     @Test
@@ -38,14 +39,14 @@ class WaitedTest {
         val wait = Wait()
         wait.turn(true, 0)
         wait.turn(false, 16_000, failed = true)
-        assertNull(wait.says(17_000))
+        assertNull(wait.says(17_000, developer = true))
 
         val late = Wait()
         late.turn(true, 0)
         late.turn(false, 16_000)
-        assertEquals("Took 16 s", late.says(17_000))
+        assertEquals("Took 16 s", late.says(17_000, developer = true))
         late.turn(false, 17_000, failed = true)
-        assertNull(late.says(18_000))
+        assertNull(late.says(18_000, developer = true))
     }
 
     @Test

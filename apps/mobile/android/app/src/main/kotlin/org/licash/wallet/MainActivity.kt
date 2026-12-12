@@ -62,6 +62,7 @@ import org.licash.wallet.ui.FundingStage
 import org.licash.wallet.ui.History
 import org.licash.wallet.ui.Home
 import org.licash.wallet.ui.LocalBlockSeconds
+import org.licash.wallet.ui.LocalDeveloper
 import org.licash.wallet.ui.LicashTheme
 import org.licash.wallet.ui.Money
 import org.licash.wallet.ui.NotifyWhy
@@ -368,7 +369,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
     }
     BackHandler(enabled = screen != Screen.Home) { screen = parent(screen) }
     // Counts of blocks are told in the time of the wallet's network.
-    CompositionLocalProvider(LocalBlockSeconds provides blockSeconds(ui.network)) {
+    CompositionLocalProvider(LocalBlockSeconds provides blockSeconds(ui.network), LocalDeveloper provides ui.developer) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbar) },

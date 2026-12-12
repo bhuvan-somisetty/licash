@@ -522,7 +522,7 @@ export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: 
 // ---- A vault not opened ----
 
 /** Said of a vault whose funded notes are not in the balance yet: closing waits for them (Format.kt `NOTES_UNRECEIVED`). */
-export const NOTES_UNRECEIVED = "This contract's notes are still being received. Try closing it again in a moment.";
+export const NOTES_UNRECEIVED = "Still receiving what you funded this contract with. Try closing it again in a moment.";
 
 /** The core's refusal to close a vault before its funded notes are received (they would be lost): holder/fold.rs. */
 const UNRECEIVED = /the notes she funded it with are not received yet/i;

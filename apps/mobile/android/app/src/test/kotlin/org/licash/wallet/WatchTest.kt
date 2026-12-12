@@ -248,7 +248,6 @@ class WatchTest {
             exitNotices(listOf(exit(0uL)), emptyList())[0].text,
         )
     }
-    }
 
     @Test
     fun a_disputed_forced_close_asks_her_to_stay_online() {

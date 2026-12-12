@@ -562,7 +562,7 @@ internal fun AllowFeeSheet(recovery: Recovery?, busy: Boolean, allow: (ULong) ->
     Sheet("Allow a higher fee", dismiss) {
         if (recovery?.feeCapped == true) {
             Say(allowFeeSays(reserve))
-            Say("It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost.")
+            Say("It must be in a block soon, within about an hour, or the close fails and what it claimed is lost.")
             AmountField(amount, { amount = it }, wholeSat = true)
             if (busy) Say("Waiting for the sync under way to finish first.")
             BigButton(
@@ -587,7 +587,7 @@ internal fun GiveUpSheet(recovery: Recovery?, busy: Boolean, confirm: () -> Unit
         if (allowed && recovery != null) {
             Line("Back to wallet", sat(recovery.claimed))
             Line("Notes", digits(recovery.notes.toULong()))
-            Say("Stops this attempt and releases its reserved notes. It does not close the contract or recover anything onchain.")
+            Say("Stops this attempt and frees what it held back. It does not close the contract or recover anything onchain.")
             Say("You can force close again while the contract allows it. An offline hub still cannot pay you.")
             if (busy) Say("Waiting for the sync under way to finish first: over Tor, this can take a few minutes.")
             BigButton(
@@ -862,7 +862,7 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: ()
 }
 
 /** Said in the close sheet: how it pays, and that no swap provider is part of it. */
-internal const val CLOSE_NO_SWAP = "The hub pays you onchain itself: no swap provider is needed."
+internal const val CLOSE_NO_SWAP = "The hub pays you onchain itself: no swap is needed."
 
 /** What closing brings, in a line: about `claimed` sat onchain, or what of her reserve (sat; null: not known) alone. */
 internal fun closeGets(claimed: ULong, reserve: ULong? = null): String = when {

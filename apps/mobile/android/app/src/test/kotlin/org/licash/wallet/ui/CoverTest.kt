@@ -259,7 +259,7 @@ class CoverTest {
                 "Any reserve of yours in the contract comes back to you. It protects nothing from then on.",
             closeMeans("Hub", 4_096uL, 3_000uL, null),
         )
-        assertEquals("The hub pays you onchain itself: no swap provider is needed.", CLOSE_NO_SWAP)
+        assertEquals("The hub pays you onchain itself: no swap is needed.", CLOSE_NO_SWAP)
     }
 
     @Test

@@ -186,7 +186,7 @@ export const scenariosU29: Record<string, Scenario> = {
       await scenarios["vault-protected"]!.script!(page);
       await page.getByTestId("close-waits").waitFor();
       if (await page.getByTestId("close-contract").isEnabled()) throw new Error("Close is on while the funded notes are not received");
-      if (!(await page.getByTestId("close-waits").innerText()).includes("This contract's notes are still being received. Try closing it again in a moment.")) throw new Error("the line is not the one");
+      if (!(await page.getByTestId("close-waits").innerText()).includes("Still receiving what you funded this contract with. Try closing it again in a moment.")) throw new Error("the line is not the one");
     },
   }),
   // Received: Close is on, and no line.
@@ -211,7 +211,7 @@ export const scenariosU29: Record<string, Scenario> = {
       await page.getByTestId("end-close").click();
       await page.getByTestId("problem").waitFor();
       const says = await page.getByTestId("problem").innerText();
-      if (!says.includes("This contract's notes are still being received. Try closing it again in a moment.")) throw new Error(`it says: ${says}`);
+      if (!says.includes("Still receiving what you funded this contract with. Try closing it again in a moment.")) throw new Error(`it says: ${says}`);
       if (says.includes("closed early, they would be lost")) throw new Error("the raw refusal is shown");
     },
   }),

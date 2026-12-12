@@ -199,7 +199,7 @@ internal const val CLOSE_TOO_LATE = "This contract is too close to its end to cl
 private val TOO_NEAR_THE_END = Regex("too near the end of this contract to close it with the hub", RegexOption.IGNORE_CASE)
 
 /** Said of a vault whose funded notes are not in the balance yet: closing waits for them. */
-internal const val NOTES_UNRECEIVED = "This contract's notes are still being received. Try closing it again in a moment."
+internal const val NOTES_UNRECEIVED = "Still receiving what you funded this contract with. Try closing it again in a moment."
 
 /** The core's refusal to close a vault before its funded notes are received (they would be lost). */
 private val UNRECEIVED = Regex("the notes she funded it with are not received yet", RegexOption.IGNORE_CASE)

@@ -820,7 +820,7 @@ function AllowFeeSheet(props: { r: Recovery; reserve: number | null; close: () =
             : "Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. Allow a total fee for it: what the reserve does not cover comes from your onchain coins."
         }
       />
-      <Say text="It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost." />
+      <Say text="It must be in a block soon, within about an hour, or the close fails and what it claimed is lost." />
       <Field label="Total fee, in sat">
         <input inputMode="numeric" value={amount} onInput={(e) => setAmount(e.currentTarget.value)} autoComplete="off" data-testid="allow-fee-amount" />
       </Field>
@@ -854,7 +854,7 @@ function GiveUpSheet(props: { r: Recovery; close: () => void }) {
         <>
           <Line label="Back to wallet" value={sat(props.r.claimed)} />
           <Line label="Notes" value={digits(props.r.notes)} />
-          <Say text="Stops this attempt and releases its reserved notes. It does not close the contract or recover anything onchain." />
+          <Say text="Stops this attempt and frees what it held back. It does not close the contract or recover anything onchain." />
           <Say text="You can force close again while the contract allows it. An offline hub still cannot pay you." />
           {failure ? <Problem title="Couldn't cancel it" failure={failure} /> : null}
           <Button

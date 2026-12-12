@@ -360,11 +360,8 @@ internal enum class Move(val title: String, val tag: String) {
 }
 
 /** What a top-up does, in words: where the money comes from, and what else it costs. */
-internal fun topUpMeans(hub: String): String {
-    val at = host(hub)
-    return "Paid from your notes at $at, the hub of this bridge, with its fee on top. " +
-        "Money you hold at another hub is not used: move it to $at first."
-}
+internal fun topUpMeans(at: String): String =
+    "Paid from what you hold at $at, with its fee on top. What you hold at another hub is not used: move it to $at first."
 
 /**
  * What a typed withdrawal over the most the bridge says it can pay now is
@@ -468,7 +465,7 @@ private fun MoveSheet(
     LaunchedEffect(Unit) { if (move == Move.WITHDRAW) moved() }
     Sheet(move.title, dismiss = dismiss, dismissable = !busy) {
         when (move) {
-            Move.TOP_UP -> Say(topUpMeans(bridge.hub))
+            Move.TOP_UP -> Say(topUpMeans(engine.called(bridge.hub)))
             Move.WITHDRAW -> {
                 balanceMsat?.let { Line("Balance", msat(it), tag = "${move.tag}-balance") }
                 withdrawableMsat?.let { Line("Maximum", msat(it), tag = "${move.tag}-maximum") }
