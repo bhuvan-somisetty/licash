@@ -381,11 +381,22 @@ private val HUB_HOLDS_TOO_LITTLE = Regex("holds that much there, its fee on top"
 private val ACCOUNT_HOLDS_TOO_LITTLE = Regex("insufficient balance", RegexOption.IGNORE_CASE)
 
 /**
+ * What a withdrawal the account cannot cover says: the most it can take now
+ * when the bridge said (`withdrawableMsat`), else only that it is too much.
+ */
+internal fun withdrawTooMuch(withdrawableMsat: ULong?): String = when {
+    withdrawableMsat == null -> "The account holds too little for this and the hub's fee. Try a little less."
+    withdrawableMsat == 0uL -> "Nothing can be withdrawn now: the account holds too little for the hub's fee."
+    else -> "At most ${msat(withdrawableMsat)} can be withdrawn now, the hub's fee included. Withdraw all takes exactly that."
+}
+
+/**
  * Why a move failed, in words that tell too little money at the bridge's
  * hub (or in the account) from a hub or bridge not reached: what the error
- * says is all the evidence, nothing here asks the hub again.
+ * says is all the evidence, nothing here asks the hub again. A withdrawal
+ * too large says the most the bridge allows, `withdrawableMsat`, if known.
  */
-internal fun moveFailure(move: Move, e: Throwable, hub: String): String {
+internal fun moveFailure(move: Move, e: Throwable, hub: String, withdrawableMsat: ULong? = null): String {
     val at = host(hub)
     val reason = when (e) {
         is LicashException.Invalid -> e.reason
@@ -401,7 +412,7 @@ internal fun moveFailure(move: Move, e: Throwable, hub: String): String {
             "You don't hold that much at $at with the fee on top. " +
                 "Money you hold at another hub is not used here: move it to $at, or try less."
         move == Move.WITHDRAW && reason != null && ACCOUNT_HOLDS_TOO_LITTLE.containsMatchIn(reason) ->
-            "The account holds too little for this and the hub's fee. Try a little less."
+            withdrawTooMuch(withdrawableMsat)
         e is LicashException.Unavailable || (reason != null && hubTrouble(reason) == HUB_UNREACHABLE) ->
             moveUnreachable(hub)
         else -> explain(e)
@@ -449,9 +460,10 @@ private fun MoveSheet(
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var said by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Throwable?>(null) }
     val feel = rememberFeel()
     val amount = msatOf(typed)?.takeIf { it > 0uL }
+    LaunchedEffect(Unit) { if (move == Move.WITHDRAW && withdrawableMsat == null) moved() }
     Sheet(move.title, dismiss = dismiss, dismissable = !busy) {
         Say(moveMeans(move, bridge.hub, balanceMsat))
         OutlinedTextField(
@@ -480,21 +492,21 @@ private fun MoveSheet(
             val asked = amount ?: return@BigButton
             busy = true
             said = null
-            error = null
+            failure = null
             scope.launch {
                 val done = when (move) {
                     Move.TOP_UP -> engine.topUpBridge(bridge.url, asked, null).map { "Topped up: ${msat(it.creditsMsat)}" }
                     Move.WITHDRAW -> engine.withdrawBridge(bridge.url, asked).fold({ withdrawSaid(it) }, { Result.failure<String>(it) })
                 }
                 done.onSuccess { said = it; typed = ""; feel.confirm() }
-                    .onFailure { error = moveFailure(move, it, bridge.hub); feel.reject() }
+                    .onFailure { failure = it; feel.reject() }
                 busy = false
                 moved()
             }
         }
-        Waited(rememberWait(busy, failed = error != null))
+        Waited(rememberWait(busy, failed = failure != null))
         said?.let { Text(it, Modifier.testTag("${move.tag}-said"), style = MaterialTheme.typography.bodyLarge) }
-        error?.let { Problem(it) }
+        failure?.let { Problem(moveFailure(move, it, bridge.hub, withdrawableMsat)) }
     }
 }
 

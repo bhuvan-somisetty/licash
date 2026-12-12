@@ -47,6 +47,20 @@ export const EXPORT_MEANS =
 /** A bridge by the name it gave, else by its host. */
 export const bridgeName = (bridge: Pick<Bridge, "name" | "url">) => bridge.name?.trim() || shortHost(bridge.url);
 
+const ACCOUNT_HOLDS_TOO_LITTLE = /insufficient balance/i;
+
+/**
+ * What a withdrawal the account cannot cover says: the most it can take now
+ * when the bridge said (`withdrawable`), else only that it is too much; null
+ * for any other failure (Bridges.kt `withdrawTooMuch`).
+ */
+export function withdrawTooMuch(message: string, withdrawable: number | null): string | null {
+  if (!ACCOUNT_HOLDS_TOO_LITTLE.test(message)) return null;
+  if (withdrawable === null) return "The account holds too little for this and the hub's fee. Try a little less.";
+  if (withdrawable === 0) return "Nothing can be withdrawn now: the account holds too little for the hub's fee.";
+  return `At most ${msat(withdrawable)} can be withdrawn now, the hub's fee included. Withdraw all takes exactly that.`;
+}
+
 /** What an app may do, in a word or three (Android's `appWords`). */
 export function appWords(app: BridgeApp): string {
   if (app.revoked) return "Revoked";
@@ -312,6 +326,7 @@ export function BridgePage(props: { url: string; gone: () => void }) {
           action="Withdraw"
           testid="bridge-withdraw"
           all={account?.withdrawable_msat ?? null}
+          failureWords={(message) => withdrawTooMuch(message, account?.withdrawable_msat ?? null)}
           run={async (amount) => {
             const state = await core.call<string>("withdraw_bridge", { url: props.url, amount_msat: amount });
             return state === "done" ? "Withdrawn" : state === "pending" ? "Withdrawing" : "The bridge could not pay it";
@@ -422,31 +437,43 @@ function Confirm(props: { title: string; text: string; action: string; close: ()
   );
 }
 
-function AmountAction(props: { action: string; testid: string; run: (amountMsat: number) => Promise<string>; done: () => void; all?: number | null }) {
+function AmountAction(props: {
+  action: string;
+  testid: string;
+  run: (amountMsat: number) => Promise<string>;
+  done: () => void;
+  all?: number | null;
+  failureWords?: (message: string) => string | null;
+}) {
   const [text, setText] = useState("");
   const [said, setSaid] = useState<string | null>(null);
   const { failure, run } = useAction();
   const amount = positiveMsat(text);
+  const unknownLimit = props.failureWords !== undefined && props.all == null;
   return (
     <div class="stack">
       <Field label={`${props.action}: amount, sat`}>
-        <input inputMode="decimal" value={text} onInput={(e) => (setText(e.currentTarget.value), setSaid(null))} data-testid={`${props.testid}-amount`} />
+        <input
+          inputMode="decimal"
+          value={text}
+          onInput={(e) => (setText(e.currentTarget.value), setSaid(null))}
+          onFocus={() => unknownLimit && props.done()}
+          data-testid={`${props.testid}-amount`}
+        />
       </Field>
       {props.all != null && props.all > 0 ? (
         <Button label={`${props.action} all`} kind="text" onClick={() => (setText(satsText(props.all!)), setSaid(null))} testid={`${props.testid}-all`} />
       ) : null}
       {said ? <p class="hint">{said}</p> : null}
-      {failure ? <Problem title={`Couldn't ${props.action.toLowerCase()}`} failure={failure} /> : null}
+      {failure ? <Problem title={`Couldn't ${props.action.toLowerCase()}`} failure={props.failureWords?.(failure.message) ?? failure} /> : null}
       <Button
         label={props.action}
         kind="quiet"
         disabled={amount === null}
         onClick={async () => {
           const answer = await run(() => props.run(amount!));
-          if (answer !== undefined) {
-            setSaid(answer);
-            props.done();
-          }
+          if (answer !== undefined) setSaid(answer);
+          if (answer !== undefined || unknownLimit) props.done();
         }}
         testid={props.testid}
       />

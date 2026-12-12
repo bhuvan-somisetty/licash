@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
-import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, zapKeyWords } from "../src/settings-apps";
+import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torSwitch, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
@@ -146,5 +146,20 @@ describe("the tour", () => {
     expect(SLIDES.some((s) => /token|vault/i.test(`${s.title} ${s.line}`))).toBe(false);
     expect(SLIDES.some((s) => s.line.includes("only its promise"))).toBe(false);
     expect(SLIDES[3]!.line).toBe("Real bitcoin is locked for you alone. If the hub fails, you take your balance back onchain.");
+  });
+});
+
+describe("a withdrawal the account cannot cover", () => {
+  const refused = "bridge https://b.example refused: insufficient balance: 21000 msat asked, fee included";
+
+  test("says the most the bridge allows when it said, as Android does", () => {
+    expect(withdrawTooMuch(refused, 19_000)).toStartWith("At most 19 sat can be withdrawn now");
+    expect(withdrawTooMuch(refused, 19_000)).not.toContain("Try a little less");
+    expect(withdrawTooMuch(refused, 0)).toStartWith("Nothing can be withdrawn now");
+    expect(withdrawTooMuch(refused, null)).toContain("Try a little less");
+  });
+
+  test("leaves any other failure as it is", () => {
+    expect(withdrawTooMuch("error sending request: timed out", 19_000)).toBeNull();
   });
 });

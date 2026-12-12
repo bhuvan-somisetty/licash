@@ -141,6 +141,16 @@ class BridgesTest {
     }
 
     @Test
+    fun a_withdrawal_too_large_says_the_most_the_bridge_allows_when_it_said() {
+        val refused = LicashException.Invalid("bridge https://b.example refused: insufficient balance: 21000 msat asked, fee included")
+        val said = moveFailure(Move.WITHDRAW, refused, hub, 19_000uL)
+        assertTrue(said.startsWith("At most 19 sat can be withdrawn now"))
+        assertFalse(said.contains("Try a little less"))
+        assertTrue(moveFailure(Move.WITHDRAW, refused, hub, 0uL).startsWith("Nothing can be withdrawn now"))
+        assertEquals(withdrawTooMuch(null), moveFailure(Move.WITHDRAW, refused, hub, null))
+    }
+
+    @Test
     fun a_move_that_did_not_reach_the_bridge_or_hub_says_to_check_the_balance() {
         val said = moveUnreachable(hub)
         assertTrue(said.contains("hub.example"))
