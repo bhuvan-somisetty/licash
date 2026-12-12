@@ -25,7 +25,7 @@ use licash_wallet::Transport;
 
 use super::stats::Held;
 #[cfg(feature = "native")]
-use super::Wallet;
+use super::{deep, Wallet};
 use crate::history::issued_receipts;
 #[cfg(feature = "native")]
 use crate::{chain::Chain, ChainSource, Details};
@@ -294,8 +294,10 @@ impl Wallet {
         // What the checkpoints of the locks paying her are checked against,
         // before their preimages are revealed.
         holder::activation::see_chain(&self.wallet, chain.clone());
-        let all = holder::resume(&self.wallet, &chain, self.wallet.path());
-        let all = self.runtime.block_on(all);
+        let all = deep(|| {
+            let all = holder::resume(&self.wallet, &chain, self.wallet.path());
+            self.runtime.block_on(all)
+        });
         // Carried on even if the others could not be: a forced close
         // has deadlines of its own. Its fees paid out of notes first, if
         // its coins pay too little.
@@ -318,8 +320,11 @@ impl Wallet {
         let chain = Chain(chain, self.wallet.network());
         let tip = self.operation(licash_wallet::Blocks::height(&chain));
         self.saw(tip.map_err(|reason| LicashError::Unavailable { reason })?);
-        let opened = holder::open_with(&self.wallet, &chain, self.wallet.path(), hub, ask);
-        let opened = self.operation(opened).map_err(unavailable)?;
+        let opened = deep(|| {
+            let opened = holder::open_with(&self.wallet, &chain, self.wallet.path(), hub, ask);
+            self.operation(opened)
+        });
+        let opened = opened.map_err(unavailable)?;
         // Protecting nothing before its funding is buried.
         let reserve = holder::reserves(self.wallet.path(), std::slice::from_ref(&opened))
             .map_err(failed)?

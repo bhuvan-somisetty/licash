@@ -84,6 +84,29 @@ pub use upgrade::{give_up_notes, upgrade_summary, UpgradeCount, UpgradeHub, Upgr
 #[derive(uniffi::Object)]
 pub struct Tweaks(licash_wallet::SilentTweaks);
 
+const DEEP_STACK: usize = 16 * 1024 * 1024;
+
+/// `run` to its end on a thread with a stack of 16 MiB, the caller
+/// blocked meanwhile. What a contract's driver awaits, in a debug build,
+/// down to a Tor circuit being built, is deeper than the stack a host's
+/// worker thread is given, a megabyte on Android. Its panic is the
+/// caller's. Meant to hold the `block_on` of such a future, which is
+/// built, and not [`Send`], there.
+fn deep<R: Send>(run: impl FnOnce() -> R + Send) -> R {
+    std::thread::scope(|scope| {
+        let spawned = std::thread::Builder::new()
+            .name("licash-deep".into())
+            .stack_size(DEEP_STACK)
+            .spawn_scoped(scope, run);
+        match spawned {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(e) => panic!("no thread for a deep operation: {e}"),
+        }
+    })
+}
+
 /// A wallet, kept in a directory of its own.
 #[derive(uniffi::Object)]
 pub struct Wallet {
@@ -2335,7 +2358,52 @@ mod tests {
     use licash_api::Fee;
     use licash_wallet::{Deposit, DepositState, Msat};
 
-    use super::{before_fee, seen_paid};
+    use super::{before_fee, deep, seen_paid};
+
+    #[inline(never)]
+    fn descend(depth: usize) -> usize {
+        let frame = std::hint::black_box([1u8; 4096]);
+        match depth {
+            0 => 0,
+            _ => descend(depth - 1) + usize::from(frame[depth % 4096]),
+        }
+    }
+
+    #[test]
+    fn a_deep_recursion_runs_where_a_small_stack_would_overflow() {
+        let depth = 2000;
+        let small = std::thread::Builder::new().stack_size(1 << 20);
+        let reached = small
+            .spawn(move || deep(|| descend(depth)))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(reached, depth);
+    }
+
+    #[test]
+    fn a_deep_operation_gives_back_what_a_future_not_send_gave() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let answered = deep(|| {
+            runtime.block_on(async {
+                let kept = std::rc::Rc::new(7);
+                tokio::task::yield_now().await;
+                *kept
+            })
+        });
+        assert_eq!(answered, 7);
+    }
+
+    #[test]
+    fn a_deep_operation_that_panics_panics_the_caller() {
+        let caught = std::panic::catch_unwind(|| deep(|| -> u8 { panic!("deep") }));
+        let payload = caught.unwrap_err();
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"deep"));
+    }
 
     #[test]
     fn ways_become_records_that_read_as_the_wallets_json() {
