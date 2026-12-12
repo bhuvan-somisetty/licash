@@ -5,20 +5,20 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::page::{Better, Tone};
 
-pub const ACCENT: Color = Color::Rgb(247, 147, 26);
-pub const BORDER: Color = Color::Rgb(62, 66, 82);
-pub const FOCUS: Color = Color::Rgb(247, 147, 26);
+pub const ACCENT: Color = Color::Rgb(142, 205, 95);
+pub const BORDER: Color = Color::Rgb(77, 89, 84);
+pub const FOCUS: Color = ACCENT;
 pub const GOOD: Color = Color::Rgb(74, 222, 128);
 pub const WARN: Color = Color::Rgb(250, 204, 21);
 pub const BAD: Color = Color::Rgb(248, 113, 113);
-pub const MUTED: Color = Color::Rgb(124, 128, 146);
+pub const MUTED: Color = Color::Rgb(148, 157, 151);
 
 pub const DIM: Style = Style::new().fg(MUTED);
 pub const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
 /// Labels' colors, in the order they first appeared.
 const SERIES: [Color; 8] = [
-    Color::Rgb(247, 147, 26),
+    ACCENT,
     Color::Rgb(56, 189, 193),
     Color::Rgb(167, 139, 250),
     Color::Rgb(96, 165, 250),

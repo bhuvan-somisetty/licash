@@ -13,6 +13,7 @@
 
 mod app;
 mod chart;
+mod detail;
 mod format;
 mod page;
 mod probe;

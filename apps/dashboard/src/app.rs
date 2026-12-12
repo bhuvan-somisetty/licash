@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::detail::Detail;
 use crate::render;
 use crate::view::{PanelView, View};
 use crate::{Range, Report};
@@ -22,6 +23,8 @@ pub struct Ui {
     /// Rows scrolled past, per page and list.
     pub scroll: HashMap<(usize, usize), usize>,
     pub help: bool,
+    /// A row opened in full, as it was when opened.
+    pub detail: Option<Detail>,
 }
 
 /// How the last read went.
@@ -60,6 +63,21 @@ impl Ui {
             self.help = false;
             return Action::Nothing;
         }
+        if let Some(detail) = self.detail.as_mut() {
+            match key.code {
+                KeyCode::Char('q') => return Action::Quit,
+                KeyCode::Esc | KeyCode::Enter => self.detail = None,
+                KeyCode::Char('r') => return Action::Refresh,
+                KeyCode::Down | KeyCode::Char('j') => detail.scroll(1),
+                KeyCode::Up | KeyCode::Char('k') => detail.scroll(-1),
+                KeyCode::PageDown | KeyCode::Char(' ') => detail.scroll_page(true),
+                KeyCode::PageUp => detail.scroll_page(false),
+                KeyCode::Home | KeyCode::Char('g') => detail.scroll(isize::MIN / 2),
+                KeyCode::End | KeyCode::Char('G') => detail.scroll(isize::MAX / 2),
+                _ => {}
+            }
+            return Action::Nothing;
+        }
         let step = |ui: &mut Ui, by: isize| {
             let rows = lists.get(ui.focus).copied().unwrap_or(0);
             let at = ui.scroll.entry((ui.page, ui.focus)).or_default();
@@ -69,6 +87,9 @@ impl Ui {
             KeyCode::Char('q') | KeyCode::Esc => return Action::Quit,
             KeyCode::Char('r') => return Action::Refresh,
             KeyCode::Char('?') => self.help = true,
+            KeyCode::Enter => {
+                self.detail = Detail::open(view, self.page, self.focus, self.offset(self.focus));
+            }
             KeyCode::Right | KeyCode::Char('l') => self.go((self.page + 1) % pages),
             KeyCode::Left | KeyCode::Char('h') => self.go((self.page + pages - 1) % pages),
             KeyCode::Char(c @ '1'..='9') => {

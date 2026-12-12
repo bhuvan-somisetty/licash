@@ -563,6 +563,36 @@ fn the_header_drops_its_subtitle_whole_when_narrow() {
 }
 
 #[test]
+fn narrow_overviews_keep_the_four_figures_and_signal_hidden_checks() {
+    let mut report = report();
+    let cards = ["Settled", "Gross fees", "In progress", "Loss events"].map(|name| {
+        Card::new(
+            name,
+            Value::now(Some(1234), Unit::Sat, "", Tone::Normal),
+            Better::Neither,
+        )
+    });
+    let mut checks = vec![Check::new("Chain", Tone::Good, "current"); 10];
+    checks.push(Check::new("Swaps", Tone::Bad, "claim due"));
+    report.pages[0].rows = vec![
+        vec![Panel::Cards(cards.into())],
+        vec![Panel::Health(checks)],
+    ];
+    let out = screen_of(&report, &Ui::new(Range::Day), 40, 16);
+    assert_eq!(out.matches("1,234 sat").count(), 4, "{out}");
+    for text in [
+        "Settled",
+        "Gross fees",
+        "In progress",
+        "Loss events",
+        "claim due",
+        "more · Health",
+    ] {
+        assert!(out.contains(text), "{text} missing\n{out}");
+    }
+}
+
+#[test]
 fn small_terminals_still_draw() {
     for (w, h) in [(40, 12), (80, 24), (20, 6)] {
         screen(&Ui::new(Range::Day), w, h);

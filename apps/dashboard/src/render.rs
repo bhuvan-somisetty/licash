@@ -21,7 +21,7 @@ const CARD_HEIGHT: u16 = 5;
 pub fn draw(f: &mut Frame, view: &View, ui: &Ui, status: &Status) {
     let [head, tabs, body, foot] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(2),
+        Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
@@ -45,7 +45,10 @@ pub fn draw(f: &mut Frame, view: &View, ui: &Ui, status: &Status) {
             }
         }
     }
-    footer(f, foot, status);
+    footer(f, foot, status, ui.detail.is_some());
+    if ui.detail.is_some() {
+        crate::detail::draw(f, body, ui);
+    }
     if ui.help {
         help(f, body, status);
     }
@@ -152,8 +155,12 @@ fn tab_line(view: &View, ui: &Ui, width: u16) -> Paragraph<'static> {
     Paragraph::new(vec![Line::from(spans), Line::default()])
 }
 
-fn footer(f: &mut Frame, area: Rect, status: &Status) {
-    let keys = if status.error.is_none() && area.width >= 48 {
+fn footer(f: &mut Frame, area: Rect, status: &Status, detail: bool) {
+    let keys = if detail && area.width >= 40 {
+        " ↑↓ scroll  Esc back  q quit "
+    } else if status.error.is_none() && area.width >= 73 {
+        " ←→ page  [ ] range  Tab list  ↑↓ row  Enter details  ? help  q quit "
+    } else if status.error.is_none() && area.width >= 48 {
         " ←→ page  [ ] range  ↑↓ scroll  ? help  q quit "
     } else if area.width >= 15 {
         " ? help  q quit "
@@ -206,9 +213,27 @@ fn draw_panel(
 ) {
     match panel {
         PanelView::Cards { cards } => {
-            let areas = Layout::horizontal(cards.iter().map(|_| Constraint::Fill(1))).split(area);
-            for (card, area) in cards.iter().zip(areas.iter()) {
-                draw_card(f, *area, card, view);
+            if cards.len() > 1 && area.width as usize / cards.len() < 17 {
+                for (i, card) in cards.iter().take(area.height as usize).enumerate() {
+                    let width = area.width.saturating_sub(2);
+                    let value = value_text(card.value, card.reads, width / 2);
+                    let space = usize::from(width).saturating_sub(value.len() + 1);
+                    let rect = Rect::new(area.x + 1, area.y + i as u16, width, 1);
+                    f.render_widget(
+                        Paragraph::new(Line::styled(format::fit(&card.title, space), DIM)),
+                        rect,
+                    );
+                    f.render_widget(
+                        Paragraph::new(Line::styled(value, BOLD).right_aligned()),
+                        rect,
+                    );
+                }
+            } else {
+                let areas =
+                    Layout::horizontal(cards.iter().map(|_| Constraint::Fill(1))).split(area);
+                for (card, area) in cards.iter().zip(areas.iter()) {
+                    draw_card(f, *area, card, view);
+                }
             }
         }
         PanelView::Chart(c) => {
@@ -249,12 +274,28 @@ fn health(f: &mut Frame, area: Rect, checks: &[Check]) {
         _ => 2,
     });
     let mut lines = Vec::new();
-    for c in sorted {
+    let height = block.inner(area).height as usize;
+    for (index, c) in sorted.into_iter().enumerate() {
         let detail = match c.tone {
             Tone::Warn | Tone::Bad => style::tone(c.tone),
             _ => DIM,
         };
         let parts = format::wrap(&c.detail, width.saturating_sub(indent).max(12));
+        let more = index + 1 < checks.len();
+        if lines.len() + parts.len() + usize::from(more) > height && height > 0 {
+            if lines.is_empty() && height > 1 {
+                lines.push(Line::styled(
+                    format::fit(
+                        &format!("{} {}  {}", style::glyph(c.tone), c.name, c.detail),
+                        width,
+                    ),
+                    style::tone(c.tone),
+                ));
+            }
+            let remaining = checks.len() - index;
+            lines.push(Line::styled(format!("+{remaining} more · Health"), DIM));
+            break;
+        }
         for (i, part) in parts.into_iter().enumerate() {
             lines.push(match i {
                 0 => Line::from(vec![
@@ -428,6 +469,7 @@ fn number(n: &Number, color: usize, width: usize) -> Line<'static> {
 }
 
 fn breakdown(f: &mut Frame, area: Rect, b: &BreakdownView, focused: bool, offset: usize) {
+    let offset = offset.min(b.rows.len().saturating_sub(1));
     let title = format!("{} · {}", b.title, b.rows.len());
     let header = Row::new(
         std::iter::once(Cell::from(""))
@@ -470,7 +512,7 @@ fn breakdown(f: &mut Frame, area: Rect, b: &BreakdownView, focused: bool, offset
                 Line::styled(format!(" {}/{} ", offset + 1, b.rows.len()), DIM).right_aligned(),
             );
         }
-        let rows = b.rows.iter().skip(offset).map(|row| {
+        let rows = b.rows.iter().skip(offset).enumerate().map(|(i, row)| {
             let fields = b
                 .columns
                 .iter()
@@ -491,12 +533,15 @@ fn breakdown(f: &mut Frame, area: Rect, b: &BreakdownView, focused: bool, offset
                 })
                 .collect::<Vec<_>>()
                 .join(" · ");
-            (Style::new(), format!("{} · {fields}", row.label))
+            (
+                selection(focused && i == 0),
+                format!("{} · {fields}", row.label),
+            )
         });
         stacked(f, area, block, rows);
         return;
     }
-    let rows = b.rows.iter().skip(offset).map(|row| {
+    let rows = b.rows.iter().skip(offset).enumerate().map(|(i, row)| {
         let label = Line::from(vec![
             Span::styled("■ ", Style::new().fg(style::color(row.color))),
             Span::raw(row.label.clone()),
@@ -510,6 +555,7 @@ fn breakdown(f: &mut Frame, area: Rect, b: &BreakdownView, focused: bool, offset
                 )
                 .collect::<Vec<_>>(),
         )
+        .style(selection(focused && i == 0))
     });
     let widths = std::iter::once(Constraint::Length(labels))
         .chain(b.columns.iter().map(|_| Constraint::Fill(1)));
@@ -541,7 +587,17 @@ fn breakdown(f: &mut Frame, area: Rect, b: &BreakdownView, focused: bool, offset
     );
 }
 
+fn selection(selected: bool) -> Style {
+    if selected {
+        BOLD.bg(ratatui::style::Color::Rgb(32, 57, 47))
+            .fg(ratatui::style::Color::White)
+    } else {
+        Style::new()
+    }
+}
+
 fn table(f: &mut Frame, area: Rect, t: &TableView, view: &View, focused: bool, offset: usize) {
+    let offset = offset.min(t.rows.len().saturating_sub(1));
     let title = format!("{} · {}", t.title, t.rows.len());
     let mut block = block(&title, focused, area.width);
     if t.hidden > 0 {
@@ -568,7 +624,12 @@ fn table(f: &mut Frame, area: Rect, t: &TableView, view: &View, focused: bool, o
         );
         return;
     }
-    let numeric = |c: &Value| matches!(c, Value::Sat(_) | Value::Int(_) | Value::Blocks(_));
+    let numeric = |c: &Value| {
+        matches!(
+            c,
+            Value::Sat(_) | Value::Msat(_) | Value::Int(_) | Value::Blocks(_)
+        )
+    };
     // Each column as wide as its widest text, the last taking the rest.
     let mut widths: Vec<usize> = t.columns.iter().map(|c| c.chars().count()).collect();
     let texts: Vec<Vec<String>> = t
@@ -601,17 +662,26 @@ fn table(f: &mut Frame, area: Rect, t: &TableView, view: &View, focused: bool, o
         widths.last().copied().unwrap_or(0).min(12)
     };
     if last < minimum_last || others + 4 > area.width as usize {
-        let rows = t.rows.iter().zip(&texts).skip(offset).map(|(row, texts)| {
-            let fields = t
-                .columns
+        let rows =
+            t.rows
                 .iter()
-                .zip(texts)
-                .filter(|(_, value)| !value.is_empty())
-                .map(|(label, value)| format!("{label} {value}"))
-                .collect::<Vec<_>>()
-                .join(" · ");
-            (style::tone(row.tone), fields)
-        });
+                .zip(&texts)
+                .skip(offset)
+                .enumerate()
+                .map(|(index, (row, texts))| {
+                    let fields = t
+                        .columns
+                        .iter()
+                        .zip(texts)
+                        .filter(|(_, value)| !value.is_empty())
+                        .map(|(label, value)| format!("{label} {value}"))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    (
+                        selection(focused && index == 0).patch(style::tone(row.tone)),
+                        fields,
+                    )
+                });
         stacked(f, area, block, rows);
         return;
     }
@@ -641,32 +711,40 @@ fn table(f: &mut Frame, area: Rect, t: &TableView, view: &View, focused: bool, o
     .style(DIM);
     // The last column takes what the others leave: its text wrapped
     // there rather than cut, up to three lines a row.
-    let rows = t.rows.iter().zip(&texts).skip(offset).map(|(row, texts)| {
-        let mut height = 1;
-        let cells: Vec<Cell> = texts
-            .iter()
-            .zip(&row.cells)
-            .enumerate()
-            .map(|(i, (text, cell))| {
-                if numeric(cell) {
-                    return Cell::from(Line::raw(text.clone()).right_aligned());
-                }
-                if i == columns && last >= 12 && text.chars().count() > last {
-                    let mut lines = format::wrap(text, last);
-                    if lines.len() > 3 {
-                        lines.truncate(3);
-                        lines[2].push('…');
+    let rows = t
+        .rows
+        .iter()
+        .zip(&texts)
+        .skip(offset)
+        .enumerate()
+        .map(|(index, (row, texts))| {
+            let mut height = 1;
+            let cells: Vec<Cell> = texts
+                .iter()
+                .zip(&row.cells)
+                .enumerate()
+                .map(|(i, (text, cell))| {
+                    if numeric(cell) {
+                        return Cell::from(Line::raw(text.clone()).right_aligned());
                     }
-                    height = lines.len() as u16;
-                    return Cell::from(Text::from(
-                        lines.into_iter().map(Line::raw).collect::<Vec<_>>(),
-                    ));
-                }
-                Cell::from(Line::raw(text.clone()))
-            })
-            .collect();
-        Row::new(cells).height(height).style(style::tone(row.tone))
-    });
+                    if i == columns && last >= 12 && text.chars().count() > last {
+                        let mut lines = format::wrap(text, last);
+                        if lines.len() > 3 {
+                            lines.truncate(3);
+                            lines[2].push('…');
+                        }
+                        height = lines.len() as u16;
+                        return Cell::from(Text::from(
+                            lines.into_iter().map(Line::raw).collect::<Vec<_>>(),
+                        ));
+                    }
+                    Cell::from(Line::raw(text.clone()))
+                })
+                .collect();
+            Row::new(cells)
+                .height(height)
+                .style(selection(focused && index == 0).patch(style::tone(row.tone)))
+        });
     f.render_widget(
         Table::new(rows, constraints)
             .header(header)
@@ -721,7 +799,8 @@ fn help(f: &mut Frame, area: Rect, status: &Status) {
         key("← → h l 1-9", "switch page"),
         key("[ ] - +", "shorter or longer range"),
         key("tab ⇧tab", "move between lists"),
-        key("↑ ↓ j k", "scroll the list"),
+        key("↑ ↓ j k", "select a record"),
+        key("Enter", "inspect the highlighted record, Esc to return"),
         key("pgup pgdn", "scroll faster, g G to the ends"),
         key("r", "read the records now"),
         key("q esc", "quit"),
