@@ -94,33 +94,33 @@ given with `--hub` or `--provider`.
 Each network has one page, `/<network>`, for holders, providers and hubs
 alike. Its sections, in order:
 
-- **What you can do**: a card for each way value moves, each direction
-  apart: pay in Licash, move to another hub, receive and pay onchain,
-  receive and pay over Lightning, receive while offline (donations), and
-  protect your notes with a contract. Each says the cheapest fee for the
-  amount chosen, of the services answering now, the largest move they say
-  they can make now, how many offer it, and small lines of both over the
-  range. An amount outside every service's limits says from or up to what
-  amount the way is offered instead of a fee. *Details* lists each
-  service's fee and limits, and charts them. With two hubs or more, a grid
-  gives the cheapest move from each hub into each other.
+- **Network overview**: how recently a probe ran, how many hubs and
+  providers answered recently, how many ways take the selected amount
+  and how many payment tests finished in the range.
+- **What you can do**: compare advertised fees for sending, receiving
+  and opening a contract. Expand a row for individual offers, limits
+  and price history. Contract estimates use the smallest offered cap
+  that covers the amount, with the hub funding the cap for a year or
+  the nearest term it offers. The wallet's actual quote can differ.
+  The hub grid compares transfers in each direction.
+- **Real payment tests**: what the observatory's wallet tried, independently
+  of the amount selector. Only finished attempts count toward the success
+  rate. Fewer than five are marked as a small sample or shown individually.
+  Time and cost are medians of successful tests, not service promises.
+  Recent tests show individual amounts and failures.
 - **Liquidity**: a chart over the range of what can move into hubs (the
   most providers offer to move into each), out onchain, out to Lightning,
   and what hubs lend to a contract's opening; then each hub's, with *Full* when it
   takes no opening. Liquidity is what services advertise, not a
-  reservation.
-- **Hubs** and **Swap providers**: a card for each, with its state, a strip
-  of its probes (green all answered, amber some, red none), uptime, its fee
-  for each way it offers at the amount, and the most a provider offers to
-  move into each hub (its advertised limit, not what it holds).
-- **Measured moves**: how the observatory's own moves went, by kind, and
-  folded, its budget and its latest moves.
-- **Reliability**: each service's probes, uptime and median round trip, and
-  where a probe's time goes (Tor's setup, the round trip, the service's
-  work).
+  reservation. Contract funding sums individual hubs' limits; a single
+  contract cannot combine them.
+- **Hubs** and **Swap providers**: sortable comparisons of availability,
+  uptime, median round trip, fees and terms. A probe strip shows the
+  history (green all answered, amber some, red none, gray not measured).
+- **Reliability**: where a probe's time goes, and measurement methodology.
 
-Fees are shown for 10,000, 100,000 or 1,000,000 sat
-(`?amount=10000|100000|1000000`), and charts cover 24 hours, 7 days or 30
+Use a preset (`?amount=10000|100000|1000000`) or a custom number of
+whole sats (`?sat=250000`). Charts cover 24 hours, 7 days or 30
 days (`?range=24h|7d|30d`). The fees of the past are those of the terms
 then, priced for the amount chosen now. A chart's gap is a time nothing
 was measured: no history is made up for before the observatory kept it.
@@ -139,8 +139,9 @@ and the moves that used it. `/<network>/hubs`, `/providers` and `/moves`,
 pages of before, lead to their sections.
 
 Pages refresh every two minutes and read whole without script. The site's
-one script, `/assets/app.js`, served by the observatory itself, shows what
-a chart holds under the pointer; nothing is loaded from elsewhere.
+one script, `/assets/app.js`, adds column sorting and chart inspection
+by pointer, touch or keyboard, with toggles for each series.
+Nothing is loaded from elsewhere.
 
 Uptime is the share of probes that answered.
 
@@ -260,15 +261,16 @@ and terms:
 - `offers`: each way each service offers by its latest terms, answering or
   not: its price, least and most amount, and the liquidity behind it.
 - `market`: the ways for `amount` (10,000 sat if not one of the three
-  shown): each with every service's quote and 48 points over the range
+  presets). An optional `sat` integer from 1 to 2,100,000,000,000,000
+  overrides the preset. Each way has every service's quote and 48 points over the range
   (`fee`, the cheapest; `most`, the largest move; `offered`, by how many;
   none where nothing was measured); `pairs`, each hub into each other that
   some provider moves between (a pair absent has none); and `pools`, the liquidity of each kind now and over the range, in all and
   at each hub.
 - `fees`: each way's fees on 10,000 sat, of the services answering.
 
-An answer is made once while its view is shown (20 seconds), then the same
-for all who ask. Announced names are read up to 64 characters.
+The underlying view is cached for 20 seconds. Only the three preset
+amounts cache rendered responses. Announced names are read up to 64 characters.
 
 `GET /health` answers `ok`.
 

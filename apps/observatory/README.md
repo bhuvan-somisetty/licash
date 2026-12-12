@@ -4,8 +4,9 @@
 signet, mutinynet or regtest) and shows what it sees on one web page: what
 you can move each way (Licash, onchain, Lightning, between hubs, contract
 protection), for what fee at the amount you pick, with what liquidity, and
-how fees and liquidity went over time; then each hub and swap provider,
-measured moves, and uptime and latency. It finds services on Nostr and
+how fees and liquidity went over time. Compare advertised terms with
+actual payment tests, and sort hubs and providers by fee, uptime or
+latency. It finds services on Nostr and
 asks them directly, over Tor (its own client, or a Tor daemon's SOCKS port
 with `--proxy socks5h://127.0.0.1:9050`), so every service is measured the
 same way.
