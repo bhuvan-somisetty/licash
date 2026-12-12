@@ -125,7 +125,7 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
         scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, text))) }
     }
     Group("Rules") {
-        Line("Withdraw past", sat(cold.threshold))
+        Line("Withdraw above", sat(cold.threshold))
         Divider()
         Line("Keep", sat(cold.keep))
         Divider()

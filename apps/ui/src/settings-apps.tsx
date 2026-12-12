@@ -733,7 +733,7 @@ export function Cold() {
         {cold.pending ? <Line label="Withdrawal" value="Under way" testid="cold-pending" /> : null}
       </Group>
       <Group title="Rules">
-        <Line label="Withdraw past" value={sat(cold.threshold)} />
+        <Line label="Withdraw above" value={sat(cold.threshold)} />
         <Line label="Keep" value={sat(cold.keep)} />
         <Line label="Most in fees" value={`${cold.max_fee_percent}%`} />
         <div class="stack">
@@ -783,7 +783,7 @@ function ColdSetup(props: { before: ColdStorage | null; done: () => void }) {
               </select>
             </Field>
           ) : null}
-          <Field label="Withdraw past (sat)" hint="When your balance exceeds this"><input inputMode="numeric" value={threshold} onInput={(e) => setThreshold(e.currentTarget.value)} data-testid="cold-threshold" /></Field>
+          <Field label="Withdraw above (sat)" hint="Based on your available Licash balance"><input inputMode="numeric" value={threshold} onInput={(e) => setThreshold(e.currentTarget.value)} data-testid="cold-threshold" /></Field>
           <Field label="Keep (sat)" hint="Left in Licash after a withdrawal, at most the threshold"><input inputMode="numeric" value={keep} onInput={(e) => setKeep(e.currentTarget.value)} data-testid="cold-keep" /></Field>
           <Field label="Most in fees (%)" hint="Of each withdrawal; skipped while it costs more"><input inputMode="decimal" value={percent} onInput={(e) => setPercent(e.currentTarget.value)} data-testid="cold-fee" /></Field>
           <Field label="Wallet birthday (block, optional)" hint="Where to start counting its coins; empty for now"><input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} data-testid="cold-birthday" /></Field>
