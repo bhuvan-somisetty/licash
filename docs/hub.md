@@ -130,20 +130,24 @@ connection all share, its run, its commit and its wait for another's
 commit (`waited_us`, `ran_us`, `committed_us`, `settled_us`), and the
 writes of the batch it committed, if it did (`batch`).
 
-`dashboard` draws the hub's dashboard in the terminal: payments by kind
-(transfers and locks), their failures by
-reason and those under way, the fees earned, the notes outstanding and the
-collateral of the contracts that protect them, the value issued in public,
-the fees counted and paid out, and the excess if any,
-health checks, among them whether the hub at `--url` answers `/health`,
-and below the overview its recent events, newest first: each transfer,
-lock, payment and contract as it moved, and the hub's
-alerts. It reads the files in `<data>` only, beside the running hub or
+`dashboard` opens on activity, fees, notes outstanding and contracts.
+Activity counts transfers, paid locks, refunds and double spends. A private
+amount is unknown, not zero. Revenue keeps ledger fees separate from prices
+agreed when signing contracts, which may never be collected. Ledger compares
+public issuance with fees and payouts. Contracts shows caps, collateral,
+opening stages and time to expiry. Signed, unexpired contracts are an
+estimate: signing does not prove that the funding confirmed. Adding caps
+cannot tell how much of the private balances they protect. Health includes
+the service at `--url`, its chain scan, alerts and the payout watch.
+
+It reads the files in `<data>` only, beside the running hub or
 without it, and never writes or migrates them. History comes from the
 records themselves, over a range of 24 hours to all of it (30 days at
 first, or `--range`) against the range before; what no record dates, such
 as the collateral, is as it stands now. Arrows or digits turn the pages,
-`[` and `]` the range; `--json` prints the range's view once instead.
+`[` and `]` the range. Tab chooses a list, up and down select a record,
+Enter opens its snapshot and Esc returns. `--json` retains the previous
+page layout for scripts: its volume totals include only visible amounts.
 Transaction fees include their share of the processed input, while contract
 prices are relative to their cap. A read failure keeps the last good data
 and the help/quit keys; `?` shows the error detail.

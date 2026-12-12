@@ -1997,7 +1997,14 @@ fn show(
     });
     let probe = licash_dashboard::Probe::new(&url, licash_hub_service::HEALTH)?;
     let data = data.to_owned();
-    args.run(move || dashboard::report(&data, Some(&probe)))
+    let json = args.json;
+    args.run(move || {
+        if json {
+            dashboard::report(&data, Some(&probe))
+        } else {
+            dashboard::terminal_report(&data, Some(&probe), network.name())
+        }
+    })
 }
 
 fn status(db: &Path, json: bool, details: bool) -> anyhow::Result<()> {

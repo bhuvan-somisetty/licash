@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use licash::amount::Msat;
-use licash_contracts::hub::Summary;
+use licash_contracts::hub::{HubPhase, Summary};
 use licash_dashboard::{
     grouped, Better, Card, Cell, Check, Column, Measure, Page, Panel, Ref, Report, Row, Table,
     Tone, Unit, Value,
@@ -12,8 +12,8 @@ use licash_dashboard::{
 use licash_hub::{Notice, Settled};
 
 use super::{
-    flows, levels, msat, of_sat, Records, CONTRACT, COUNTED, ISSUED, LOCK, PAID_OUT, RECENT,
-    TRANSFER,
+    flows, levels, msat, of_sat, operator_flows, Records, CONTRACT, COUNTED, DOUBLE_SPEND, ISSUED,
+    LOCK, PAID, PAID_OUT, RECENT, REFUNDED, TRANSFER,
 };
 
 const DAY: i64 = 86_400;
@@ -88,7 +88,7 @@ pub(super) fn report(r: &Records, now: i64, service: Check, data: &Path) -> Repo
     // Where its records are; how far it follows the chain is its health's.
     let subtitle = data.display().to_string();
     let pages = vec![
-        overview(&state, checks.clone(), recent(r)),
+        overview(&state, checks.clone(), recent(r, false)),
         payments(r, &state, failures),
         fees(),
         reserves(&state),
@@ -202,33 +202,46 @@ fn fees() -> Page {
     )
 }
 
+fn notes(state: &Now) -> Card {
+    Card::new(
+        "Notes",
+        Value::now(
+            Some(state.notes as i64),
+            Unit::Count,
+            "issued and not retired",
+            Tone::Normal,
+        ),
+        Better::Neither,
+    )
+}
+
+/// What left the ledger beyond all it issued. For `operator`, none is not
+/// called good: private spends cannot show value made outside the ledger.
+fn excess(state: &Now, operator: bool) -> Card {
+    let (tone, detail) = match (state.excess > 0, operator) {
+        (true, _) => (Tone::Bad, "left beyond all issued"),
+        (false, false) => (Tone::Good, "left beyond all issued"),
+        (false, true) => (Tone::Normal, "none seen beyond all issued"),
+    };
+    Card::new(
+        "Excess",
+        Value::now(Some(state.excess), Unit::Msat, detail, tone),
+        Better::Down,
+    )
+}
+
 fn reserves(state: &Now) -> Page {
     let moved = |title: &str, kind: &str| total(title, Ref::sum("moved").of(kind), Better::Neither);
-    let excess = state.excess;
-    let tone = if excess > 0 { Tone::Bad } else { Tone::Good };
     Page::new(
         "Reserves",
         vec![
             vec![Panel::Cards(vec![
                 total("Outstanding", Ref::level("ecash"), Better::Neither),
-                Card::new(
-                    "Notes",
-                    Value::now(
-                        Some(state.notes as i64),
-                        Unit::Count,
-                        "issued and not retired",
-                        Tone::Normal,
-                    ),
-                    Better::Neither,
-                ),
+                notes(state),
                 moved("Issued in public", ISSUED),
                 moved("Fees counted", COUNTED),
                 moved("Paid out", PAID_OUT),
-                Card::new(
-                    "Excess",
-                    Value::now(Some(excess), Unit::Msat, "left beyond all issued", tone),
-                    Better::Down,
-                ),
+                excess(state, false),
                 collateral(state),
                 protected(state),
             ])],
@@ -274,7 +287,7 @@ fn payments(r: &Records, state: &Now, failures: Table) -> Page {
                 ),
             ],
             vec![
-                Panel::Table(under_way(r, state)),
+                Panel::Table(under_way(r, state, false)),
                 Panel::breakdown(
                     "Failures by reason",
                     "failures",
@@ -290,8 +303,13 @@ fn payments(r: &Records, state: &Now, failures: Table) -> Page {
     )
 }
 
+/// The cell of an amount the hub does not know: private to its holders.
+fn private() -> Cell {
+    Cell::Text("private".into())
+}
+
 /// The locks under way, the soonest to expire first.
-fn under_way(r: &Records, state: &Now) -> Table {
+fn under_way(r: &Records, state: &Now, operator: bool) -> Table {
     let mut rows: Vec<(i64, Row)> = Vec::new();
     for lock in r.locks.iter().filter(|l| l.settled_at.is_none()) {
         let left = state.tip.map(|tip| i64::from(lock.expiry) - tip);
@@ -307,9 +325,19 @@ fn under_way(r: &Records, state: &Now) -> Table {
                 vec![
                     Cell::Time(lock.created_at as i64),
                     Cell::Text(LOCK.into()),
-                    lock.amount.map_or(Cell::Empty, |a| Cell::Msat(msat(a))),
+                    lock.amount.map_or_else(
+                        || if operator { private() } else { Cell::Empty },
+                        |a| Cell::Msat(msat(a)),
+                    ),
                     left.map_or(Cell::Empty, Cell::Blocks),
-                    Cell::Text("awaiting its preimage".into()),
+                    Cell::Text(
+                        if operator {
+                            "awaiting settlement"
+                        } else {
+                            "awaiting its preimage"
+                        }
+                        .into(),
+                    ),
                 ],
             ),
         ));
@@ -385,24 +413,30 @@ fn contracts(r: &Records, state: &Now) -> Page {
                     Better::Down,
                 ),
             ])],
-            vec![Panel::Table(openings(r, state))],
+            vec![Panel::Table(openings(r, state, false))],
         ],
     )
 }
 
-fn openings(r: &Records, state: &Now) -> Table {
+/// The contracts opened, newest first; for `operator`, those closing
+/// soonest first, then those under way, then those that closed.
+fn openings(r: &Records, state: &Now, operator: bool) -> Table {
     let live: HashSet<[u8; 32]> = state.live.iter().map(|o| o.id).collect();
-    let mut rows: Vec<Row> = Vec::new();
+    let mut rows: Vec<((u8, i64), Row)> = Vec::new();
     for o in r.openings.iter().rev().filter(|o| !o.abandoned) {
         let left = match (&o.terms, state.tip) {
             (Some(t), Some(tip)) => Some(i64::from(t.close) - tip),
             _ => None,
         };
-        let (what, tone) = match (live.contains(&o.id), o.signed) {
-            (true, _) if left.is_some_and(|l| l <= CLOSING) => ("live, closing", Tone::Warn),
-            (true, _) => ("live", Tone::Good),
-            (false, true) => ("closed", Tone::Muted),
-            (false, false) => ("under way", Tone::Normal),
+        let closing = left.is_some_and(|l| l <= CLOSING);
+        let (what, tone, rank) = match (live.contains(&o.id), o.signed, operator) {
+            (true, _, false) if closing => ("live, closing", Tone::Warn, 0),
+            (true, _, false) => ("live", Tone::Good, 0),
+            (true, _, true) if closing => ("signed, closes soon", Tone::Warn, 0),
+            (true, _, true) => ("signed, unexpired", Tone::Normal, 0),
+            (false, true, false) => ("closed", Tone::Muted, 2),
+            (false, true, true) => ("signed, expired", Tone::Muted, 2),
+            (false, false, _) => ("under way", Tone::Normal, 1),
         };
         let what = match (o.mock, o.phase) {
             (true, _) => format!("{what}, mock"),
@@ -414,12 +448,13 @@ fn openings(r: &Records, state: &Now) -> Table {
             .as_ref()
             .and_then(|t| licash_dashboard::fee_share(t.fee as i64, t.cap as i64))
         {
+            Some(share) if operator => format!("{what}, price {share} of cap"),
             Some(share) => format!("{what}, cost {share} of cap"),
             None => what,
         };
         let sat = |v: Option<u64>| v.map_or(Cell::Empty, |v| Cell::Sat(v as i64));
         let t = o.terms.as_ref();
-        rows.push(Row::new(
+        let row = Row::new(
             None,
             tone,
             vec![
@@ -435,11 +470,25 @@ fn openings(r: &Records, state: &Now) -> Table {
                     format!("{}…", &f[..12])
                 })),
             ],
-        ));
+        );
+        rows.push(((rank, left.unwrap_or(i64::MAX)), row));
     }
-    Table::now(
-        "Contracts",
-        &[
+    if operator {
+        rows.sort_by_key(|(key, _)| *key);
+    }
+    let columns: [&str; 8] = if operator {
+        [
+            "opened",
+            "id",
+            "state",
+            "cap",
+            "collateral",
+            "closes",
+            "price",
+            "funding",
+        ]
+    } else {
+        [
             "opened",
             "id",
             "state",
@@ -448,18 +497,29 @@ fn openings(r: &Records, state: &Now) -> Table {
             "closes",
             "fee",
             "funding",
-        ],
-        rows,
+        ]
+    };
+    Table::now(
+        "Contracts",
+        &columns,
+        rows.into_iter().map(|(_, row)| row).collect(),
         "no contract opened",
     )
 }
 
 /// What the hub did, newest first, the latest [`RECENT`]: its ledger's
 /// events, beside the contracts asked for, which the ledger does not see.
-fn recent(r: &Records) -> Table {
+/// For `operator`, the amounts the hub does not know read private, and a
+/// lock's wording holds for any of its kinds.
+fn recent(r: &Records, operator: bool) -> Table {
     let mut rows: Vec<Row> = Vec::new();
     // In millisatoshis.
-    let mut push = |at: i64, tone, kind, event: &str, amount: Option<i64>, detail: String| {
+    let mut push = |at: i64, tone, kind: &str, event: &str, amount: Option<i64>, detail: String| {
+        let amount = match amount {
+            Some(amount) => Cell::Msat(amount),
+            None if operator && (kind == TRANSFER || kind == LOCK) => private(),
+            None => Cell::Empty,
+        };
         rows.push(Row::new(
             Some(at),
             tone,
@@ -467,7 +527,7 @@ fn recent(r: &Records) -> Table {
                 Cell::Time(at),
                 Cell::Text(noun(kind).into()),
                 Cell::Text(event.into()),
-                amount.map_or(Cell::Empty, Cell::Msat),
+                amount,
                 Cell::Text(detail),
             ],
         ));
@@ -489,7 +549,12 @@ fn recent(r: &Records) -> Table {
                 );
             }
             Some(Notice::Locked { amount, expiry, .. }) => {
-                let detail = format!("awaiting its preimage, expires at block {expiry}");
+                let wait = if operator {
+                    "awaiting settlement"
+                } else {
+                    "awaiting its preimage"
+                };
+                let detail = format!("{wait}, expires at block {expiry}");
                 push(at, Tone::Normal, LOCK, "locked", amount.map(msat), detail);
             }
             Some(Notice::Settled {
@@ -499,6 +564,7 @@ fn recent(r: &Records) -> Table {
                 ..
             }) => {
                 let (tone, event) = match branch {
+                    Settled::Pay if operator => (Tone::Good, "paid"),
                     Settled::Pay => (Tone::Good, "settled"),
                     Settled::Refund => (Tone::Warn, "refunded"),
                 };
@@ -514,10 +580,11 @@ fn recent(r: &Records) -> Table {
             Some(Notice::Activated {
                 height, refunded, ..
             }) => {
+                let secret = if operator { "secret" } else { "preimage" };
                 let (tone, detail) = match refunded {
                     false => (
                         Tone::Normal,
-                        format!("preimage on Bitcoin at block {height}"),
+                        format!("{secret} on Bitcoin at block {height}"),
                     ),
                     true => (
                         Tone::Bad,
@@ -545,10 +612,11 @@ fn recent(r: &Records) -> Table {
     for o in &r.openings {
         let id = hex::encode(&o.id[..4]);
         let t = o.terms.as_ref();
+        let price = if operator { "price" } else { "fee" };
         let state = match (o.signed, o.abandoned, t.map_or(0, |t| t.fee)) {
             (true, _, 0) => "signed".to_owned(),
             (true, _, fee) => format!(
-                "signed, fee {} of cap",
+                "signed, {price} {} of cap",
                 licash_dashboard::fee(fee as i64, t.map_or(0, |t| t.cap) as i64)
             ),
             (false, true, _) => "given up".to_owned(),
@@ -556,17 +624,25 @@ fn recent(r: &Records) -> Table {
         };
         let mock = if o.mock { ", mock" } else { "" };
         let (at, cap) = (o.created_at as i64, t.map(|t| of_sat(t.cap)));
+        // A cap is not an amount moved: for `operator` it reads in the detail.
+        let (amount, cap_note) = match cap {
+            Some(cap) if operator => (
+                None,
+                format!(", cap {}", licash_dashboard::amount(cap, Unit::Msat)),
+            ),
+            cap => (cap, String::new()),
+        };
         push(
             at,
             Tone::Normal,
             CONTRACT,
             "opened",
-            cap,
-            format!("{id} {state}{mock}"),
+            amount,
+            format!("{id} {state}{mock}{cap_note}"),
         );
         if o.abandoned {
             let at = o.updated_at as i64;
-            push(at, Tone::Muted, CONTRACT, "given up", cap, id);
+            push(at, Tone::Muted, CONTRACT, "given up", amount, id);
         }
     }
     // Newest first: of one second, the last recorded.
@@ -752,4 +828,380 @@ fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
         ),
     });
     checks
+}
+
+/// The hub's records as its operator reads them in the terminal: the same
+/// records and helpers as [`report`], paged by what an operator asks of
+/// them, and worded for what the hub does not know: private amounts,
+/// estimates of what is signed and unexpired, ledger fees apart from the
+/// prices of signed contracts.
+pub(super) fn terminal(
+    r: &Records,
+    now: i64,
+    service: Check,
+    data: &Path,
+    network: &str,
+) -> Report {
+    let state = Now::of(r);
+    let mut series = operator_flows(r);
+    series.extend(levels(r));
+    let mut checks = checks(r, &state, now, service);
+    if let Some(c) = checks.iter_mut().find(|c| c.name == "Contracts") {
+        *c = contracts_check(&state);
+    }
+    let mut paid = payouts(r, data);
+    if paid.tone == Tone::Good {
+        paid.tone = Tone::Muted;
+        paid.detail = "none seen beyond all issued; private amounts are not audited".into();
+    }
+    checks.push(paid);
+    let pages = vec![
+        terminal_overview(&state, checks.clone(), recent(r, true)),
+        terminal_activity(r, &state),
+        terminal_revenue(r),
+        terminal_ledger(&state),
+        terminal_contracts(r, &state),
+        Page::new(
+            "Health",
+            vec![vec![Panel::Health(checks)], vec![Panel::Table(alerts(r))]],
+        ),
+    ];
+    Report {
+        title: "licash hub".into(),
+        subtitle: format!("{} · {network}", data.display()),
+        now,
+        since: r.created_at,
+        series,
+        pages,
+    }
+}
+
+fn short(proposal: &str) -> String {
+    format!("{}…", proposal.chars().take(12).collect::<String>())
+}
+
+/// What the signed and unexpired contracts are: an estimate, of what the
+/// chain scanned says, not of what F's confirmations say.
+fn contracts_check(state: &Now) -> Check {
+    let closing = state
+        .live
+        .iter()
+        .filter_map(|o| o.terms.as_ref())
+        .filter(|t| {
+            state
+                .tip
+                .is_some_and(|tip| i64::from(t.close) - tip <= CLOSING)
+        })
+        .count();
+    match (state.live.len(), state.live.iter().any(|o| o.mock), closing) {
+        (0, _, _) => Check::new("Contracts", Tone::Muted, "none signed and unexpired"),
+        (_, true, _) => Check::new(
+            "Contracts",
+            Tone::Warn,
+            "under mock proofs: they protect nothing",
+        ),
+        (n, _, 0) => Check::new(
+            "Contracts",
+            Tone::Normal,
+            format!("{n} signed, unexpired (estimate)"),
+        ),
+        (n, _, c) => Check::new(
+            "Contracts",
+            Tone::Warn,
+            format!("{c} of {n} close within {CLOSING} blocks (estimate)"),
+        ),
+    }
+}
+
+/// The hub's value in notes outstanding: what it issued in public less
+/// what left, as its ledger sees it.
+fn outstanding(state: &Now) -> Card {
+    let (tone, detail) = match state.excess {
+        0 => (
+            Tone::Normal,
+            format!("{} notes; public ledger only", state.notes),
+        ),
+        excess => (
+            Tone::Bad,
+            format!(
+                "{} excess: see Ledger",
+                licash_dashboard::amount(excess, Unit::Msat)
+            ),
+        ),
+    };
+    Card::new(
+        "Outstanding now",
+        Value::now(Some(state.holders), Unit::Msat, detail, tone),
+        Better::Neither,
+    )
+}
+
+/// The signed contracts not closed as far as the chain scanned.
+fn unexpired(state: &Now) -> Card {
+    let scan = match state.tip {
+        Some(tip) => format!("estimate at block {tip}"),
+        None => "estimate: no chain scanned".to_owned(),
+    };
+    let mocks = state.live.iter().filter(|o| o.mock).count();
+    let (tone, detail) = match (mocks, state.tip) {
+        (0, Some(_)) => (Tone::Normal, scan),
+        (0, None) => (Tone::Warn, scan),
+        (m, _) => (Tone::Warn, format!("{scan}; {m} mock")),
+    };
+    Card::new(
+        "Contracts est.",
+        Value::now(Some(state.live.len() as i64), Unit::Count, detail, tone),
+        Better::Neither,
+    )
+}
+
+fn terminal_overview(state: &Now, checks: Vec<Check>, recent: Table) -> Page {
+    Page::new(
+        "Overview",
+        vec![
+            vec![Panel::Cards(vec![
+                total("Activity", Ref::count("activity"), Better::Neither),
+                total("Ledger fees", Ref::sum("fees"), Better::Up),
+                outstanding(state),
+                unexpired(state),
+            ])],
+            vec![
+                Panel::Health(checks),
+                Panel::chart("Activity", "activity", Measure::Count),
+            ],
+            vec![Panel::Table(recent)],
+        ],
+    )
+}
+
+/// Transfers, paid locks, refunds and double spends, counted apart.
+fn terminal_activity(r: &Records, state: &Now) -> Page {
+    let count =
+        |title: &str, label: &str, better| total(title, Ref::count("activity").of(label), better);
+    let all = Ref::count("activity");
+    Page::new(
+        "Activity",
+        vec![
+            vec![Panel::Cards(vec![
+                count("Transfers", TRANSFER, Better::Up),
+                count("Paid locks", PAID, Better::Up),
+                count("Refunds", REFUNDED, Better::Down),
+                count("Double spends", DOUBLE_SPEND, Better::Down),
+            ])],
+            vec![Panel::breakdown(
+                "By kind",
+                "activity",
+                vec![
+                    Column::value("count", all.clone()),
+                    Column::share("share", all.clone()),
+                    Column::change("change", all.clone()),
+                    Column::per_day("per day", all),
+                ],
+            )],
+            vec![Panel::Table(under_way(r, state, true))],
+            vec![Panel::Table(exceptions(r))],
+        ],
+    )
+}
+
+/// Each refunded lock and double spend, newest first.
+fn exceptions(r: &Records) -> Table {
+    let mut rows: Vec<Row> = Vec::new();
+    for e in &r.events {
+        let at = e.at as i64;
+        let (tone, what, amount, proposal) = match e.notice() {
+            Some(Notice::Settled {
+                proposal,
+                amount,
+                branch: Settled::Refund,
+                ..
+            }) => (
+                Tone::Warn,
+                "refund",
+                amount.map_or_else(private, |a| Cell::Msat(msat(a))),
+                proposal,
+            ),
+            Some(Notice::DoubleSpend { proposal, .. }) => {
+                (Tone::Bad, "double spend", private(), proposal)
+            }
+            _ => continue,
+        };
+        rows.push(Row::new(
+            Some(at),
+            tone,
+            vec![
+                Cell::Time(at),
+                Cell::Text(what.into()),
+                amount,
+                Cell::Text(short(&proposal)),
+            ],
+        ));
+    }
+    rows.reverse();
+    Table::in_range(
+        "Refunds and double spends",
+        &["when", "event", "amount", "proposal"],
+        rows,
+        "none",
+    )
+}
+
+/// What the ledger counted of fees, apart from what signed contracts
+/// priced: those are agreed, and not necessarily collected.
+fn terminal_revenue(r: &Records) -> Page {
+    let kind = |title: &str, label: &str| total(title, Ref::sum("fees").of(label), Better::Up);
+    Page::new(
+        "Revenue",
+        vec![
+            vec![Panel::Cards(vec![
+                total("Ledger fees", Ref::sum("fees"), Better::Up),
+                kind("Transfer fees", TRANSFER),
+                kind("Lock fees", LOCK),
+                total("Signed prices", Ref::sum("prices"), Better::Up),
+            ])],
+            vec![
+                Panel::chart("Ledger fees by kind", "fees", Measure::Sum),
+                Panel::breakdown(
+                    "Ledger fees by kind",
+                    "fees",
+                    vec![
+                        Column::value("fees", Ref::sum("fees")),
+                        Column::share("share", Ref::sum("fees")),
+                        Column::change("change", Ref::sum("fees")),
+                        Column::per_day("per day", Ref::sum("fees")),
+                    ],
+                ),
+            ],
+            vec![Panel::Table(signed_prices(r))],
+        ],
+    )
+}
+
+/// The contracts the hub signed and the price each agreed, newest first.
+fn signed_prices(r: &Records) -> Table {
+    let mut rows: Vec<Row> = Vec::new();
+    for o in r.openings.iter().rev().filter(|o| o.signed) {
+        let Some(t) = &o.terms else { continue };
+        let at = o.created_at as i64;
+        rows.push(Row::new(
+            Some(at),
+            Tone::Normal,
+            vec![
+                Cell::Time(at),
+                Cell::Text(hex::encode(&o.id[..4])),
+                Cell::Sat(t.fee as i64),
+                Cell::Sat(t.cap as i64),
+            ],
+        ));
+    }
+    Table::in_range(
+        "Signed contract prices, not necessarily realized",
+        &["opened", "id", "price", "cap"],
+        rows,
+        "no contract signed",
+    )
+}
+
+fn terminal_ledger(state: &Now) -> Page {
+    let moved = |title: &str, kind: &str| total(title, Ref::sum("moved").of(kind), Better::Neither);
+    Page::new(
+        "Ledger",
+        vec![
+            vec![Panel::Cards(vec![
+                moved("Issued in public", ISSUED),
+                moved("Fees counted", COUNTED),
+                moved("Paid out", PAID_OUT),
+                excess(state, true),
+            ])],
+            vec![
+                Panel::chart("Outstanding, public ledger only", "ecash", Measure::Level),
+                Panel::breakdown(
+                    "Value in public",
+                    "moved",
+                    vec![
+                        Column::value("total", Ref::sum("moved")),
+                        Column::share("share", Ref::sum("moved")),
+                        Column::change("change", Ref::sum("moved")),
+                        Column::per_day("per day", Ref::sum("moved")),
+                    ],
+                ),
+            ],
+            vec![Panel::Cards(vec![outstanding(state), notes(state)])],
+        ],
+    )
+}
+
+fn terminal_contracts(r: &Records, state: &Now) -> Page {
+    let (cap, collateral) = (state.protected(), state.collateral());
+    let known = state.live.iter().filter(|o| o.terms.is_some()).count();
+    let cap_detail = match state.live.len() {
+        0 => "none signed and unexpired".to_owned(),
+        n => format!("terms read for {known} of {n}"),
+    };
+    let collateral_detail = match cap {
+        0 => "of those with terms read".to_owned(),
+        cap => format!("{:.1}x the known cap", collateral as f64 / cap as f64),
+    };
+    let count = Ref::count("openings");
+    Page::new(
+        "Contracts",
+        vec![
+            vec![Panel::Cards(vec![
+                unexpired(state),
+                now_sat("Known total cap", cap, cap_detail),
+                now_sat("Collateral", collateral, collateral_detail),
+                Card::new(
+                    "Under way",
+                    Value::now(
+                        Some(state.under_way as i64),
+                        Unit::Count,
+                        "not yet signed",
+                        Tone::Normal,
+                    ),
+                    Better::Neither,
+                ),
+            ])],
+            vec![
+                Panel::Table(stages(r)),
+                Panel::breakdown(
+                    "Signed and given up",
+                    "openings",
+                    vec![
+                        Column::value("count", count.clone()),
+                        Column::change("change", count),
+                    ],
+                ),
+            ],
+            vec![Panel::Table(openings(r, state, true))],
+        ],
+    )
+}
+
+/// How far each opening not given up went, then those given up.
+fn stages(r: &Records) -> Table {
+    let mut rows: Vec<Row> = Vec::new();
+    if !r.openings.is_empty() {
+        let reached = |phase: Option<HubPhase>| {
+            let open = r.openings.iter().filter(|o| !o.abandoned);
+            open.filter(|o| o.phase == phase).count() as i64
+        };
+        let mut push = |name: String, n: i64| {
+            let tone = if n == 0 { Tone::Muted } else { Tone::Normal };
+            rows.push(Row::new(None, tone, vec![Cell::Text(name), Cell::Int(n)]));
+        };
+        for phase in HubPhase::ALL {
+            push(format!("{phase:?}").to_lowercase(), reached(Some(phase)));
+        }
+        if reached(None) > 0 {
+            push("unknown".into(), reached(None));
+        }
+        let given_up = r.openings.iter().filter(|o| o.abandoned).count();
+        push("given up".into(), given_up as i64);
+    }
+    Table::now(
+        "Opening stages",
+        &["stage", "openings"],
+        rows,
+        "no contract opened",
+    )
 }
