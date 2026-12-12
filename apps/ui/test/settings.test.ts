@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
-import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
+import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawLimit, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torSwitch, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
@@ -165,6 +165,16 @@ describe("a withdrawal the account cannot cover", () => {
     expect(withdrawOver(1_499_000, 1_499_000)).toBeNull();
     expect(withdrawOver(1_499_000, null)).toBeNull();
     expect(withdrawOver(null, 1_600_000)).toBeNull();
+  });
+
+  test("is bound by the bridge's maximum, else the balance, even at zero, as Android does", () => {
+    expect(withdrawLimit(1_499_000, 2_000_000)).toBe(1_499_000);
+    expect(withdrawLimit(null, 2_000_000)).toBe(2_000_000);
+    expect(withdrawLimit(null, 0)).toBe(0);
+    expect(withdrawLimit(null, null)).toBeNull();
+    expect(withdrawOver(withdrawLimit(null, 0), 1)).toBe("At most 0 sat");
+    expect(withdrawOver(withdrawLimit(null, 2_000_000), 2_001_000)).toBe("At most 2,000 sat");
+    expect(withdrawOver(withdrawLimit(null, null), 2_001_000)).toBeNull();
   });
 
   test("leaves any other failure as it is", () => {

@@ -202,6 +202,17 @@ class BridgesTest {
     }
 
     @Test
+    fun a_withdrawal_is_bound_by_what_the_bridge_says_else_by_the_balance_even_at_zero() {
+        assertEquals(1_499_000uL, withdrawLimit(1_499_000uL, 2_000_000uL))
+        assertEquals(2_000_000uL, withdrawLimit(null, 2_000_000uL))
+        assertEquals(0uL, withdrawLimit(null, 0uL))
+        assertNull(withdrawLimit(null, null))
+        assertEquals("At most 0 sat", withdrawOver(withdrawLimit(null, 0uL), 1uL))
+        assertEquals("At most 2,000 sat", withdrawOver(withdrawLimit(null, 2_000_000uL), 2_001_000uL))
+        assertNull(withdrawOver(withdrawLimit(null, null), 2_001_000uL))
+    }
+
+    @Test
     fun a_withdrawal_the_account_cannot_cover_never_says_the_move_may_have_gone_through() {
         val refused = LicashException.Invalid("bridge https://b.example refused: insufficient balance: 1600000 msat asked")
         val said = moveFailure(Move.WITHDRAW, refused, hub, 1_499_000uL)

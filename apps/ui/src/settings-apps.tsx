@@ -61,6 +61,11 @@ export function withdrawTooMuch(message: string, withdrawable: number | null): s
   return `At most ${msat(withdrawable)} can be withdrawn now, the hub's fee included. Withdraw all takes exactly that.`;
 }
 
+/** The most a withdrawal can take: what the bridge says, else the account's balance, else not known (Bridges.kt `withdrawLimit`). */
+export function withdrawLimit(withdrawable: number | null, balance: number | null): number | null {
+  return withdrawable ?? balance;
+}
+
 /**
  * What a typed withdrawal over the most the bridge says it can pay now is
  * told, or null if it is within it or the most is not known. Such an amount
@@ -461,11 +466,12 @@ function AmountAction(props: {
   const { failure, run } = useAction();
   const amount = positiveMsat(text);
   const withdrawing = props.failureWords !== undefined;
-  const over = withdrawing ? withdrawOver(props.all ?? null, amount) : null;
+  const limit = withdrawing ? withdrawLimit(props.all ?? null, props.balance ?? null) : null;
+  const over = withdrawOver(limit, amount);
   return (
     <div class="stack">
       {props.balance != null ? <Line label="Balance" value={msat(props.balance)} testid={`${props.testid}-balance`} /> : null}
-      {withdrawing && props.all != null ? <Line label="Maximum" value={msat(props.all)} testid={`${props.testid}-maximum`} /> : null}
+      {limit !== null ? <Line label="Maximum" value={msat(limit)} testid={`${props.testid}-maximum`} /> : null}
       <Field label={`${props.action}: amount, sat`}>
         <input
           inputMode="decimal"

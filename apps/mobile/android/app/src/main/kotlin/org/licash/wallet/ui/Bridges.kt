@@ -363,6 +363,9 @@ internal enum class Move(val title: String, val tag: String) {
 internal fun topUpMeans(at: String): String =
     "Paid from what you hold at $at, with its fee on top. What you hold at another hub is not used: move it to $at first."
 
+/** The most a withdrawal can take: what the bridge says, else the account's balance, else not known. */
+internal fun withdrawLimit(withdrawableMsat: ULong?, balanceMsat: ULong?): ULong? = withdrawableMsat ?: balanceMsat
+
 /**
  * What a typed withdrawal over the most the bridge says it can pay now is
  * told, or null if it is within it or the most is not known. Such an amount
@@ -461,14 +464,15 @@ private fun MoveSheet(
     var failure by remember { mutableStateOf<Throwable?>(null) }
     val feel = rememberFeel()
     val amount = msatOf(typed)?.takeIf { it > 0uL }
-    val over = if (move == Move.WITHDRAW) withdrawOver(withdrawableMsat, amount) else null
+    val limit = withdrawLimit(withdrawableMsat, balanceMsat)
+    val over = if (move == Move.WITHDRAW) withdrawOver(limit, amount) else null
     LaunchedEffect(Unit) { if (move == Move.WITHDRAW) moved() }
     Sheet(move.title, dismiss = dismiss, dismissable = !busy) {
         when (move) {
             Move.TOP_UP -> Say(topUpMeans(engine.called(bridge.hub)))
             Move.WITHDRAW -> {
                 balanceMsat?.let { Line("Balance", msat(it), tag = "${move.tag}-balance") }
-                withdrawableMsat?.let { Line("Maximum", msat(it), tag = "${move.tag}-maximum") }
+                limit?.let { Line("Maximum", msat(it), tag = "${move.tag}-maximum") }
             }
         }
         OutlinedTextField(
