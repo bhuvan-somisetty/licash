@@ -1,10 +1,10 @@
 # Value notes
 
-A note carries any amount, hidden from the hub in a commitment the hub
-signs with an algebraic MAC (µCMZ, Orrù, "Revisiting Keyed-Verification
-Anonymous Credentials", ePrint 2024/1552, Figure 9). It replaces the notes
-of fixed denominations, their one key per denomination and the unlink step.
-The code is `crates/licash/src/value.rs`; this page is its contract.
+A note carries any amount, hidden from the hub in a commitment that the hub
+signs with an algebraic MAC: µCMZ, Figure 9 of [ePrint 2024/1552][ucmz]. It
+replaces the notes of fixed denominations, their one key per denomination
+and the unlink step. This page states how licash uses the scheme, not why
+it is secure; the code is `crates/licash/src/value.rs`.
 
 This is a reset, as the move to SP1 was: a hub, wallet or contract of a
 build before value notes is played by that build until it ends. A store of
@@ -12,193 +12,244 @@ such a build is refused, untouched, with a message naming the build that
 reads it. A wallet can instead keep its on-chain coins and give up the rest
 ([releases.md](releases.md#upgrading-from-before-value-notes)).
 
-## Group and keys
+## Notation
 
-secp256k1, `G` its generator, and `H` a point of unknown discrete log:
-`hash_to_curve("licash/value/H")` (expand_message_xmd, SHA-256, the DST
-`LICASH-VALUE-H\x01`), fixed, with its bytes pinned by a test.
+- secp256k1 of order $n$ and generator $G$.
+- $H$ is `hash_to_curve("licash/value/H")` ([RFC 9380][rfc9380],
+  expand_message_xmd with SHA-256, DST `LICASH-VALUE-H\x01`): its discrete
+  log is unknown, and a test pins its bytes.
+- $H_s(\mathit{tag}, \dots)$ is a tagged SHA-256 hash reduced mod $n$.
+- $\mathrm{PK}\{\dots\}$ is a Schnorr proof of knowledge made
+  non-interactive by Fiat-Shamir ([Transcripts](#transcripts)).
 
-A hub's keyset: the secret `(x0, xr, xv, xm)`, derived from its seed, and
-the public parameters
+## Keys
 
-    X0 = x0·H    Xr = xr·G    Xv = xv·G    Xm = xm·G
+A hub's keyset is the secret $(x_0, x_r, x_v, x_m)$, derived from its
+seed, and the public parameters
+
+```math
+X_0 = x_0 H \qquad X_r = x_r G \qquad X_v = x_v G \qquad X_m = x_m G
+```
 
 none of them the identity. The keyset id is the tagged hash
 (`licash/value/keyset`) of the version byte, the range width and the four
 points. A contract's terms name it; a wallet keeps one keyset per hub.
 
-The MAC of the attributes `(v, m)` is `(U, V)` with `U ≠ 0` and
-`V = (x0 + xr + v·xv + m·xm)·U`.
+The MAC of the attributes $(v, m)$ is $(U, V)$ with $U \neq 0$ and
+
+```math
+V = (x_0 + x_r + v\,x_v + m\,x_m)\,U
+```
 
 ## A note
 
-- `v`: its amount in msat, `0 ≤ v < 2^48`.
-- `P`, `Q`: its owner and hold keys (BIP340, x-only), derived by the payer
-  from the payee's address as before (`note.rs`, `address.rs`).
-- `m = H_s("licash/value/m", P ‖ Q)` (tagged hash reduced mod n).
-- `s`: its blinding, derived from the payer's shared secret with the payee.
+- $v$: its amount in msat, $0 \le v < 2^{48}$.
+- $P, Q$: its owner and hold keys ([BIP340][bip340], x-only), derived by
+  the payer from the payee's address (`note.rs`, `address.rs`).
+- $m = H_s(\texttt{licash/value/m}, P \Vert Q)$.
+- $s$: its blinding, derived from the secret the payer shares with the
+  payee.
 
-Its commitment is `C = v·Xv + m·Xm + s·G`, and `P ‖ Q` (64 bytes) is its
-identity: what the hub records spent, what a claim, a spend and a second
-claim name it by. A wallet refuses an output whose `P ‖ Q` it ever held.
+Its commitment is
 
-Issued, the note keeps `(U, V′)` and the hub's issuance proof, where
-`V′ = x0·U + u·(C + Xr)` and `U = u·G`; its MAC is `(U, V′ − s·U)`.
+```math
+C = v\,X_v + m\,X_m + s\,G
+```
+
+and $P \Vert Q$ (64 bytes) is its identity: what the hub records spent, and
+what a claim, a spend and a second claim name it by. A wallet refuses an
+output whose $P \Vert Q$ it ever held.
+
+Issued, the note keeps $(U, V')$ and the hub's issuance proof; its MAC is
+$(U, V' - s\,U)$.
 
 ## Issuance
 
-In a spend the payer sends each output's `C` with a range proof; for a
-public amount (a deposit, a mint, a contract's funded note) she sends `C`
-and `v` with a proof of `(m, s)`: `C − v·Xv = m·Xm + s·G`.
+The hub MACs a commitment without opening it. In a spend the payer sends
+each output's $C$ with a [range proof](#range-proof). For a public amount
+(a deposit, a mint, a contract's funded note) she sends $C$ and $v$ with
 
-The hub derives `u = H_s("licash/value/u", seed key ‖ keyset id ‖ id(S) ‖
-j ‖ C)` (never random, never reused for another `C`), and answers
-`U = u·G`, `V′ = x0·U + u·C″` with `C″ = C + Xr`, and
+```math
+\mathrm{PK}\{(m, s) : C - v\,X_v = m\,X_m + s\,G\}
+```
 
-    π_is = PK{(x0, u): U = u·G ∧ X0 = x0·H ∧ V′ = x0·U + u·C″}
+The hub derives
+$u = H_s(\texttt{licash/value/u}, \text{seed key} \Vert \text{keyset id} \Vert \mathrm{id}(S) \Vert j \Vert C)$,
+never random and never reused for another $C$, and with $C'' = C + X_r$
+answers
 
-A grant seals it: with the spend's `T = t·G` the hub answers `Ṽ = V′ + t·U`
-and
+```math
+U = u\,G, \qquad V' = x_0\,U + u\,C''
+```
 
-    π_seal = PK{(x0, u, t): U = u·G ∧ X0 = x0·H ∧ T = t·G ∧ Ṽ = x0·U + u·C″ + t·U}
+```math
+\pi_{\mathrm{is}} = \mathrm{PK}\{(x_0, u) : U = u\,G \land X_0 = x_0 H \land V' = x_0\,U + u\,C''\}
+```
 
-Releasing `t` opens every output: `V′ = Ṽ − t·U`. Both proofs are
-statistically sound (`X0`, `U`, `T` fix the witnesses), so anyone holding
-the keyset, the opening and `(U, V′)` (or `(U, Ṽ, T, t)`) checks that the
-note was issued: that is what a claim publishes.
+A grant seals the answer: with the spend's $T = t\,G$ the hub answers
+$\tilde V = V' + t\,U$ and
+
+```math
+\pi_{\mathrm{seal}} = \mathrm{PK}\{(x_0, u, t) : U = u\,G \land X_0 = x_0 H \land T = t\,G \land \tilde V = x_0\,U + u\,C'' + t\,U\}
+```
+
+Releasing $t$ opens every output: $V' = \tilde V - t\,U$. Both proofs are
+statistically sound ($X_0$, $U$, $T$ fix the witnesses), so anyone holding
+the keyset, the opening and $(U, V')$, or $(U, \tilde V, T, t)$, can check
+that the note was issued. That is what a claim publishes.
 
 ## Output amount
 
 The hub never sees an output's amount, but its payee must learn it. The
-payer masks it under the secret she shares with the payee (the same as
-for the note's keys and blinding): the output carries
-`enc = v XOR first 8 bytes of H_s("licash/value/amount", shared ‖ j)`
-(big-endian, `j` the output's index, `address::index`). The payee reads
-`v = enc XOR mask` from the proposal alone, derives the note at `j` with
-that `v`, and accepts the output only if the commitment it derives is the
-output's `C`: a wrong mask is an output not received. Nobody without the
-shared secret learns more than the hub does, and `enc` is in `S`, so the
-payer cannot give two payees two amounts for one spend.
+output carries
+
+```math
+\mathit{enc} = v \oplus \mathrm{first}_8\big(H_s(\texttt{licash/value/amount}, \mathit{shared} \Vert j)\big)
+```
+
+big-endian, with $\mathit{shared}$ the secret the keys and blinding come
+from and $j$ the output's index (`address::index`). The payee unmasks $v$,
+derives the note at $j$ with it, and accepts the output only if the
+derived commitment is the output's $C$. $\mathit{enc}$ is in $S$, so the
+payer cannot tell two payees two amounts for one spend.
 
 ## Range proof
 
-For `C` and its opening: 48 commitments `B_i = b_i·Xv + ρ_i·G`, an OR-proof
-that each commits to 0 or 1, and `PK{(m, s′): C − Σ 2^i·B_i = m·Xm + s′·G}`.
-One challenge `e` over the whole transcript; each bit's OR-proof (Cramer,
-Damgård, Schoenmakers) is `B_i, e_i0, s_i0, s_i1` with `e_i1 = e − e_i0`:
-about 6.2 kB an output. The bytes
-start with a version byte so that another range proof (ePrint 2024/1552's
-designated-verifier one, Example 7.8) can replace it under a new keyset.
+The payer writes $v = \sum_{i<48} 2^i b_i$, commits to each bit as
+$B_i = b_i X_v + \rho_i G$, proves each $B_i$ opens to 0 or 1 with a
+[Cramer, Damgård, Schoenmakers][cds] OR-proof, and proves
+
+```math
+\mathrm{PK}\{(m, s') : C - \textstyle\sum_i 2^i B_i = m\,X_m + s'\,G\}
+```
+
+The 49 proofs are the AND of their sigma protocols under one challenge
+$e$ (the composition [Borromean signatures][borromean] also use): bit $i$
+sends $B_i, e_{i,0}, s_{i,0}, s_{i,1}$ and the verifier takes
+$e_{i,1} = e - e_{i,0}$. That is 6,289 bytes an output. A base-3
+decomposition (31 digits of 193 bytes, bounding $v < 3^{31}$) would be
+about 3% smaller; base 4 saves almost nothing.
+
+The bytes start with a version byte, so that another range proof (such as
+ePrint 2024/1552's designated-verifier one, Example 7.8) can replace it
+under a new keyset.
 
 ## Spend
 
-`S` names: the keyset id, the payer's ephemeral key, each input's `P ‖ Q`,
-each output's `C` and its masked amount (41 bytes), the public fee of each
-branch (msat), and the lock's terms and refund outputs. `id(S)` hashes those bytes and nothing else: the
-proofs below are its witness, never hashed by the statement nor published.
+$S$ names the keyset id, the payer's ephemeral key, each input's
+$P \Vert Q$, each output's $C$ and $\mathit{enc}$ (41 bytes), each branch's
+public fee in msat, and the lock's terms and refund outputs.
+$\mathrm{id}(S)$ hashes those bytes and nothing else: the proofs below are
+its witness, never hashed by the statement nor published.
 
-Per input, the payer presents the note's MAC with `m` public (the hub
-recomputes it from `P ‖ Q`). With `r, r′, r_v, ρ` random:
+Per input, the payer shows the note's MAC with $m$ public (the hub
+recomputes it from $P \Vert Q$). With $r, r', r_v, \rho$ random and
+$U^* \neq 0$:
 
-    U* = r·U,  V* = r·(V′ − s·U),  C_V = V* + r′·H,  C_v = v·U* + r_v·G,
-    D = v·Xv + ρ·G,  U* ≠ 0
+```math
+U^* = r\,U \qquad C_V = r\,(V' - s\,U) + r' H \qquad C_v = v\,U^* + r_v G \qquad D = v\,X_v + \rho\,G
+```
 
-The hub computes `Z = (x0 + xr + m·xm)·U* + xv·C_v − C_V`, and the payer
-proves
+The hub computes $Z = (x_0 + x_r + m\,x_m)\,U^* + x_v C_v - C_V$ and the
+payer proves, hashing $Z$ into the challenge without sending it,
 
-    PK{(v, r_v, r′, ρ): Z = r_v·Xv − r′·H ∧ C_v = v·U* + r_v·G ∧ D = v·Xv + ρ·G}
+```math
+\mathrm{PK}\{(v, r_v, r', \rho) : Z = r_v X_v - r' H \land C_v = v\,U^* + r_v G \land D = v\,X_v + \rho\,G\}
+```
 
-hashing `Z` into the challenge without sending it. Per branch, with
-`f` its fee:
+Per branch, with $f$ its fee, inputs $k$ and outputs $j$:
 
-    PK{(a, b): Σ D_k − Σ C_j − f·Xv = a·G + b·Xm}
+```math
+\mathrm{PK}\{(a, b) : \textstyle\sum_k D_k - \sum_j C_j - f\,X_v = a\,G + b\,X_m\}
+```
 
-The owner signs under each input's `P` (BIP340) what she signs today: the
-digest of `id(S)` and, for a granted spend, the grant's head. An output's
-position `j` in `S` is the index its keys and blinding are derived at, and
-its issuance index is `address::index(branch, j)` (refund outputs from
-`2^31`), so the order of outputs is part of `S`. A branch is numbered 0
-(payment) or 1 (the lock's refund) in its balance proof, and input `i` is
-shown at index `i`. Locks are not granted, as today.
-`MAX_INPUTS = 64`, `MAX_OUTPUTS = 64` (16 before graph 20: a hub takes
-more than 16 only while no contract of an earlier graph lives, and says so in
-`Info::max_outputs`); a note holds at most `2^48 − 1`
-msat (about 2,814 BTC, far above a contract's cap).
+The owner signs under each input's $P$ (BIP340) the digest of
+$\mathrm{id}(S)$ and, for a granted spend, the grant's head. Locks are not
+granted.
+
+An output's position $j$ in its branch is the index its keys and blinding
+are derived at, and its issuance index is `address::index(branch, j)`,
+refund outputs from $2^{31}$: the order of outputs is part of $S$. A
+branch is numbered 0 (payment) or 1 (the lock's refund) in its balance
+proof, and input $i$ is shown at index $i$.
+
+`MAX_INPUTS = 64` and `MAX_OUTPUTS = 64` (16 before graph 20: a hub takes
+more than 16 only while no contract of an earlier graph lives, and says so
+in `Info::max_outputs`). A note holds at most $2^{48} - 1$ msat (about
+2,814 BTC, far above a contract's cap).
 
 The hub checks the witness before it grants or records a spend, and need
-not keep it: no dispute reads it. The fee each branch names replaces the
-outputs a spend paid to the hub.
+not keep it: no dispute reads it.
 
 ## Transcripts
 
-Every challenge is `H_s(tag, keyset id, context, every point of the
-statement, every commitment)`, one tag per relation (`licash/value/is`,
-`/seal`, `/public`, `/range`, `/show`, `/balance`), the context being
-`id(S)` and the position where the proof belongs to a spend. Proofs are in
-(e, s) form: the verifier recomputes the commitments.
+Every challenge is
+$H_s(\mathit{tag}, \text{keyset id}, \mathit{context}, \text{statement points}, \text{commitments})$,
+with one tag per relation (`licash/value/is`, `/seal`, `/public`,
+`/range`, `/show`, `/balance`) and as context $\mathrm{id}(S)$ and the
+proof's position in the spend. Proofs are in $(e, s)$ form: the verifier
+recomputes the commitments.
 
 ## Recovery
 
-A claim item publishes `P ‖ Q`, `v` and `s` (105 bytes with its tag); of a
-pending item also its source, branch, position and preimage, of a funded
-item its position. Its kind says what makes `v` the note's:
+A claim item publishes $P \Vert Q$, $v$ and $s$ (105 bytes with its tag);
+a pending item also its source, branch, position and preimage, a funded
+item its position. Its kind says what makes $v$ the note's:
 
-- A settled item (`Settled`): the filing's witness carries its issuance, the
-  context and index it is under (the issuing spend's id and the output's
-  index, or a public-issuance domain), and `(U, V′, π_is)` or the opened seal
-  `(Ṽ, T, t, π_seal)`. The statement recomputes `C`, rejects `U = 0`,
-  checks the proof and the hold signature, and counts `v`.
-- A pending item (`Pending`): it counts only if its recomputed `C` is the
-  commitment of output `index` of `branch` in the proposal the statement
-  holds for its source; a claim that opens an output to another amount or
-  blinding is ineligible.
-- A funded item (`Funded`): its recomputed `C` is the Base's committed output
-  at `index`.
+- Settled: the filing's witness carries the issuance (the issuing spend's
+  id and output index, or a public-issuance domain) and
+  $(U, V', \pi_{\mathrm{is}})$ or the opened seal
+  $(\tilde V, T, t, \pi_{\mathrm{seal}})$. The statement recomputes $C$,
+  rejects $U = 0$, checks the proof and the hold signature, and counts $v$.
+- Pending: it counts only if its recomputed $C$ is the commitment of
+  output `index` of `branch` in the proposal the statement holds for its
+  source.
+- Funded: its recomputed $C$ is the Base's committed output at `index`.
 
-An output's issuance index is `address::index(branch, position)`: its
-position in its branch, refund outputs from `2^31`. It is also the index its
-keys and blinding are derived at, so the order of a spend's outputs is part
-of the spend.
+The statement does not see a spend's input values, so it caps what an
+uncertified source gives back: the items counted from a branch of a spend
+$S$ no certificate vouches for (fallbacks of a Plain source, a lock's pay
+or refund outputs) are worth together at most the values of $S$'s inputs
+the claim shows, less that branch's fee. A Plain source's inputs are items
+of the claim (those not found invalid). A lock of her own notes has none
+as items (they would count twice), so its filing carries the issued notes
+of its inputs, in body order, verified as the filing is read. A certified
+source rests on the issuer's signature and has no cap.
 
-The statement no longer sees a spend's input values, so it caps what an
-uncertified source gives back: the items it counts from a branch of a spend
-`S` that no certificate vouches for (fallbacks of a Plain source, and a
-lock's pay or refund outputs) are worth together at most the values of
-`S`'s inputs that the claim shows, less that branch's fee. A Plain source's
-inputs are items of the claim (those not found invalid), whatever else
-voids them. A lock of her own notes has none as items (they would be
-counted twice), so its filing carries the issued notes of its inputs, in
-body order, verified as the filing is read. A certified source rests on the
-issuer's signature and has no cap. A lock of her own notes the hub never saw
-gives back no more than she put in.
-
-A funded note is a public-amount issuance, so the Base names each funded
-output's amount in the clear beside its commitment (41 bytes: `C ‖ v`), and
-commits to the list. The statement checks that the amounts sum exactly to
-her deposit, and that a funded item opens its output's `C` at the output's
-public amount.
+A funded note is a public-amount issuance: the Base names each funded
+output as $C \Vert v$ (41 bytes) and commits to the list. The statement
+checks that the amounts sum exactly to her deposit and that a funded item
+opens its output's $C$ at that amount.
 
 A spend cited as evidence needs no input note: whoever signed a spend of
-`P ‖ Q` gave that identity up, whatever it was worth. A second claim and a
-spend void a claimed note by its identity, so that two notes of one identity
-and two amounts void each other.
+$P \Vert Q$ gave that identity up. A second claim and a spend void a
+claimed note by its identity, so two notes of one identity and two amounts
+void each other.
 
 ## Fees
 
-`base + output fee × outputs`, per branch, public in `S`. There is no
-fee in proportion to the amount, nor a note paid to the hub: the hub's
-income is a counter.
+`base + output fee × outputs` per branch, public in $S$. There is no fee
+in proportion to the amount, nor a note paid to the hub: the hub's income
+is a counter.
 
 ## What it assumes
 
 The credential is statistically anonymous: nothing the hub sees at
 issuance links to the presentation. A forced claim is the exception: an
-item opens `C`, so the hub can find the output that issued each claimed
+item opens $C$, so the hub can find the output that issued each claimed
 note, and with it the note's amount and when she received it (the payer's
 spend stays unlinked to its inputs). Spends and cooperative closes reveal
-no such link. Commitments bind, and forgery and
-range and balance soundness hold, under the discrete logarithm assumption
-on secp256k1 (MAC unforgeability in the algebraic group model under 3-DL,
-ePrint 2024/1552, Theorem 5.1). The hub knows the logarithms of `Xv` and `Xm`, which
-lets it open its own commitments two ways, and nothing more: the holder's
-evidence is her signatures and openings.
+no such link.
+
+Commitments bind, and forgery, range and balance soundness hold, under the
+discrete logarithm assumption on secp256k1 (MAC unforgeability in the
+algebraic group model under 3-DL, [ePrint 2024/1552][ucmz], Theorem 5.1).
+The hub knows the logarithms of $X_v$ and $X_m$, which lets it open its own
+commitments two ways and nothing more: the holder's evidence is her
+signatures and openings.
+
+[ucmz]: https://eprint.iacr.org/2024/1552
+[rfc9380]: https://www.rfc-editor.org/rfc/rfc9380
+[bip340]: https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki
+[cds]: https://link.springer.com/chapter/10.1007/3-540-48658-5_19
+[borromean]: https://github.com/Blockstream/borromean_paper
