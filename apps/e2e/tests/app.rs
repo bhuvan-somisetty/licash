@@ -949,19 +949,28 @@ async fn funded(eco: &Eco, phone: &Phone) -> anyhow::Result<String> {
 /// it: whole at once if static, else from the frames of an animated one,
 /// taken as the screen passes them.
 async fn bearer_on_screen(phone: &Phone) -> anyhow::Result<BearerNote> {
-    let reader = std::cell::RefCell::new(BearerReader::new());
-    until("a bearer note's code read", 120, || async {
+    let mut reader = BearerReader::new();
+    let start = Instant::now();
+    let mut progress = 0;
+    while start.elapsed() < Duration::from_secs(120) {
         let Ok(text) = phone.qr(2).await else {
-            return Ok(None);
+            continue;
         };
-        match reader.borrow_mut().read(&text) {
-            BearerRead::NotAFrame => Ok(Some(text.parse()?)),
-            BearerRead::Progress { .. } => Ok(None),
-            BearerRead::Complete(note) => Ok(Some(note)),
+        match reader.read(&text) {
+            BearerRead::NotAFrame => return Ok(text.parse()?),
+            BearerRead::Progress { percent } => {
+                if percent == progress {
+                    // Shift by a frame if screenshots keep sampling the same part of the loop.
+                    let ms = licash_wallet::frames::FRAME_MS;
+                    tokio::time::sleep(Duration::from_millis(ms.into())).await;
+                }
+                progress = percent;
+            }
+            BearerRead::Complete(note) => return Ok(note),
             BearerRead::Invalid(e) => anyhow::bail!("frames of no bearer note: {e}"),
         }
-    })
-    .await
+    }
+    anyhow::bail!("a bearer note's code not read after 120 s ({progress}% recovered)")
 }
 
 /// Home's Send, in its Bearer note mode: straight on the amount of a note to make.
