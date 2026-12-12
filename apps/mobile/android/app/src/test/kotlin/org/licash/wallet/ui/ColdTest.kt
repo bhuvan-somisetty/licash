@@ -104,7 +104,7 @@ class ColdTest {
         assertTrue(preview.contains("no single hub"))
         val varied = coldRulePreview(ColdForm(1_000_000uL, 200_000uL, 1.0), privacy = true)
         assertTrue(varied.contains("random time"))
-        assertTrue(varied.contains("at least 200,000 sat"))
+        assertTrue(varied.contains("excess over 200,000 sat"))
         assertFalse(varied.contains("Minimum withdrawal"))
     }
 }

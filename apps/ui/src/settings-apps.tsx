@@ -786,7 +786,7 @@ export function Cold() {
         <Line label="Coins" value={String(cold.coins)} testid="cold-coins" />
         <Line label="Checked" value={cold.scanned ? `from block ${cold.birthday} to ${cold.scanned}` : "Not yet, on the next sync"} />
         {cold.pending ? <Line label="Withdrawal" value="Under way" testid="cold-pending" /> : null}
-        {cold.privacy && cold.plan && !cold.pending ? <Line label="Next withdrawal" value={coldPlanText(cold.plan)} testid="cold-plan" /> : null}
+        {cold.privacy && cold.plan && !cold.pending && cold.plan.due_at * 1000 > Date.now() ? <Line label="Next withdrawal" value={coldPlanText(cold.plan)} testid="cold-plan" /> : null}
       </Group>
       <Group title="Rules">
         <Line label="Withdraw above" value={sat(cold.threshold)} />

@@ -104,8 +104,8 @@ internal fun destinationChanged(beforeKey: String?, beforeScript: String?, key: 
 
 internal fun coldRulePreview(f: ColdForm, privacy: Boolean = false): String {
     if (privacy) {
-        return "Above ${sat(f.threshold)} in Licash, wait a random time, then send a varying amount to cold storage, " +
-            "always leaving at least ${sat(f.keep)}. " +
+        return "Above ${sat(f.threshold)} in Licash, wait a random time, then send part of the excess over ${sat(f.keep)} " +
+            "to cold storage. " +
             "Wait if fees exceed ${f.maxFeePercent}% or no single hub can cover the withdrawal and fees."
     }
     val least = f.threshold - f.keep
@@ -174,7 +174,7 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
             Line("Withdrawal", "Under way", tag = "cold-pending")
         }
         val plan = cold.plan
-        if (cold.privacy != null && plan != null && cold.pending == null) {
+        if (cold.privacy != null && plan != null && cold.pending == null && plan.dueAt > Instant.now().epochSecond) {
             Divider()
             Line("Next withdrawal", coldPlanText(plan), tag = "cold-plan")
         }
