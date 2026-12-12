@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +51,7 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -
     val now = System.currentTimeMillis() / 1000
     var pending by rememberSaveable { mutableStateOf(false) }
     val lines = lines(ui, pending)
+    LaunchedEffect(Unit) { engine.lookIntoBearersOnOpen() }
     PullToLook(engine, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("history")) {
             item(key = "top") {

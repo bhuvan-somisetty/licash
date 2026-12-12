@@ -82,6 +82,15 @@ export const takenFee = (taken: Pick<Activity, "amount_msat" | "fee_msat">): str
 /** Whether a note is still out there, to be shown or taken back: only a waiting one with its text. */
 export const isWaiting = (item: Pick<BearerItem, "state" | "text">): boolean => item.state === "waiting" && item.text !== null;
 
+/** How soon opening Activity asks the hubs again about a note waiting, in ms (Engine.kt `BEARER_OPEN_MS`). */
+export const OPEN_LOOK_MS = 30_000;
+
+/** Whether opening Activity asks the hubs about the notes waiting: not asked yet (`last` null), or `OPEN_LOOK_MS` ago or more, on one clock. */
+export const openLookDue = (last: number | null, now: number): boolean => last === null || now - last >= OPEN_LOOK_MS;
+
+/** Whether the history shows a bearer note waiting. */
+export const hasWaitingBearer = (history: readonly Pick<Activity, "kind" | "state">[]): boolean => history.some((a) => a.kind === "bearer" && a.state === "pending");
+
 /** Newest first. */
 export const newestFirst = (items: readonly BearerItem[]): BearerItem[] => [...items].sort((a, b) => b.created_at - a.created_at);
 

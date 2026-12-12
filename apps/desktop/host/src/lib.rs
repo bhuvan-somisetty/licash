@@ -139,6 +139,8 @@ pub struct Host {
     learned: Mutex<Option<Instant>>,
     /// When a round last asked the hubs whether the bearer notes waiting were taken.
     bearers_looked: Mutex<Option<Instant>>,
+    /// How many such looks in a row no hub answered.
+    bearers_unanswered: Mutex<u32>,
     /// How the hubs, the relays and Bitcoin answered the last rounds.
     health: Mutex<connections::Health>,
     /// How many refreshes were asked: a round that began before the last
@@ -387,6 +389,7 @@ impl Host {
             stopped: Default::default(),
             learned: Mutex::default(),
             bearers_looked: Mutex::default(),
+            bearers_unanswered: Mutex::default(),
             health: Mutex::default(),
             refreshes: Default::default(),
             background: Mutex::default(),

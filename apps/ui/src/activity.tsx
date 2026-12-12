@@ -3,7 +3,7 @@
 // for, when and how much, and opens its Details. Stats is an icon of the top
 // bar. The row is shared with Home.
 
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
@@ -12,6 +12,7 @@ import { costOnly, day, keyOf, shownHistory, signOf } from "./everyday";
 import { middle, msat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { BearerLine } from "./bearer";
+import { hasWaitingBearer, openLookDue } from "./bearer-logic";
 import { Segmented, TopBar, Value } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -147,11 +148,25 @@ export function bearerLineState(state: Item["state"], detail: string): string {
   return state === "pending" ? "Waiting" : state === "failed" ? "Failed" : detail === "taken back" ? "Taken back" : "Taken";
 }
 
+/** When, on the page's clock, opening Activity last asked the hubs about the notes waiting. */
+let openLook: number | null = null;
+
 export function Activity() {
   const core = useCore();
   const router = useRouter();
   const state = useHostState();
-  const history = useAnswer<Item[]>("history");
+  const [looked, setLooked] = useState(0);
+  const history = useAnswer<Item[]>("history", undefined, looked);
+  // Opened: the hubs are asked once whether a note waiting was taken, as Android's Activity does; never acted on.
+  useEffect(() => {
+    const now = Date.now();
+    if (!history || !hasWaitingBearer(history) || !openLookDue(openLook, now)) return;
+    openLook = now;
+    core.call("check_bearers").then(
+      () => setLooked((n) => n + 1),
+      () => {},
+    );
+  }, [history === null]);
   const incoming = state?.incoming ?? [];
   const names = { ...useContactNames(history), ...useDonees(history) };
   const now = Date.now() / 1000;

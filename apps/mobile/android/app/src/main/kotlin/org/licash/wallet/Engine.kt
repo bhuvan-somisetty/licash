@@ -2537,22 +2537,41 @@ class Engine(context: Context) {
         items
     }
 
-    /** When, in [SystemClock.elapsedRealtime], a round last looked into bearer notes; 0 not yet. */
+    /** When, in [SystemClock.elapsedRealtime], bearer notes were last looked into; 0 not yet. */
     @Volatile private var bearersCheckedAt = 0L
 
+    /** How many looks in a row got no answer from a hub; 0 once one did. */
+    @Volatile private var bearersUnanswered = 0
+
     /**
-     * From a round: if a bearer note waits and no round looked into one for
-     * [BEARER_CHECK_MS], ask the hubs whether it was taken. Never takes one back.
+     * From a round: if a bearer note waits and none was looked into for
+     * [bearerWait], ask the hubs whether it was taken. Never takes one back.
      */
-    private suspend fun lookIntoBearers() {
+    private suspend fun lookIntoBearers() = lookIntoBearers(bearerWait(bearersUnanswered))
+
+    /**
+     * Activity opened: as a round, but a note waiting is asked about again
+     * after [BEARER_OPEN_MS] already, a look that no hub answered not waited out.
+     */
+    suspend fun lookIntoBearersOnOpen() {
+        io {
+            lookIntoBearers(minOf(BEARER_OPEN_MS, bearerWait(bearersUnanswered)))
+            refresh()
+        }
+    }
+
+    private suspend fun lookIntoBearers(wait: Long) {
         val now = SystemClock.elapsedRealtime()
-        if (!bearerCheckDue(bearersCheckedAt, now)) return
+        if (!bearerCheckDue(bearersCheckedAt, now, wait)) return
         val waiting = local { it.bearers() }.any { it.state == BearerStatus.WAITING }
         if (!waiting) return
         bearersCheckedAt = now
+        val since = System.currentTimeMillis() / 1000
         try {
-            locked { it.checkBearers() }
+            val items = locked { it.checkBearers() }
+            bearersUnanswered = if (bearersUnheard(items, since)) bearersUnanswered + 1 else 0
         } catch (e: LicashException) {
+            bearersUnanswered += 1
             AppLog.info("bearer notes not looked into: ${explain(e)}")
         }
     }
@@ -2769,11 +2788,32 @@ internal fun offeredCoin(q: ContractQuote): String? = q.coins.firstOrNull()?.out
 internal fun offerDeclined(q: ContractQuote?, declined: String?): Boolean =
     q != null && declined != null && offeredCoin(q) == declined
 
-/** How long between the looks of a round into the bearer notes waiting, in ms: five minutes. */
+/** How long between the looks into the bearer notes waiting, in ms: five minutes. */
 internal const val BEARER_CHECK_MS = 5 * 60_000L
 
+/** How soon a look no hub answered is made again, in ms, doubling with each one in a row up to [BEARER_CHECK_MS]. */
+internal const val BEARER_RETRY_MS = 30_000L
+
+/** How soon opening Activity looks again into a note waiting, in ms. */
+internal const val BEARER_OPEN_MS = 30_000L
+
 /**
- * Whether a round looks into the bearer notes waiting: none was looked
- * into yet (`last` 0), or [BEARER_CHECK_MS] ago or more, `last` and `now` on one clock.
+ * How long to wait before the next look into the bearer notes waiting, after
+ * `unanswered` looks in a row that no hub answered: [BEARER_CHECK_MS] after none.
  */
-internal fun bearerCheckDue(last: Long, now: Long): Boolean = last == 0L || now - last >= BEARER_CHECK_MS
+internal fun bearerWait(unanswered: Int): Long =
+    if (unanswered <= 0) BEARER_CHECK_MS else minOf(BEARER_CHECK_MS, BEARER_RETRY_MS shl minOf(unanswered - 1, 10))
+
+/**
+ * Whether bearer notes are looked into: none was yet (`last` 0), or `wait` ago
+ * or more, `last` and `now` on one clock.
+ */
+internal fun bearerCheckDue(last: Long, now: Long, wait: Long = BEARER_CHECK_MS): Boolean = last == 0L || now - last >= wait
+
+/**
+ * Whether a hub left a note made here waiting unasked by a look begun at
+ * `since` (seconds): the core marks a note asked only when its hub answered.
+ * The look itself fails for none of them, so this is the only way to tell.
+ */
+internal fun bearersUnheard(items: List<BearerItem>, since: Long): Boolean =
+    items.any { it.made && it.state == BearerStatus.WAITING && (it.checkedAt ?: 0L) < since }

@@ -170,6 +170,8 @@ struct Worker {
     relearned: Option<Instant>,
     // When a round last asked the hubs whether the bearer notes waiting were taken.
     bearers_looked: Option<Instant>,
+    // How many such looks in a row no hub answered.
+    bearers_unanswered: u32,
     // The contacts, as the settings file keeps them, where there is none
     // (a wallet kept in memory): gone with the wallet.
     contacts_in_memory: Option<String>,
@@ -343,6 +345,7 @@ impl Worker {
         self.problem = None;
         self.relearned = None;
         self.bearers_looked = None;
+        self.bearers_unanswered = 0;
         self.health.forget();
         self.checking = false;
         self.chain_checked = false;
@@ -591,14 +594,16 @@ async fn top_up_bridges(wallet: &WebWallet) {
     }
 }
 
-/// If a bearer note waits and no round asked the hubs about one for five
-/// minutes, ask whether it was taken, as Android's rounds do. Never takes
-/// one back; the page is told when a note's state changed.
+/// If a bearer note waits and no round asked the hubs about one for
+/// [`bearers::look_wait`], ask whether it was taken, as Android's rounds do:
+/// sooner again after a look no hub answered. Never takes one back; the page
+/// is told when a note's state changed.
 async fn look_into_bearers(wallet: &WebWallet) {
     let due = WORKER.with_borrow(|worker| {
+        let wait = bearers::look_wait(worker.bearers_unanswered);
         worker
             .bearers_looked
-            .is_none_or(|last| last.elapsed() >= Duration::from_secs(300))
+            .is_none_or(|last| last.elapsed() >= wait)
     });
     if !due {
         return;
@@ -611,9 +616,23 @@ async fn look_into_bearers(wallet: &WebWallet) {
         return;
     }
     WORKER.with_borrow_mut(|worker| worker.bearers_looked = Some(Instant::now()));
-    if bearers::check(wallet).await.is_ok() {
-        WORKER.with_borrow_mut(|worker| worker.revision = worker.revision.saturating_add(1));
-    }
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs().try_into().unwrap_or(i64::MAX));
+    let looked = bearers::check(wallet).await;
+    let unheard = looked
+        .as_ref()
+        .map_or(true, |items| bearers::unheard(items, since));
+    WORKER.with_borrow_mut(|worker| {
+        worker.bearers_unanswered = if unheard {
+            worker.bearers_unanswered.saturating_add(1)
+        } else {
+            0
+        };
+        if looked.is_ok() {
+            worker.revision = worker.revision.saturating_add(1);
+        }
+    });
 }
 
 /// Write the balance down for Stats, as Android does after each look at the

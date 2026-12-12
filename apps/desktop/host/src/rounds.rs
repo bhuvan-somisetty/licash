@@ -4,10 +4,10 @@
 
 use std::{
     sync::{atomic::Ordering, Arc},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use licash_mobile::{ChainSource, ContractState, LicashError, Wallet};
+use licash_mobile::{bearers, ChainSource, ContractState, LicashError, Wallet};
 
 use crate::{
     connections::{connections, Bitcoin, Look, Relays},
@@ -19,9 +19,6 @@ pub const ROUND: Duration = Duration::from_secs(20);
 
 /// How often the hubs are asked again what they serve.
 const RELEARN: Duration = Duration::from_secs(10 * 60);
-
-/// How often a round asks the hubs whether the bearer notes waiting were taken.
-const BEARER_LOOK: Duration = Duration::from_secs(5 * 60);
 
 /// How often the swap providers announced are looked for again, and
 /// after a failure to.
@@ -295,9 +292,11 @@ impl Host {
     }
 
     /// If a bearer note waits and no round asked the hubs about one for
-    /// [`BEARER_LOOK`], ask whether it was taken. Never takes one back.
+    /// [`bearers::look_wait`], ask whether it was taken: sooner again after a
+    /// look no hub answered. Never takes one back.
     fn look_into_bearers(&self, w: &Arc<Wallet>) {
-        if lock(&self.bearers_looked).is_some_and(|at| at.elapsed() < BEARER_LOOK) {
+        let wait = bearers::look_wait(*lock(&self.bearers_unanswered));
+        if lock(&self.bearers_looked).is_some_and(|at| at.elapsed() < wait) {
             return;
         }
         let waiting = w.bearers().is_ok_and(|all| {
@@ -308,10 +307,23 @@ impl Host {
             return;
         }
         *lock(&self.bearers_looked) = Some(Instant::now());
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs().try_into().unwrap_or(i64::MAX));
         let _held = self.hold();
-        if let Err(e) = w.check_bearers() {
-            tracing::info!("bearer notes not looked into: {e}");
-        }
+        let unheard = match w.check_bearers() {
+            Ok(items) => bearers::unheard(&items, since),
+            Err(e) => {
+                tracing::info!("bearer notes not looked into: {e}");
+                true
+            }
+        };
+        let mut unanswered = lock(&self.bearers_unanswered);
+        *unanswered = if unheard {
+            unanswered.saturating_add(1)
+        } else {
+            0
+        };
     }
 
     /// What a round owes its deadlines and the progress the user watches,

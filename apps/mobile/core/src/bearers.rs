@@ -7,7 +7,7 @@
 //! cap and never expires, and nothing is reclaimed unless its owner
 //! recovers it ([`recover`]). Looking ([`check`]) never sweeps.
 
-use std::sync::Mutex;
+use std::{sync::Mutex, time::Duration};
 
 use licash_wallet::{
     Bearer, BearerDrop, BearerNote, BearerRead, BearerReader, BearerState, Msat, Transport,
@@ -348,6 +348,32 @@ pub fn list<T: Transport>(
     Ok(wallet.bearers()?.into_iter().map(item).collect())
 }
 
+/// How long a round waits before asking the hubs again whether the bearer
+/// notes waiting were taken, after a look a hub answered.
+const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// How long a round waits after the first look no hub answered; each one
+/// in a row doubles it, up to [`LOOK_EVERY`].
+const LOOK_RETRY: Duration = Duration::from_secs(30);
+
+/// How long a round waits before the next look into the bearer notes
+/// waiting, after `unanswered` looks in a row that no hub answered.
+pub fn look_wait(unanswered: u32) -> Duration {
+    match unanswered {
+        0 => LOOK_EVERY,
+        n => (LOOK_RETRY * 2u32.saturating_pow((n - 1).min(10))).min(LOOK_EVERY),
+    }
+}
+
+/// Whether a look begun at `since` (seconds since 1970) left a note made
+/// here waiting unasked: the wallet marks a note asked only when its hub
+/// answered, and the look itself fails for none of them.
+pub fn unheard(items: &[BearerItem], since: i64) -> bool {
+    items.iter().any(|i| {
+        i.made && i.state == BearerStatus::Waiting && i.checked_at.is_none_or(|at| at < since)
+    })
+}
+
 /// Ask the hubs whether the bearer notes in limbo were taken: never sweeps.
 pub async fn check<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
@@ -370,5 +396,47 @@ pub async fn resume<T: Transport>(wallet: &licash_wallet::Wallet<T>) {
             }
         }
         Err(e) => tracing::warn!(%e, "bearer notes not resumed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(state: BearerStatus, made: bool, checked_at: Option<i64>) -> BearerItem {
+        BearerItem {
+            id: "ab".into(),
+            made,
+            hub: "https://hub.example".into(),
+            amount_msat: 5_000_000,
+            state,
+            text: None,
+            created_at: 1,
+            checked_at,
+            settled_at: None,
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn a_look_no_hub_answered_is_made_again_sooner_up_to_the_usual_wait() {
+        let secs: Vec<u64> = [0, 1, 2, 3, 4, 5, 500, u32::MAX]
+            .into_iter()
+            .map(|n| look_wait(n).as_secs())
+            .collect();
+        assert_eq!(secs, [300, 30, 60, 120, 240, 300, 300, 300]);
+    }
+
+    #[test]
+    fn a_waiting_note_no_hub_answered_for_is_unheard() {
+        assert!(unheard(&[note(BearerStatus::Waiting, true, None)], 100));
+        assert!(unheard(&[note(BearerStatus::Waiting, true, Some(99))], 100));
+        assert!(!unheard(
+            &[note(BearerStatus::Waiting, true, Some(100))],
+            100
+        ));
+        assert!(!unheard(&[note(BearerStatus::Claimed, true, None)], 100));
+        assert!(!unheard(&[note(BearerStatus::Waiting, false, None)], 100));
+        assert!(!unheard(&[], 100));
     }
 }
