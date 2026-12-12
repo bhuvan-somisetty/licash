@@ -173,7 +173,7 @@ internal fun FirstCatchUp(engine: Engine, ui: Ui) {
     ) {
         CatchingUp(engine, ui)
         Text(
-            "You can leave the app: it keeps catching up, its progress in a notification.",
+            leaveSays(notificationsOn()),
             modifier = Modifier.padding(bottom = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

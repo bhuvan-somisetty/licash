@@ -105,6 +105,17 @@ class SyncTest {
     }
 
     @Test
+    fun a_notification_is_promised_only_where_one_shows() {
+        assertTrue(notifies(sdk = 32, granted = false))
+        assertTrue(notifies(sdk = 33, granted = true))
+        assertFalse(notifies(sdk = 33, granted = false))
+        assertFalse(notifies(sdk = 35, granted = false))
+        assertEquals("You can leave the app: it keeps catching up, its progress in a notification.", leaveSays(true))
+        assertEquals("You can leave the app: it keeps catching up.", leaveSays(false))
+        assertFalse(leaveSays(false).contains("notification"))
+    }
+
+    @Test
     fun only_a_new_wallets_first_catching_up_is_shown_on_home() {
         val behind = Ui(chain = ChainStatus(peers = 1, headers = 400, peerHeight = 800), hubs = listOf(hub()))
         assertTrue(firstCatchingUp(behind))
