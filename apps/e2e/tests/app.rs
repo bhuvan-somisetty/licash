@@ -2611,12 +2611,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{:?} funded of {funded}",
         issued.text
     );
-    // Its cost a plain row of the page, the same as quoted.
-    let cost = amount(&phone.by_id("contract-cost", 10).await?.text);
-    ensure!(cost == paid, "{cost} cost on its page, of {paid}");
-    // In advanced mode, since onboarding: forcing it, not yet. Below its
-    // details: scrolled to, as often as the page moves.
-    phone.scroll_to_id("force-close").await?;
+    // Closing it is on its card, above its details.
     let end = phone.scroll_to_id("close-contract").await?;
     phone.tap_view(&end).await?;
     // Closing pays what is held there, up to its cap, onchain by the hub
@@ -2632,7 +2627,13 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.by_id("end-back", 10).await?;
     phone.back().await?;
     phone.gone("end-close", 10).await?;
-    phone.scroll_to_id("close-contract").await?;
+    phone.by_id("close-contract", 10).await?;
+    // Its cost a plain row of the page, the same as quoted.
+    let cost = amount(&phone.by_id("contract-cost", 10).await?.text);
+    ensure!(cost == paid, "{cost} cost on its page, of {paid}");
+    // In advanced mode, since onboarding: forcing it, not yet. Below its
+    // details: scrolled to, as often as the page moves.
+    phone.scroll_to_id("force-close").await?;
     phone.back_to("onchain").await?;
 
     // Its notes protected; nothing left on Bitcoin, its coin spent whole;
