@@ -472,6 +472,16 @@ class WordsTest {
     }
 
     @Test
+    fun the_onchain_row_offers_a_contract_with_the_one_coin_there_is_and_else_asks_for_a_coin() {
+        assertEquals(ADD_ONCHAIN, onchainSub(balance(onchain = 500uL), opening = false, oneCoin = true))
+        assertEquals(CHOOSE_COIN, onchainSub(balance(onchain = 500uL), opening = false, oneCoin = false))
+        assertEquals("Choose a coin", CHOOSE_COIN)
+        assertNull(onchainSub(balance(), opening = false, oneCoin = false))
+        assertNull(onchainSub(balance(onchain = 500uL), opening = true, oneCoin = true))
+        assertNull(onchainSub(balance(onchain = 500uL).copy(moving = 40uL), opening = false, oneCoin = true))
+    }
+
+    @Test
     fun the_onchain_rows_explain_its_total_and_leave_out_what_holds_nothing() {
         val held = balance(onchain = 139_379uL).copy(openingCoins = 100_000uL, fees = 5_000uL, moving = 3_000uL, opening = 2_000uL)
         assertEquals(

@@ -20,14 +20,14 @@ import { COINS_GROUP, coinRow } from "./coin-send-logic";
 import { sendSub } from "./send-logic";
 import { CoinSheet } from "./coin-sheet";
 import { hubSub } from "./settings-hubs";
-import { CoverBar } from "./choose";
+import { CoverBar, OfferSheet, useFitting } from "./choose";
 import { NoteList } from "./notes";
 import { MoveSheet } from "./move";
 import { AFTER_OPENING, CASH_OUT_LEAST, canCashOut, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectedNow, protectLabel, smallestContract, suggestProtecting } from "./vault-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
-import type { Balance, Contract, Dust, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
+import type { Balance, Contract, ContractOffer, ContractQuote, Dust, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
 
 const PROTECTED_MEANS =
   "Your Licash balance that you can recover onchain from a live contract, should its hub fail you. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline.";
@@ -39,7 +39,13 @@ const ON_BITCOIN_MEANS =
   "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or open a contract with it to pay in Licash.";
 /** What bitcoin being opened into a contract is, said on a tap (Money.kt `OPENING_MEANS`). */
 const OPENING_MEANS = "Bitcoin paying for your contract: no longer in your wallet, not yet protecting.";
-const ADD_ONCHAIN = "Open a contract with it";
+/** What the Onchain row of the Balance page says under it, while one coin is to open a contract with and else (Money.kt `ADD_ONCHAIN`, `CHOOSE_COIN`). */
+export const ADD_ONCHAIN = "Open a contract with it";
+export const CHOOSE_COIN = "Choose a coin";
+
+/** What the Onchain row says under it: none while nothing is held, or a coin is moving or a contract opening (Money.kt `onchainSub`). */
+export const onchainSub = (b: Balance, opening: boolean, oneCoin: boolean): string | null =>
+  b.onchain > 0 && b.moving === 0 && !opening ? (oneCoin ? ADD_ONCHAIN : CHOOSE_COIN) : null;
 const NOTHING_ONCHAIN = "Receive at an onchain address, then open a contract with it";
 
 const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
@@ -109,6 +115,40 @@ export function ProtectionShares(props: { balance: Balance; contracts?: Contract
   );
 }
 
+/** The Onchain row: with one coin a contract could be opened with, it opens the contract's sheet for it (Money.kt `Summary`); else the Onchain page, to choose a coin. */
+function OnchainEntry(props: { balance: Balance; value: string; opening: boolean }) {
+  const core = useCore();
+  return core.caps.vaults ? <OnchainWithOffer {...props} /> : <OnchainRow {...props} quote={null} coin={null} />;
+}
+
+function OnchainWithOffer(props: { balance: Balance; value: string; opening: boolean }) {
+  const offer = useAnswer<ContractOffer | null>("contract_offer");
+  const quote = offer?.type === "quoted" ? offer.quote : null;
+  const fits = useFitting(quote);
+  return <OnchainRow {...props} quote={quote} coin={fits && fits.length === 1 ? fits[0]!.outpoint : null} />;
+}
+
+function OnchainRow(props: { balance: Balance; value: string; opening: boolean; quote: ContractQuote | null; coin: string | null }) {
+  const router = useRouter();
+  const [offering, setOffering] = useState(false);
+  const { quote, coin } = props;
+  useEffect(() => {
+    if (!coin) setOffering(false);
+  }, [coin]);
+  return (
+    <>
+      <Entry
+        title="Onchain"
+        value={props.value}
+        sub={onchainSub(props.balance, props.opening, coin !== null) ?? undefined}
+        onClick={() => (coin ? setOffering(true) : router.push({ page: "money", sub: "onchain" }))}
+        testid="onchain"
+      />
+      {offering && quote && coin ? <OfferSheet q={quote} coin={coin} toHub close={() => setOffering(false)} /> : null}
+    </>
+  );
+}
+
 function Summary() {
   const core = useCore();
   const router = useRouter();
@@ -173,13 +213,7 @@ function Summary() {
             </div>
           );
         })}
-        <Entry
-          title="Onchain"
-          value={said[held.length]}
-          sub={balance.onchain > 0 && balance.moving === 0 ? ADD_ONCHAIN : undefined}
-          onClick={() => router.push({ page: "money", sub: "onchain" })}
-          testid="onchain"
-        />
+        <OnchainEntry balance={balance} value={said[held.length]!} opening={openingHub(allContracts ?? []) !== null} />
         {/* What a contract being opened takes, apart: it is not onchain any more. */}
         {onWay ? <Entry title={onWay.label} value={said[held.length + 1]} onClick={() => router.push({ page: "money", sub: "onchain" })} testid="opening" /> : null}
       </Group>

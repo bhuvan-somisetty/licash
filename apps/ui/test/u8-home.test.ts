@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { msatDigits } from "../src/format";
 import { AVAILABLE_IN_LICASH, COMING_BACK_ONCHAIN, ON_ITS_WAY, headline, headlineLabel, OPENING_ROW, RETURNING_ROW, onTheWay, onchainRows, safeSplit, settingUpContract, HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { ADD_ONCHAIN, CHOOSE_COIN, onchainSub } from "../src/money";
 import { exposed, percent, protection } from "../src/everyday";
 import { hubCover } from "../src/vault-logic";
 import { balance, contract, history } from "./fixtures";
@@ -214,6 +215,22 @@ describe("bitcoin being opened is told apart from what is onchain (Words.kt safe
     expect(onTheWay({ moving: 0, opening: 0, returning: 25_000 }, true)).toEqual({ label: RETURNING_ROW, amount: 25_000 });
     expect(onTheWay({ moving: 3_000, opening: 0, returning: 25_000 }, false)).toEqual({ label: "Being added", amount: 28_000 });
     expect(settingUpContract([])).toBe(false);
+  });
+});
+
+describe("the Balance page's Onchain row (Money.kt onchainSub)", () => {
+  test("offers a contract with the one coin there is, and else asks for a coin", () => {
+    expect(onchainSub(b({ onchain: 500 }), false, true)).toBe(ADD_ONCHAIN);
+    expect(onchainSub(b({ onchain: 500 }), false, false)).toBe(CHOOSE_COIN);
+    expect(onchainSub(b({}), false, false)).toBeNull();
+    expect(onchainSub(b({ onchain: 500 }), true, true)).toBeNull();
+    expect(onchainSub(b({ onchain: 500, moving: 40 }), false, true)).toBeNull();
+  });
+
+  test("the words are Android's", async () => {
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Money.kt").text();
+    expect(kotlin).toContain(`const val ADD_ONCHAIN = "${ADD_ONCHAIN}"`);
+    expect(kotlin).toContain(`const val CHOOSE_COIN = "${CHOOSE_COIN}"`);
   });
 });
 

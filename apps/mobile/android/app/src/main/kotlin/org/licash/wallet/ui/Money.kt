@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.licash.core.Activity
+import org.licash.core.Balance
 import org.licash.core.Holding
 import org.licash.core.Notes
 import org.licash.core.SendableCoin
@@ -157,6 +158,10 @@ private fun Summary(
     var adding by remember { mutableStateOf<String?>(null) }
     var joining by remember { mutableStateOf(false) }
     var joinError by remember { mutableStateOf<String?>(null) }
+    var offering by remember { mutableStateOf(false) }
+    val offer = ui.offer
+    val onlyCoin = offer?.let(::fitting)?.singleOrNull()
+    LaunchedEffect(onlyCoin == null) { if (onlyCoin == null) offering = false }
     val feel = rememberFeel()
     val joinWait = rememberWait(joining)
     Text(figureFraction(msat(b.total)), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("wallet-total"), style = Heading)
@@ -222,9 +227,9 @@ private fun Summary(
         Entry(
             "Onchain",
             value = said[held.size],
-            sub = ADD_ONCHAIN.takeIf { b.onchain > 0uL && b.moving == 0uL && ui.opening == null },
+            sub = onchainSub(b, ui.opening != null, onlyCoin != null),
             tag = "onchain",
-            onClick = { go(ON_BITCOIN) },
+            onClick = { if (onlyCoin != null) offering = true else go(ON_BITCOIN) },
         )
         onWay?.let { (label, _) ->
             Divider()
@@ -244,6 +249,9 @@ private fun Summary(
                 )
             }
         }
+    }
+    if (offering && offer != null && onlyCoin != null) {
+        OfferSheet(engine, offer, coin = onlyCoin.outpoint, toHub = go) { offering = false }
     }
     adding?.let { url ->
         Sheet(name(url), dismiss = { adding = null; joinError = null }, dismissable = !joining) {
@@ -287,6 +295,13 @@ internal const val OPENING_MEANS = "Bitcoin paying for your contract: no longer 
 
 /** What the On Bitcoin page does with bitcoin held, said under its row. */
 internal const val ADD_ONCHAIN = "Open a contract with it"
+
+/** What it says instead while no one coin of it is to open a contract with. */
+internal const val CHOOSE_COIN = "Choose a coin"
+
+/** What the Onchain row says under it: none while nothing is held, or a coin is moving or a contract opening. */
+internal fun onchainSub(b: Balance, opening: Boolean, oneCoin: Boolean): String? =
+    (if (oneCoin) ADD_ONCHAIN else CHOOSE_COIN).takeIf { b.onchain > 0uL && b.moving == 0uL && !opening }
 
 internal fun noteCount(notes: List<Notes>): ULong = notes.size.toULong()
 
