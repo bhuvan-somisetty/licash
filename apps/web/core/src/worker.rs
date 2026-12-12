@@ -783,16 +783,17 @@ fn note_birthday(event: metadata::NoteEvent) {
 }
 
 /// The hub at `url` trusted, and what it says of itself now.
-async fn trust_hub(url: &str) -> Result<Hub, Failure> {
+async fn trust_hub(url: &str, adding: bool) -> Result<Hub, Failure> {
     let wallet = current_wallet()?;
     let url = hub_url(url)?;
     let providers = WORKER.with_borrow(Worker::provider_list);
     crate::nostr_ops::keysets_witnessed(&wallet, &url, providers).await?;
-    Ok(Hub::of(
-        url.clone(),
-        &wallet.add_hub(&url).await?,
-        wallet.network(),
-    ))
+    let info = if adding {
+        wallet.add_hub(&url).await?
+    } else {
+        wallet.relearn_hub(&url).await?
+    };
+    Ok(Hub::of(url, &info, wallet.network()))
 }
 
 /// The log of the worker as one file to save, headed by what helps reading
@@ -1600,10 +1601,11 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "birthday_due" false () => WORKER.with_borrow(|worker| worker.birthday_note == metadata::Note::Due);
         "birthday_noted" true () => birthday_noted();
         "hubs" false () => ops::hubs(w()?.as_ref())?;
-        "add_hub" true (url: String) => trust_hub(&url).await?;
+        "add_hub" true (url: String) => trust_hub(&url, true).await?;
+        "remove_hub" true (url: String) => ops::remove_hub(w()?.as_ref(), &url)?;
         // What the hub serves now, as `add_hub` asks it: the web wallet's hubs
         // are never passed over for not having answered, so none is resting.
-        "relearn_hub" true (url: String) => trust_hub(&url).await?;
+        "relearn_hub" true (url: String) => trust_hub(&url, false).await?;
         // What the hub says of itself now, trusted or not, nothing kept.
         "hub_says" false (url: String) => {
             let wallet = w()?;
@@ -1620,8 +1622,10 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "logs" false () => weblog::LOG.recent();
         "export_logs" false () => export_logs();
         "discover_hubs" false () => ops::discover(w()?.as_ref(), &deploy(), &providers(), &nostr(), &[]).await;
-        "find_hubs" false (relays: Vec<String>) =>
-            ops::discover(w()?.as_ref(), &deploy(), &providers(), &nostr(), &relays).await;
+        "find_hubs" false (relays: Vec<String>) => {
+            let hubs = ops::discover(w()?.as_ref(), &deploy(), &providers(), &nostr(), &relays).await;
+            json!({ "hubs": hubs, "silent": 0, "silent_onion": 0 })
+        };
         // The ways in and out of a hub added, from the providers last asked.
         "hub_ways" false (url: String) => ops::hub_ways_of(w()?.as_ref(), &nostr(), &hub_url(&url)?)?;
         "balance" false () => ops::balance(w()?.as_ref())?;

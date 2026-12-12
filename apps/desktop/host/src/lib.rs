@@ -927,6 +927,7 @@ impl Host {
             "birthday_noted" false () => Ok::<_, LicashError>(());
             "hubs" false () => w.hubs();
             "add_hub" true (url: String) => w.add_hub(url);
+            "remove_hub" true (url: String) => w.remove_hub(url);
             "relearn_hub" true (url: String) => w.relearn_hub(url);
             "hub_ways" false (url: String) => w.hub_ways(url);
             "discover_hubs" false () => w.discover_hubs();

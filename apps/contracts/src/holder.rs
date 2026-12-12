@@ -692,6 +692,46 @@ pub fn code_hubs<T: Transport>(
     Ok(rank_code_hubs(hubs))
 }
 
+/// Whether `wallet` may stop trusting the hub at `url` at `tip` (0 if
+/// unknown, which judges the least over): refused while any contract of
+/// hers at it, reached by any URL the wallet knows it by (or `url`
+/// itself), is not [`Contract::over`], or a recovery of one is not over,
+/// or an opening paid for with notes there has not ended ([`paid::list`]).
+/// Reads only: a wallet that never kept a contract has none. Should what
+/// is kept not be read, it is refused too, as not known to be free.
+pub fn check_hub_removal<T: Transport>(wallet: &Wallet<T>, url: &str, tip: u32) -> Result<()> {
+    let mut urls = wallet.hub_urls(url)?;
+    urls.push(url.to_owned());
+    let kept = || format!("not known whether {url} holds contracts of hers");
+    let file = wallet.path();
+    let contracts = list(file).with_context(kept)?;
+    let there: Vec<&Contract> = contracts.iter().filter(|c| c.at(&urls)).collect();
+    if let Some(c) = there.iter().find(|c| !c.over(tip)) {
+        bail!(
+            "{url} holds contract {} of hers, not over: remove the hub once it is",
+            crate::hex_id(&c.id)
+        );
+    }
+    let recoveries = recovery::recoveries(file).with_context(kept)?;
+    let recovering =
+        (recoveries.iter()).find(|r| !r.stage.over() && there.iter().any(|c| c.id == r.id));
+    if let Some(r) = recovering {
+        bail!(
+            "{url} holds a recovery of hers ({}), not over: remove the hub once it is",
+            crate::hex_id(&r.id)
+        );
+    }
+    let paid = paid::list(file).with_context(kept)?;
+    let at = |hub: &str| {
+        let hub = hub.trim_end_matches('/');
+        urls.iter().any(|u| u.trim_end_matches('/') == hub)
+    };
+    if paid.iter().any(|p| p.ended.is_none() && at(&p.hub)) {
+        bail!("{url} has an opening she paid for with notes, not over: remove the hub once it is");
+    }
+    Ok(())
+}
+
 /// `hubs`, each with what is held there and the caps of its live
 /// contracts, as [`code_hubs`] orders them.
 fn rank_code_hubs(mut hubs: Vec<(String, u64, u64)>) -> Vec<String> {
@@ -1964,6 +2004,108 @@ mod tests {
         assert_eq!(read, HashMap::from([([1; 32], 20_000)]));
         // Read again, as kept for the process: the same.
         assert_eq!(reserves(&file, &all).unwrap(), read);
+    }
+
+    fn wallet_at(dir: &Path) -> Wallet<Nowhere> {
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        Wallet::create(&dir.join("wallet.sqlite"), &[7; 32], regtest, Nowhere).unwrap()
+    }
+
+    fn kept_contract(store: &Store, id: u8, hub: &str, close_height: u32) -> [u8; 32] {
+        let id = [id; 32];
+        let new = New {
+            id,
+            hub,
+            mock: true,
+            deposit: OutPoint {
+                txid: bitcoin::Txid::all_zeros(),
+                vout: u32::from(id[0]),
+            },
+            value: 60_000,
+            price: 23_000,
+            cap: 4_096,
+            assert_height: 300,
+            close_height,
+            since: 0,
+            state: b"",
+        };
+        store.insert(&new).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_hub_of_a_wallet_with_no_contracts_may_be_removed_and_nothing_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet_at(dir.path());
+        check_hub_removal(&wallet, "http://hub.example", 0).unwrap();
+        assert!(Store::existing(wallet.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_hub_with_a_contract_not_over_at_any_of_its_urls_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet_at(dir.path());
+        let store = Store::open(wallet.path()).unwrap();
+        let id = kept_contract(&store, 1, "http://hub.example", 500);
+        for url in ["http://hub.example", "http://hub.example/"] {
+            let refused = check_hub_removal(&wallet, url, 250).unwrap_err();
+            assert!(refused.to_string().contains("not over"), "{refused}");
+        }
+        check_hub_removal(&wallet, "http://other.example", 250).unwrap();
+        store.set_fate(&id, Fate::Live).unwrap();
+        check_hub_removal(&wallet, "http://hub.example", 499).unwrap_err();
+        check_hub_removal(&wallet, "http://hub.example", 0).unwrap_err();
+        check_hub_removal(&wallet, "http://hub.example", 500).unwrap();
+        store.set_fate(&id, Fate::Dead).unwrap();
+        check_hub_removal(&wallet, "http://hub.example", 0).unwrap();
+    }
+
+    #[test]
+    fn a_hub_with_a_contract_given_up_may_be_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet_at(dir.path());
+        let store = Store::open(wallet.path()).unwrap();
+        let id = kept_contract(&store, 1, "http://hub.example", 500);
+        store.abandon(&id, "changed her mind").unwrap();
+        check_hub_removal(&wallet, "http://hub.example", 0).unwrap();
+    }
+
+    #[test]
+    fn a_hub_with_a_recovery_not_over_is_kept_though_its_contract_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet_at(dir.path());
+        let store = Store::open(wallet.path()).unwrap();
+        let id = kept_contract(&store, 1, "http://hub.example", 500);
+        store.set_fate(&id, Fate::Dead).unwrap();
+        assert!(store.start_recovery(&id, 1, "claiming", b"").unwrap());
+        let refused = check_hub_removal(&wallet, "http://hub.example", 0).unwrap_err();
+        assert!(refused.to_string().contains("recovery"), "{refused}");
+        check_hub_removal(&wallet, "http://other.example", 0).unwrap();
+        let saved = store
+            .save_recovery(&id, ("claiming", b""), "done", false, b"")
+            .unwrap();
+        assert!(saved);
+        check_hub_removal(&wallet, "http://hub.example", 0).unwrap();
+    }
+
+    #[test]
+    fn a_hub_with_an_opening_paid_for_not_ended_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet_at(dir.path());
+        let store = Store::open(wallet.path()).unwrap();
+        store
+            .insert_paid(
+                "ticket",
+                "http://hub.example/",
+                (1_008, u64::MAX, None),
+                24_000,
+            )
+            .unwrap();
+        let refused = check_hub_removal(&wallet, "http://hub.example", 0).unwrap_err();
+        assert!(refused.to_string().contains("paid for"), "{refused}");
+        check_hub_removal(&wallet, "http://other.example", 0).unwrap();
+        store.end_paid("ticket", "opened").unwrap();
+        check_hub_removal(&wallet, "http://hub.example", 0).unwrap();
     }
 
     /// Her Open, its answer lost, is sent again with her quote, as the

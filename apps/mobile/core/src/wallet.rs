@@ -365,7 +365,7 @@ impl Wallet {
             .iter()
             .filter(|(url, _)| url.starts_with("https://") && !licash_nostr::onion(url))
             .map(|(url, _)| async move {
-                if let Err(e) = self.wallet.add_hub(url).await {
+                if let Err(e) = self.wallet.relearn_hub(url).await {
                     tracing::info!(%url, "asking the hub what URLs it names: {e}");
                 }
             });
@@ -411,10 +411,19 @@ impl Wallet {
     /// alone is reached over HTTPS, or HTTP for an onion service.
     pub fn add_hub(&self, url: String) -> Result<Hub, LicashError> {
         let _timed = crate::log::timed("add_hub");
-        let url = self.hub_url(&url)?;
+        self.learn_hub(&url, false)
+    }
+
+    /// The hub at `url` learned: added, or for `relearn` only asked again,
+    /// refused unless trusted already.
+    fn learn_hub(&self, url: &str, relearn: bool) -> Result<Hub, LicashError> {
+        let url = self.hub_url(url)?;
         let url = url.as_str();
         self.keysets_witnessed(url)?;
-        let info = self.operation(self.wallet.add_hub(url))?;
+        let info = match relearn {
+            true => self.operation(self.wallet.relearn_hub(url))?,
+            false => self.operation(self.wallet.add_hub(url))?,
+        };
         self.onions();
         // Its URL as the wallet keeps it.
         let mut kept = self.wallet.hubs()?.into_iter();
@@ -479,7 +488,9 @@ impl Wallet {
 
     /// [`Wallet::add_hub`] again, for what the hub at `url` serves now,
     /// as the app asks by itself: not while it did not answer lately
-    /// ([`Wallet::hub_resting_ms`]), unavailable at once instead.
+    /// ([`Wallet::hub_resting_ms`]), unavailable at once instead. Refused
+    /// unless the hub is trusted already: it never adds one, nor trusts
+    /// one only visited.
     pub fn relearn_hub(&self, url: String) -> Result<Hub, LicashError> {
         if let Some(ms) = self.hub_resting_ms(url.clone()) {
             return Err(LicashError::Unavailable {
@@ -489,7 +500,8 @@ impl Wallet {
                 ),
             });
         }
-        self.add_hub(url)
+        let _timed = crate::log::timed("relearn_hub");
+        self.learn_hub(&url, true)
     }
 
     /// How much longer, in ms, what runs by itself passes over the hub at

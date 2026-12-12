@@ -179,6 +179,18 @@ fn alice_at(file: &Path) -> String {
 }
 
 #[test]
+fn removing_the_last_hub_stops_receiving_until_it_is_added_again() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", Some(&hub));
+    json(&alice, &["hub", "remove", &hub.url()]);
+    assert_eq!(json(&alice, &["hub", "list"]), serde_json::json!([]));
+    failed(wallet(&alice, &["receive"], None), 1, "no hub");
+    json(&alice, &["hub", "add", &hub.url()]);
+    assert!(json(&alice, &["receive"])["code"].is_string());
+}
+
+#[test]
 fn owners_pay_and_get_paid_on_the_command_line() {
     let hub = Server::start(FEE);
     let dir = tempfile::tempdir().unwrap();
@@ -3643,4 +3655,138 @@ fn json_in(file: &Path, args: &[&str], input: &str) -> Value {
     let mut all = vec!["--json"];
     all.extend(args);
     serde_json::from_str(&ok(wallet(file, &all, Some(input)))).unwrap()
+}
+
+/// `licash-wallet --wallet <file> --json init <args>` with
+/// `LICASH_RECOMMENDED_HUBS` set to `recommended` if given.
+fn init_recommending(file: &Path, recommended: Option<&str>, args: &[&str]) -> Output {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_licash-wallet"));
+    command
+        .arg("--wallet")
+        .arg(file)
+        .args(["--json", "init"])
+        .args(args)
+        .env_remove("LICASH_WALLET_PROXY")
+        .env_remove("LICASH_WALLET_TOR")
+        .env_remove("LICASH_WALLET_CHAIN")
+        .env_remove("LICASH_WALLET_LOG")
+        .env_remove("LICASH_WALLET_RELAYS")
+        .env_remove("RUST_LOG")
+        .env("LICASH_WALLET_NO_COLLECT", "true")
+        .env("LICASH_WALLET_NETWORK", "regtest")
+        .env_remove("LICASH_RECOMMENDED_HUBS");
+    if let Some(recommended) = recommended {
+        command.env("LICASH_RECOMMENDED_HUBS", recommended);
+    }
+    command.output().unwrap()
+}
+
+#[test]
+fn init_trusts_the_hubs_recommended_for_its_network_and_reports_those_it_cannot() {
+    let mut down = Server::start(FEE);
+    let up = Server::start(FEE);
+    down.down();
+    let dir = tempfile::tempdir().unwrap();
+    let recommended = serde_json::json!({
+        "regtest": [
+            { "url": up.url(), "name": "up" },
+            { "url": down.url(), "name": "down" },
+        ],
+        "signet": [{ "url": "https://signet.example", "name": "elsewhere" }],
+    })
+    .to_string();
+
+    let file = dir.path().join("a").join("wallet.sqlite");
+    let created: Value =
+        serde_json::from_str(&ok(init_recommending(&file, Some(&recommended), &[]))).unwrap();
+    let rows = created["recommended_hubs"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{created}");
+    assert_eq!(rows[0]["url"], up.url());
+    assert_eq!(rows[0]["added"], true);
+    assert_eq!(rows[0]["fees"]["spend"]["base_msat"], 1_000);
+    assert_eq!(rows[1]["url"], down.url());
+    assert_eq!(rows[1]["added"], false);
+    assert!(!rows[1]["error"].as_str().unwrap().is_empty(), "{created}");
+    let hubs = json(&file, &["hub", "list"]);
+    assert_eq!(hubs.as_array().unwrap().len(), 1, "{hubs}");
+    assert_eq!(hubs[0]["url"], up.url());
+
+    let plain = dir.path().join("plain").join("wallet.sqlite");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_licash-wallet"))
+        .arg("--wallet")
+        .arg(&plain)
+        .arg("init")
+        .env("LICASH_WALLET_NETWORK", "regtest")
+        .env("LICASH_WALLET_NO_COLLECT", "true")
+        .env("LICASH_RECOMMENDED_HUBS", &recommended)
+        .output()
+        .unwrap();
+    let said = ok(output);
+    assert!(
+        said.contains(&format!("added recommended hub up: {}", up.url())),
+        "{said}"
+    );
+    assert!(
+        said.contains("recommended hub down not added") && said.contains("the wallet is created"),
+        "{said}"
+    );
+    assert!(said.contains(&format!("hub add {}", down.url())), "{said}");
+}
+
+#[test]
+fn init_trusts_no_hub_unless_recommended_for_its_network() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = serde_json::json!({
+        "signet": [{ "url": hub.url(), "name": "x" }],
+    })
+    .to_string();
+    for (name, recommended) in [
+        ("unset", None),
+        ("empty", Some("")),
+        ("other", Some(&*elsewhere)),
+    ] {
+        let file = dir.path().join(name).join("wallet.sqlite");
+        let created: Value =
+            serde_json::from_str(&ok(init_recommending(&file, recommended, &[]))).unwrap();
+        assert_eq!(created["recommended_hubs"], serde_json::json!([]), "{name}");
+        assert_eq!(
+            json(&file, &["hub", "list"]),
+            serde_json::json!([]),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn init_refuses_a_malformed_recommendation_before_creating_the_wallet() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("bad").join("wallet.sqlite");
+    for wrong in [
+        "nope",
+        r#"{"regtest":[{"url":"https://x"}]}"#,
+        r#"{"elsewhere":[]}"#,
+    ] {
+        let output = init_recommending(&file, Some(wrong), &[]);
+        failed(output, 1, "LICASH_RECOMMENDED_HUBS");
+        assert!(
+            !file.exists() && !file.parent().unwrap().exists(),
+            "{wrong}"
+        );
+    }
+    ok(init_recommending(&file, None, &[]));
+}
+
+#[test]
+fn init_does_not_recommend_hubs_to_a_wallet_that_exists() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (file, _) = party(dir.path(), "old", None);
+    let recommended = serde_json::json!({ "regtest": [{ "url": hub.url(), "name": "x" }] });
+    failed(
+        init_recommending(&file, Some(&recommended.to_string()), &[]),
+        1,
+        "",
+    );
+    assert_eq!(json(&file, &["hub", "list"]), serde_json::json!([]));
 }

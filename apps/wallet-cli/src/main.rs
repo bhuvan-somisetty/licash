@@ -459,6 +459,8 @@ enum HistoryKind {
 enum HubCommand {
     /// Trust the hub at URL, or learn again what it charges.
     Add { url: String },
+    /// Stop trusting an unused hub. Payments there will no longer be collected.
+    Remove { url: String },
     /// The hubs trusted, and their fees.
     List,
     /// What a hub charges now, and agree to it.
@@ -914,7 +916,25 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
     let json = cli.json;
     match cli.command {
         Command::Init { network, chain } => {
-            return init(&path, network, chain.as_deref(), transport, json).await
+            let given = match std::env::var(RECOMMENDED_HUBS) {
+                Ok(text) => Some(text),
+                Err(std::env::VarError::NotPresent) => None,
+                Err(e) => bail!("{RECOMMENDED_HUBS}: {e}"),
+            };
+            let hubs = recommended_hubs(given.as_deref(), network)?;
+            let route = match hubs.is_empty() {
+                true => None,
+                false => Some(route(tor, cli.proxy.as_deref())?),
+            };
+            return init(
+                &path,
+                network,
+                chain.as_deref(),
+                transport,
+                (&hubs, route),
+                json,
+            )
+            .await;
         }
         Command::Discover {
             relays,
@@ -1076,11 +1096,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             command: HubCommand::Add { url },
         } => {
             let route = route(tor.clone(), cli.proxy.as_deref())?;
-            let witnessed = keysets_witnessed(&wallet, &route, &url).await?;
-            if let Some(refused) = witnessed.refusal(&url) {
-                return Err(refused.into());
-            }
-            let info = wallet.add_hub(&url).await?;
+            let (info, witnessed) = trust_hub(&wallet, &route, &url).await?;
             let fees = info.fees;
             let charges =
                 match fees.spend == licash_api::SpendFee::default() && fees.output_msat.is_zero() {
@@ -1100,6 +1116,14 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     None => charges,
                 },
             );
+        }
+        Command::Hub {
+            command: HubCommand::Remove { url },
+        } => {
+            let tip = wallet.silent_next()?.unwrap_or(0).saturating_sub(1);
+            licash_contracts::holder::check_hub_removal(&wallet, &url, tip)?;
+            wallet.remove_hub(&url)?;
+            show(json, json!({ "removed": url }), "hub removed".into());
         }
         Command::Hub {
             command: HubCommand::List,
@@ -1783,6 +1807,83 @@ async fn keysets_witnessed(
     }
 }
 
+/// Trust the hub at `url`, as `hub add` does: after asking the swap
+/// providers of its keysets, refused if they prove it wrong ([`keysets_witnessed`]).
+async fn trust_hub(
+    wallet: &Wallet<Http>,
+    route: &Route,
+    url: &str,
+) -> anyhow::Result<(licash_api::Info, licash_wallet::Witnessed)> {
+    let witnessed = keysets_witnessed(wallet, route, url).await?;
+    if let Some(refused) = witnessed.refusal(url) {
+        return Err(refused.into());
+    }
+    let info = wallet.add_hub(url).await?;
+    Ok((info, witnessed))
+}
+
+/// The env var naming the hubs `init` trusts at once, as JSON by network.
+const RECOMMENDED_HUBS: &str = "LICASH_RECOMMENDED_HUBS";
+
+/// A hub recommended to start with: its address and the name shown.
+#[derive(Debug, PartialEq, Eq)]
+struct Recommended {
+    url: String,
+    name: String,
+}
+
+/// The hubs `text` (the value of [`RECOMMENDED_HUBS`], JSON as
+/// `{"mutinynet":[{"url":"https://hub.example.org","name":"example.org"}]}`)
+/// recommends for `network`: none if it is absent, empty or names none
+/// there. Fails, whatever the network, if any of it is malformed: a wrong
+/// value must not pass as none.
+fn recommended_hubs(text: Option<&str>, network: ChainProfile) -> anyhow::Result<Vec<Recommended>> {
+    const NETWORKS: [&str; 4] = ["bitcoin", "signet", "mutinynet", "regtest"];
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let parsed: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| anyhow::anyhow!("{RECOMMENDED_HUBS} is not JSON: {e}"))?;
+    let Some(by_network) = parsed.as_object() else {
+        bail!("{RECOMMENDED_HUBS} must be an object of hubs by network");
+    };
+    let mut found = Vec::new();
+    for (name, hubs) in by_network {
+        if !NETWORKS.contains(&name.as_str()) {
+            bail!(
+                "{RECOMMENDED_HUBS}: no network \"{name}\" ({})",
+                NETWORKS.join(", ")
+            );
+        }
+        let Some(hubs) = hubs.as_array() else {
+            bail!("{RECOMMENDED_HUBS}: \"{name}\" must be a list of hubs");
+        };
+        for (i, hub) in hubs.iter().enumerate() {
+            let field = |key: &str| hub.get(key).and_then(serde_json::Value::as_str);
+            let url = field("url").filter(|url| {
+                let host = url
+                    .strip_prefix("https://")
+                    .or_else(|| url.strip_prefix("http://"));
+                host.and_then(|host| host.chars().next())
+                    .is_some_and(|c| c != '/' && !c.is_whitespace())
+            });
+            let Some(url) = url else {
+                bail!("{RECOMMENDED_HUBS}: \"{name}\"[{i}] needs a \"url\" of http or https");
+            };
+            let Some(label) = field("name").map(str::trim).filter(|name| !name.is_empty()) else {
+                bail!("{RECOMMENDED_HUBS}: \"{name}\"[{i}] needs a \"name\"");
+            };
+            if name == network.name() {
+                found.push(Recommended {
+                    url: url.to_owned(),
+                    name: label.to_owned(),
+                });
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// The relays `discover` asks: those `given`, else those the hubs of the
 /// wallet `known` name if it is of `network`, else the well-known public
 /// ones for `network` ([`licash_nostr::default_relays`]), their onion
@@ -2081,6 +2182,7 @@ async fn init(
     network: ChainProfile,
     chain: Option<&str>,
     transport: Http,
+    (recommended, route): (&[Recommended], Option<Route>),
     json: bool,
 ) -> anyhow::Result<()> {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -2117,11 +2219,46 @@ async fn init(
     let scans = from.map_or(String::new(), |tip| {
         format!("\nlooks for its coins on Bitcoin from block {tip}")
     });
+    let mut hubs = Vec::new();
+    let mut said = String::new();
+    if let Some(route) = &route {
+        for hub in recommended {
+            let shown = licash_api::text::terminal(&hub.name);
+            let outcome = trust_hub(&wallet, route, &hub.url).await;
+            let row = match &outcome {
+                Ok((info, witnessed)) => {
+                    said.push_str(&format!("\nadded recommended hub {shown}: {}", hub.url));
+                    if let Some(w) = say::witnessed(witnessed) {
+                        said.push_str(&format!("\n  {w}"));
+                    }
+                    json!({
+                        "url": hub.url, "name": hub.name, "added": true, "error": null,
+                        "fees": info.fees, "keysets_confirmed": witnessed.confirmed.len(),
+                    })
+                }
+                Err(e) => {
+                    let why = licash_api::text::terminal(&format!("{e:#}"));
+                    said.push_str(&format!(
+                        "\nrecommended hub {shown} not added: {why}\n  the wallet is created: \
+                         `licash-wallet hub add {}` tries again",
+                        hub.url
+                    ));
+                    json!({
+                        "url": hub.url, "name": hub.name, "added": false, "error": format!("{e:#}"),
+                    })
+                }
+            };
+            hubs.push(row);
+        }
+    }
     show(
         json,
-        json!({ "wallet": path, "address": address, "network": network.name(), "from": from }),
+        json!({
+            "wallet": path, "address": address, "network": network.name(), "from": from,
+            "recommended_hubs": hubs,
+        }),
         format!(
-            "created {} for {network}\naddress {address}{scans}\nBack up this file: the seed alone does not restore its notes.",
+            "created {} for {network}\naddress {address}{scans}{said}\nBack up this file: the seed alone does not restore its notes.",
             path.display()
         ),
     );
@@ -3182,6 +3319,84 @@ fn default_path() -> anyhow::Result<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
         .context("no wallet file: give --wallet")?;
     Ok(data.join("licash").join("wallet.sqlite"))
+}
+
+#[cfg(test)]
+mod recommended_hubs_tests {
+    use super::*;
+
+    const TEXT: &str = r#"{
+        "mutinynet": [{"url": "https://a.example", "name": " A "}],
+        "regtest": [{"url": "http://127.0.0.1:1", "name": "b"}, {"url": "https://c.example", "name": "c"}]
+    }"#;
+
+    fn urls(text: Option<&str>, network: ChainProfile) -> anyhow::Result<Vec<String>> {
+        Ok(recommended_hubs(text, network)?
+            .into_iter()
+            .map(|hub| hub.url)
+            .collect())
+    }
+
+    #[test]
+    fn none_is_given_where_nothing_is_set_or_the_network_has_none() {
+        for text in [None, Some(""), Some(" \n"), Some("{}")] {
+            assert!(urls(text, ChainProfile::Mutinynet).unwrap().is_empty());
+        }
+        assert!(urls(Some(TEXT), ChainProfile::Core30Mainnet)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn only_the_hubs_of_the_network_are_recommended_in_order() {
+        let mutinynet = recommended_hubs(Some(TEXT), ChainProfile::Mutinynet).unwrap();
+        assert_eq!(
+            mutinynet,
+            [Recommended {
+                url: "https://a.example".into(),
+                name: "A".into()
+            }]
+        );
+        assert_eq!(
+            urls(Some(TEXT), ChainProfile::Core30DefaultRegtest).unwrap(),
+            ["http://127.0.0.1:1", "https://c.example"]
+        );
+    }
+
+    #[test]
+    fn a_malformed_value_fails_whatever_the_network() {
+        let wrong = [
+            ("nope", "not JSON"),
+            ("[]", "object"),
+            (r#"{"testnet":[]}"#, "no network \"testnet\""),
+            (r#"{"regtest":{}}"#, "list of hubs"),
+            (
+                r#"{"regtest":[{"name":"x"}]}"#,
+                "\"regtest\"[0] needs a \"url\"",
+            ),
+            (
+                r#"{"regtest":[{"url":"ftp://x","name":"x"}]}"#,
+                "needs a \"url\"",
+            ),
+            (
+                r#"{"regtest":[{"url":"https:///x","name":"x"}]}"#,
+                "needs a \"url\"",
+            ),
+            (
+                r#"{"regtest":[{"url":"https://x","name":" "}]}"#,
+                "needs a \"name\"",
+            ),
+            (
+                r#"{"bitcoin":[{"url":"https://x"}]}"#,
+                "\"bitcoin\"[0] needs a \"name\"",
+            ),
+        ];
+        for (text, says) in wrong {
+            let e = urls(Some(text), ChainProfile::Core30DefaultRegtest).unwrap_err();
+            assert!(e.to_string().contains(says), "{text}: {e}");
+            assert!(e.to_string().contains(RECOMMENDED_HUBS), "{text}: {e}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -51,6 +51,33 @@ too.
 A wallet trusts hubs of one network, `bitcoin` unless `init --network`
 names `regtest`, `signet` or `mutinynet`.
 
+`hub remove URL` stops trusting the hub and collecting payments there,
+without deleting its history. Move funds and finish pending payments and
+contracts first. `hub add URL` trusts it again. Without a trusted hub,
+`receive` produces no Licash payment code. The raw hex identity printed by
+`init` and `receive --address` can still be paid by handing over a payment
+file. Taking it with `receive FILE --trust` adds the payer's hub.
+
+A build or deployment may recommend hubs to start with: `init` reads
+`LICASH_RECOMMENDED_HUBS`, JSON of the same format as the apps' (hubs by
+network, each with a `url` and a `name`):
+
+```sh
+LICASH_RECOMMENDED_HUBS='{"mutinynet":[{"url":"https://hub.example.org","name":"example.org"}]}' \
+  licash-wallet init --network mutinynet
+```
+
+None is trusted if it is unset or empty, or names none for the wallet's
+network; no hub is assumed. A value that is not valid, for any network, makes
+`init` fail before it creates anything. Only `init` reads it: a wallet that
+exists is not touched, and `hub add` is the way to trust more. The hubs of
+the wallet's network are then added as `hub add` adds one, with the same
+check of their keysets by swap providers. One that cannot be added (down,
+refused) does not fail `init`: the wallet is created and the hub is said not
+added, with why and the `hub add URL` that tries again; with `--json`,
+`recommended_hubs` lists each with `added`, `error` and, if added, `fees`
+and `keysets_confirmed`.
+
 Amounts in notes are in sat, to the millisatoshi: commands take and show
 up to three decimals (`pay <address> 0.5`), and `--json` gives them as
 numbers of sat, with decimals when not whole. Amounts on Bitcoin

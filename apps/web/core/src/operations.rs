@@ -42,9 +42,17 @@ pub async fn discover(
     relays: &[String],
 ) -> Vec<FoundHub> {
     let mut found = Vec::new();
-    let mut addresses = Vec::new();
+    let mut addresses: Vec<_> = wallet
+        .hubs()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, info)| info.address)
+        .collect();
     for url in deploy {
         if let Ok(info) = wallet.hub_info(url).await {
+            if addresses.contains(&info.address) {
+                continue;
+            }
             addresses.push(info.address);
             let hub = Hub::of(url.clone(), &info, wallet.network());
             found.push((
@@ -130,6 +138,14 @@ fn chain_tip(wallet: &WebWallet) -> u32 {
 #[cfg(not(feature = "vaults"))]
 fn chain_tip(_: &WebWallet) -> u32 {
     0
+}
+
+pub fn remove_hub(wallet: &WebWallet, url: &str) -> Result<(), Failure> {
+    #[cfg(feature = "vaults")]
+    licash_contracts::holder::check_hub_removal(wallet, url, chain_tip(wallet))
+        .map_err(Failure::invalid)?;
+    wallet.remove_hub(url)?;
+    Ok(())
 }
 
 pub fn payment_code(wallet: &WebWallet, amount_msat: Option<u64>) -> Result<Code, Failure> {

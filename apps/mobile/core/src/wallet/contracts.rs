@@ -54,6 +54,18 @@ fn upload(kept: u16) -> u64 {
 #[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
+    /// Stop trusting an unused hub, keeping its history and pinned keys.
+    pub fn remove_hub(&self, url: String) -> Result<(), LicashError> {
+        let _contracting = self
+            .contracting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        holder::check_hub_removal(&self.wallet, &url, self.tip()).map_err(LicashError::invalid)?;
+        self.wallet.remove_hub(&url)?;
+        self.onions();
+        Ok(())
+    }
+
     pub fn contract_inspection(
         &self,
         id: String,
