@@ -718,8 +718,9 @@ specific bridge" adds one by its URL instead, with the pairing code its
 operator printed if it is its owner's only; one of plain HTTP across a
 network only with "Allow plain HTTP" turned on. Each bridge's page shows the
 balance in sat, tops it up from the hub holding the most or withdraws to
-it ("Withdraw all" takes exactly what the bridge can pay out, leaving
-nothing; what is too little even for that is dust, donated from Empty
+it (the withdrawal shows the balance and the maximum, "Withdraw all" takes
+exactly that maximum, leaving nothing, and an amount above it says "At most"
+and is not sent; what is too little even for that is dust, donated from Empty
 wallet), and sets the top-up rules (below so much, up to so much, at most so
 much a day, the most fee), which each sync applies after moving notes,
 a failure logged without failing the sync. An app connected gets a

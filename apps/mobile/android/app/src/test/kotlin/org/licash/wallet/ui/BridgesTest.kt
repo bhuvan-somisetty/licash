@@ -186,13 +186,27 @@ class BridgesTest {
     }
 
     @Test
-    fun a_move_says_which_hub_it_is_at_and_that_a_withdrawal_needs_room_for_the_fee() {
-        assertTrue(moveMeans(Move.TOP_UP, hub, 7_000uL).contains("notes at hub.example"))
-        assertTrue(moveMeans(Move.TOP_UP, hub, null).contains("another hub is not used"))
-        val withdraw = moveMeans(Move.WITHDRAW, hub, 7_000uL)
-        assertTrue(withdraw.startsWith("The account holds 7 sat. "))
-        assertTrue(withdraw.contains("a little more"))
-        assertTrue(!moveMeans(Move.WITHDRAW, hub, null).startsWith("The account holds"))
+    fun a_top_up_says_which_hub_it_is_paid_from() {
+        assertTrue(topUpMeans(hub).contains("notes at hub.example"))
+        assertTrue(topUpMeans(hub).contains("another hub is not used"))
+    }
+
+    @Test
+    fun a_withdrawal_over_the_most_the_bridge_says_is_told_at_most_and_never_sent() {
+        assertEquals("At most 1,499 sat", withdrawOver(1_499_000uL, 1_600_000uL))
+        assertEquals("At most 0 sat", withdrawOver(0uL, 1uL))
+        assertNull(withdrawOver(1_499_000uL, 1_499_000uL))
+        assertNull(withdrawOver(1_499_000uL, 1uL))
+        assertNull(withdrawOver(1_499_000uL, null))
+        assertNull(withdrawOver(null, 1_600_000uL))
+    }
+
+    @Test
+    fun a_withdrawal_the_account_cannot_cover_never_says_the_move_may_have_gone_through() {
+        val refused = LicashException.Invalid("bridge https://b.example refused: insufficient balance: 1600000 msat asked")
+        val said = moveFailure(Move.WITHDRAW, refused, hub, 1_499_000uL)
+        assertFalse(said.contains("may have gone through"))
+        assertTrue(said.startsWith("At most 1,499 sat"))
     }
 
     @Test

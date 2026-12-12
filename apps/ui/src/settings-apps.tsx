@@ -61,6 +61,15 @@ export function withdrawTooMuch(message: string, withdrawable: number | null): s
   return `At most ${msat(withdrawable)} can be withdrawn now, the hub's fee included. Withdraw all takes exactly that.`;
 }
 
+/**
+ * What a typed withdrawal over the most the bridge says it can pay now is
+ * told, or null if it is within it or the most is not known. Such an amount
+ * is never sent (Bridges.kt `withdrawOver`).
+ */
+export function withdrawOver(withdrawable: number | null, amount: number | null): string | null {
+  return withdrawable !== null && amount !== null && amount > withdrawable ? `At most ${msat(withdrawable)}` : null;
+}
+
 /** What an app may do, in a word or three (Android's `appWords`). */
 export function appWords(app: BridgeApp): string {
   if (app.revoked) return "Revoked";
@@ -325,6 +334,7 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         <AmountAction
           action="Withdraw"
           testid="bridge-withdraw"
+          balance={account?.balance_msat ?? null}
           all={account?.withdrawable_msat ?? null}
           failureWords={(message) => withdrawTooMuch(message, account?.withdrawable_msat ?? null)}
           run={async (amount) => {
@@ -442,6 +452,7 @@ function AmountAction(props: {
   testid: string;
   run: (amountMsat: number) => Promise<string>;
   done: () => void;
+  balance?: number | null;
   all?: number | null;
   failureWords?: (message: string) => string | null;
 }) {
@@ -449,31 +460,35 @@ function AmountAction(props: {
   const [said, setSaid] = useState<string | null>(null);
   const { failure, run } = useAction();
   const amount = positiveMsat(text);
-  const unknownLimit = props.failureWords !== undefined && props.all == null;
+  const withdrawing = props.failureWords !== undefined;
+  const over = withdrawing ? withdrawOver(props.all ?? null, amount) : null;
   return (
     <div class="stack">
+      {props.balance != null ? <Line label="Balance" value={msat(props.balance)} testid={`${props.testid}-balance`} /> : null}
+      {withdrawing && props.all != null ? <Line label="Maximum" value={msat(props.all)} testid={`${props.testid}-maximum`} /> : null}
       <Field label={`${props.action}: amount, sat`}>
         <input
           inputMode="decimal"
           value={text}
           onInput={(e) => (setText(e.currentTarget.value), setSaid(null))}
-          onFocus={() => unknownLimit && props.done()}
+          onFocus={() => withdrawing && props.done()}
           data-testid={`${props.testid}-amount`}
         />
       </Field>
       {props.all != null && props.all > 0 ? (
         <Button label={`${props.action} all`} kind="text" onClick={() => (setText(satsText(props.all!)), setSaid(null))} testid={`${props.testid}-all`} />
       ) : null}
+      {over ? <p class="hint error" role="alert" data-testid={`${props.testid}-limit`}>{over}</p> : null}
       {said ? <p class="hint">{said}</p> : null}
       {failure ? <Problem title={`Couldn't ${props.action.toLowerCase()}`} failure={props.failureWords?.(failure.message) ?? failure} /> : null}
       <Button
         label={props.action}
         kind="quiet"
-        disabled={amount === null}
+        disabled={amount === null || over !== null}
         onClick={async () => {
           const answer = await run(() => props.run(amount!));
           if (answer !== undefined) setSaid(answer);
-          if (answer !== undefined || unknownLimit) props.done();
+          if (answer !== undefined || withdrawing) props.done();
         }}
         testid={props.testid}
       />

@@ -359,19 +359,20 @@ internal enum class Move(val title: String, val tag: String) {
     WITHDRAW("Withdraw", "bridge-withdraw"),
 }
 
-/** What a move does, in words: where the money comes from and goes, and what else it costs. */
-internal fun moveMeans(move: Move, hub: String, balanceMsat: ULong?): String {
+/** What a top-up does, in words: where the money comes from, and what else it costs. */
+internal fun topUpMeans(hub: String): String {
     val at = host(hub)
-    return when (move) {
-        Move.TOP_UP ->
-            "Paid from your notes at $at, the hub of this bridge, with its fee on top. " +
-                "Money you hold at another hub is not used: move it to $at first."
-        Move.WITHDRAW ->
-            (balanceMsat?.let { "The account holds ${msat(it)}. " } ?: "") +
-                "Paid back into your notes at $at. The hub's fee comes out of the account too, " +
-                "so it must hold the amount and a little more."
-    }
+    return "Paid from your notes at $at, the hub of this bridge, with its fee on top. " +
+        "Money you hold at another hub is not used: move it to $at first."
 }
+
+/**
+ * What a typed withdrawal over the most the bridge says it can pay now is
+ * told, or null if it is within it or the most is not known. Such an amount
+ * is never sent.
+ */
+internal fun withdrawOver(withdrawableMsat: ULong?, amountMsat: ULong?): String? =
+    if (withdrawableMsat != null && amountMsat != null && amountMsat > withdrawableMsat) "At most ${msat(withdrawableMsat)}" else null
 
 /** Said of a bridge that could not reach the hub, or could not be reached, mid-move: the move may have gone through. */
 internal fun moveUnreachable(hub: String): String =
@@ -463,9 +464,16 @@ private fun MoveSheet(
     var failure by remember { mutableStateOf<Throwable?>(null) }
     val feel = rememberFeel()
     val amount = msatOf(typed)?.takeIf { it > 0uL }
-    LaunchedEffect(Unit) { if (move == Move.WITHDRAW && withdrawableMsat == null) moved() }
+    val over = if (move == Move.WITHDRAW) withdrawOver(withdrawableMsat, amount) else null
+    LaunchedEffect(Unit) { if (move == Move.WITHDRAW) moved() }
     Sheet(move.title, dismiss = dismiss, dismissable = !busy) {
-        Say(moveMeans(move, bridge.hub, balanceMsat))
+        when (move) {
+            Move.TOP_UP -> Say(topUpMeans(bridge.hub))
+            Move.WITHDRAW -> {
+                balanceMsat?.let { Line("Balance", msat(it), tag = "${move.tag}-balance") }
+                withdrawableMsat?.let { Line("Maximum", msat(it), tag = "${move.tag}-maximum") }
+            }
+        }
         OutlinedTextField(
             value = typed,
             onValueChange = { typed = it },
@@ -486,10 +494,10 @@ private fun MoveSheet(
         BigButton(
             move.title,
             Modifier.fillMaxWidth().padding(top = 8.dp).testTag("${move.tag}-confirm"),
-            enabled = amount != null,
+            enabled = amount != null && over == null,
             busy = busy,
         ) {
-            val asked = amount ?: return@BigButton
+            val asked = amount?.takeIf { over == null } ?: return@BigButton
             busy = true
             said = null
             failure = null
@@ -504,6 +512,7 @@ private fun MoveSheet(
                 moved()
             }
         }
+        over?.let { Problem(it, modifier = Modifier.testTag("${move.tag}-limit")) }
         Waited(rememberWait(busy, failed = failure != null))
         said?.let { Text(it, Modifier.testTag("${move.tag}-said"), style = MaterialTheme.typography.bodyLarge) }
         failure?.let { Problem(moveFailure(move, it, bridge.hub, withdrawableMsat)) }

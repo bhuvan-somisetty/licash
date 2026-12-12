@@ -597,10 +597,10 @@ internal fun FirstHub(engine: Engine, ui: Ui) {
 
 /** Something that went wrong, or to know, in a line under what it is about. */
 @Composable
-internal fun Problem(text: String, error: Boolean = true) {
+internal fun Problem(text: String, error: Boolean = true, modifier: Modifier = Modifier) {
     Text(
         text,
-        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+        modifier = modifier.padding(top = 8.dp, bottom = 12.dp),
         style = MaterialTheme.typography.bodySmall,
         color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     )
