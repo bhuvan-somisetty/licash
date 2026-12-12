@@ -1620,7 +1620,7 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Topped up in notes at hub 1, from a sheet of its own which says where
     // the money comes from: credited whole.
     phone.tap_id("bridge-top-up").await?;
-    phone.wait("Paid from your notes at", 10).await?;
+    phone.wait("Paid from what you hold at", 10).await?;
     phone.fill_id("bridge-top-up-amount", "2000").await?;
     phone.tap_id("bridge-top-up-confirm").await?;
     phone.tagged("bridge-top-up-said", "Topped up", 60).await?;
