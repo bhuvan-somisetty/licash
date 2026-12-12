@@ -222,6 +222,8 @@ describe("the Balance page's Onchain row (Money.kt onchainSub)", () => {
   test("offers a contract with the one coin there is, and else asks for a coin", () => {
     expect(onchainSub(b({ onchain: 500 }), false, true)).toBe(ADD_ONCHAIN);
     expect(onchainSub(b({ onchain: 500 }), false, false)).toBe(CHOOSE_COIN);
+    expect(onchainSub(b({ onchain: 500 }), false, false, true)).toBeNull();
+    expect(onchainSub(b({ onchain: 500 }), false, true, true)).toBeNull();
     expect(onchainSub(b({}), false, false)).toBeNull();
     expect(onchainSub(b({ onchain: 500 }), true, true)).toBeNull();
     expect(onchainSub(b({ onchain: 500, moving: 40 }), false, true)).toBeNull();

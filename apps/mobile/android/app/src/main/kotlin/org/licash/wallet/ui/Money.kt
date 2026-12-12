@@ -160,7 +160,8 @@ private fun Summary(
     var joinError by remember { mutableStateOf<String?>(null) }
     var offering by remember { mutableStateOf(false) }
     val offer = ui.offer
-    val onlyCoin = offer?.let(::fitting)?.singleOrNull()
+    val fits = offer?.let(::fitting).orEmpty()
+    val onlyCoin = fits.singleOrNull()
     LaunchedEffect(onlyCoin == null) { if (onlyCoin == null) offering = false }
     val feel = rememberFeel()
     val joinWait = rememberWait(joining)
@@ -227,7 +228,7 @@ private fun Summary(
         Entry(
             "Onchain",
             value = said[held.size],
-            sub = onchainSub(b, ui.opening != null, onlyCoin != null),
+            sub = onchainSub(b, ui.opening != null, onlyCoin != null, noFit = fits.isEmpty()),
             tag = "onchain",
             onClick = { if (onlyCoin != null) offering = true else go(ON_BITCOIN) },
         )
@@ -299,9 +300,13 @@ internal const val ADD_ONCHAIN = "Open a contract with it"
 /** What it says instead while no one coin of it is to open a contract with. */
 internal const val CHOOSE_COIN = "Choose a coin"
 
-/** What the Onchain row says under it: none while nothing is held, or a coin is moving or a contract opening. */
-internal fun onchainSub(b: Balance, opening: Boolean, oneCoin: Boolean): String? =
-    (if (oneCoin) ADD_ONCHAIN else CHOOSE_COIN).takeIf { b.onchain > 0uL && b.moving == 0uL && !opening }
+/**
+ * What the Onchain row says under it: none while nothing is held, or a coin
+ * is moving or a contract opening, or `noFit`: no coin fits a contract, so
+ * there is none to choose.
+ */
+internal fun onchainSub(b: Balance, opening: Boolean, oneCoin: Boolean, noFit: Boolean = false): String? =
+    (if (oneCoin) ADD_ONCHAIN else CHOOSE_COIN).takeIf { b.onchain > 0uL && b.moving == 0uL && !opening && !noFit }
 
 internal fun noteCount(notes: List<Notes>): ULong = notes.size.toULong()
 

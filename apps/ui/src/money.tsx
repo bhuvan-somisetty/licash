@@ -43,9 +43,9 @@ const OPENING_MEANS = "Bitcoin paying for your contract: no longer in your walle
 export const ADD_ONCHAIN = "Open a contract with it";
 export const CHOOSE_COIN = "Choose a coin";
 
-/** What the Onchain row says under it: none while nothing is held, or a coin is moving or a contract opening (Money.kt `onchainSub`). */
-export const onchainSub = (b: Balance, opening: boolean, oneCoin: boolean): string | null =>
-  b.onchain > 0 && b.moving === 0 && !opening ? (oneCoin ? ADD_ONCHAIN : CHOOSE_COIN) : null;
+/** What the Onchain row says under it: none while nothing is held, or a coin is moving or a contract opening, or `noFit`: no coin fits a contract, so there is none to choose (Money.kt `onchainSub`). */
+export const onchainSub = (b: Balance, opening: boolean, oneCoin: boolean, noFit = false): string | null =>
+  b.onchain > 0 && b.moving === 0 && !opening && !noFit ? (oneCoin ? ADD_ONCHAIN : CHOOSE_COIN) : null;
 const NOTHING_ONCHAIN = "Receive at an onchain address, then open a contract with it";
 
 const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
@@ -118,17 +118,17 @@ export function ProtectionShares(props: { balance: Balance; contracts?: Contract
 /** The Onchain row: with one coin a contract could be opened with, it opens the contract's sheet for it (Money.kt `Summary`); else the Onchain page, to choose a coin. */
 function OnchainEntry(props: { balance: Balance; value: string; opening: boolean }) {
   const core = useCore();
-  return core.caps.vaults ? <OnchainWithOffer {...props} /> : <OnchainRow {...props} quote={null} coin={null} />;
+  return core.caps.vaults ? <OnchainWithOffer {...props} /> : <OnchainRow {...props} quote={null} coin={null} noFit />;
 }
 
 function OnchainWithOffer(props: { balance: Balance; value: string; opening: boolean }) {
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const quote = offer?.type === "quoted" ? offer.quote : null;
   const fits = useFitting(quote);
-  return <OnchainRow {...props} quote={quote} coin={fits && fits.length === 1 ? fits[0]!.outpoint : null} />;
+  return <OnchainRow {...props} quote={quote} coin={fits && fits.length === 1 ? fits[0]!.outpoint : null} noFit={!fits || fits.length === 0} />;
 }
 
-function OnchainRow(props: { balance: Balance; value: string; opening: boolean; quote: ContractQuote | null; coin: string | null }) {
+function OnchainRow(props: { balance: Balance; value: string; opening: boolean; quote: ContractQuote | null; coin: string | null; noFit: boolean }) {
   const router = useRouter();
   const [offering, setOffering] = useState(false);
   const { quote, coin } = props;
@@ -140,7 +140,7 @@ function OnchainRow(props: { balance: Balance; value: string; opening: boolean; 
       <Entry
         title="Onchain"
         value={props.value}
-        sub={onchainSub(props.balance, props.opening, coin !== null) ?? undefined}
+        sub={onchainSub(props.balance, props.opening, coin !== null, props.noFit) ?? undefined}
         onClick={() => (coin ? setOffering(true) : router.push({ page: "money", sub: "onchain" }))}
         testid="onchain"
       />
