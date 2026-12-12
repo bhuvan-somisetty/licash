@@ -134,6 +134,24 @@ internal fun wayRows(ways: HubWays, developer: Boolean): List<WayRow> {
     return rows
 }
 
+/** A span of milliseconds as the largest unit it fills: `45 s`, `12 min`, `3 hours`, `2 days`. */
+internal fun msSpan(ms: Long): String {
+    val seconds = Math.round(ms / 1000.0)
+    return when {
+        seconds < 60 -> "$seconds s"
+        seconds < 3600 -> "${Math.round(seconds / 60.0)} min"
+        seconds < 86_400 -> Math.round(seconds / 3600.0).let { "$it hour${if (it == 1L) "" else "s"}" }
+        else -> Math.round(seconds / 86_400.0).let { "$it day${if (it == 1L) "" else "s"}" }
+    }
+}
+
+/** What a hub's answers lately tell, for advanced mode: how long it is passed over, if it is, and how fast it answers, if it did. */
+internal fun answeringRows(restingMs: Long?, answersMs: Long?): List<WayRow> =
+    listOfNotNull(
+        restingMs?.let { WayRow("Paused for", msSpan(it), null, "hub-resting") },
+        answersMs?.let { WayRow("Answers in", msSpan(it), null, "hub-answers") },
+    )
+
 /** How money moves in and out of a hub, as the providers advertise it. */
 @Composable
 internal fun MovingMoney(ways: HubWays, developer: Boolean) {
@@ -174,6 +192,8 @@ internal fun HubFees(
     val blockSecs = LocalBlockSeconds.current
     var ways by remember(hub.url) { mutableStateOf<HubWays?>(null) }
     LaunchedEffect(hub.url) { ways = engine.hubWays(hub.url).getOrNull() }
+    var timing by remember(hub.url) { mutableStateOf<Pair<Long?, Long?>?>(null) }
+    LaunchedEffect(hub.url, developer) { if (developer) timing = engine.hubTiming(hub.url).getOrNull() }
     Sheet(if (full) name(hub.url) else "Fees and limits", dismiss, dismissable = !approving) {
         if (full) {
             SelectionContainer {
@@ -248,6 +268,15 @@ internal fun HubFees(
                 Entry("Holding one", value = charge(hub.lockFee))
                 Divider()
                 Entry("Refunding one", value = charge(hub.refundFee))
+            }
+            val answering = if (developer) timing?.let { answeringRows(it.first, it.second) }.orEmpty() else emptyList()
+            if (answering.isNotEmpty()) {
+                Group("Answering") {
+                    answering.forEachIndexed { i, row ->
+                        if (i > 0) Divider()
+                        Entry(row.title, value = row.value, tag = row.tag)
+                    }
+                }
             }
             if (remove != null) {
                 BigButton("Remove hub", Modifier.fillMaxWidth().testTag("remove-hub"), enabled = !approving, danger = true, onClick = remove)

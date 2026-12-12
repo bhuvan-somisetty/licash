@@ -2454,6 +2454,10 @@ class Engine(context: Context) {
      */
     suspend fun hubWays(url: String): Result<HubWays?> = io { local { it.hubWays(url) } }
 
+    /** How much longer, in ms, what runs by itself passes over the hub at `url`, none if it answered, and how fast it answers, in ms: none if it answered none lately. */
+    suspend fun hubTiming(url: String): Result<Pair<Long?, Long?>> =
+        io { local { w -> w.hubRestingMs(url)?.toLong() to w.hubAnswersMs(url)?.toLong() } }
+
     /**
      * The hubs announced on the relays its hubs name and on the default
      * ones, not used yet, and how many more did not answer.

@@ -200,4 +200,22 @@ class HubsTest {
         assertTrue(HUB_MEANS.contains("take back onchain without the hub"))
         assertFalse(HUB_MEANS.contains("payment provider", ignoreCase = true))
     }
+
+    @Test
+    fun a_hubs_timing_is_a_row_each_only_for_what_it_knows() {
+        assertEquals(emptyList<WayRow>(), answeringRows(null, null))
+        assertEquals(
+            listOf(WayRow("Paused for", "2 min", null, "hub-resting"), WayRow("Answers in", "1 s", null, "hub-answers")),
+            answeringRows(90_000L, 850L),
+        )
+        assertEquals(listOf("hub-answers"), answeringRows(null, 850L).map { it.tag })
+    }
+
+    @Test
+    fun a_span_of_milliseconds_is_the_largest_unit_it_fills() {
+        assertEquals(
+            listOf("1 s", "45 s", "2 min", "1 hour", "2 hours", "2 days"),
+            listOf(850L, 45_000L, 90_000L, 3_600_000L, 7_200_000L, 172_800_000L).map { msSpan(it) },
+        )
+    }
 }

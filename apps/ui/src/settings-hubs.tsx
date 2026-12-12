@@ -279,9 +279,13 @@ export function HubPage(props: { url: string }) {
           <Group title="This hub">
             <Line label="Mailbox" value={hub.mailbox ? "Yes" : "No"} testid="hub-mailbox" />
             {core.caps.vaults ? <Line label="Contracts" value={hub.contracts ? "It opens them" : "It opens none"} /> : null}
-            {typeof resting === "number" ? <Line label="Paused for" value={span(resting)} testid="hub-resting" /> : null}
-            {typeof answers === "number" ? <Line label="Answers in" value={span(answers)} testid="hub-answers" /> : null}
           </Group>
+          {advanced && (typeof resting === "number" || typeof answers === "number") ? (
+            <Group title="Answering">
+              {typeof resting === "number" ? <Line label="Paused for" value={span(resting)} testid="hub-resting" /> : null}
+              {typeof answers === "number" ? <Line label="Answers in" value={span(answers)} testid="hub-answers" /> : null}
+            </Group>
+          ) : null}
         </>
       ) : null}
       {action.failure ? <Problem title="Couldn't do it" failure={action.failure} /> : null}
