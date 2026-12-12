@@ -64,6 +64,8 @@ class DetailsTest {
         val sent = Details.SentOnchain("bc1q", Onchain(txid = "t", fee = 300uL, height = null, confirmations = 0u))
         assertEquals("Sent. Confirming, about 10 min", status(line(Kind.SENT_ONCHAIN), false, sent))
         assertEquals("Arrived", status(line(Kind.SENT_ONCHAIN, State.DONE), false, sent))
+        assertEquals("Sent. Confirming, about 30 sec", status(line(Kind.SENT_ONCHAIN), false, sent, 30u))
+        assertEquals("Confirming, about 30 sec", status(line(Kind.SENT_ONCHAIN), true, null, 30u))
     }
 
     @Test

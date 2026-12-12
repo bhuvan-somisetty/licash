@@ -26,8 +26,6 @@ import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step
 import { useRouter } from "./router";
 import type { Activity, Contract, Details, NotesOf, PayoutSteps } from "./types";
 
-const CONFIRMING = "Confirming, about 10 min";
-
 /** How long `blocks` take, `secs` each, as a clock says it: `6 days`. Never a block's height. */
 export function blocksSpan(blocks: number, secs = 600): string {
   const seconds = blocks * secs;
@@ -55,9 +53,11 @@ const failedMove = (d: Extract<Details, { type: "moved" }>, secs: number): strin
 const notPaid = (blocks: number | null, secs: number) =>
   !blocks ? "Not paid. Your money comes back by itself." : `Not paid. Your money comes back by itself in about ${blocksSpan(blocks, secs)}.`;
 
+const confirming = (secs: number) => `Confirming, about ${blocksSpan(1, secs)}`;
+
 /** Where it stands, in a few words: what a newcomer asks of a payment, not how it is made. */
 export function statusOf(a: Activity, coming: boolean, d: Details | null, secs = 600): string {
-  if (coming) return CONFIRMING;
+  if (coming) return confirming(secs);
   if (a.state === "failed") {
     if (d?.type === "payout") return `${a.detail}. ${d.progress.lock === "locked" ? "Your money comes back by itself." : "Nothing was taken."}`;
     if (d?.type === "swap") return `${a.detail}. ${d.lock === null ? "Nothing was taken." : "Your money comes back by itself."}`;
@@ -70,24 +70,24 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
   const done = a.state === "done";
   switch (d?.type) {
     case "payout":
-      return done ? "Arrived" : d.progress.claim !== null ? `Sent. ${CONFIRMING}` : "On its way";
+      return done ? "Arrived" : d.progress.claim !== null ? `Sent. ${confirming(secs)}` : "On its way";
     case "swap":
       return done ? "Done" : "Moving";
     case "moved": {
       if (done) return "In your balance";
       if (!d.payment) return "Waiting for its payment";
       const left = (d.depth ?? 1) - d.payment.confirmations;
-      if (left > 0) return `Confirming, about ${Math.max(1, Math.round((left * secs) / 60))} min`;
+      if (left > 0) return `Confirming, about ${blocksSpan(left, secs)}`;
       return d.waiting ? "Waiting on the hub" : "Almost there";
     }
     case "coin":
       return d.sent_by ? "Sent onchain" : d.moving !== null ? "Being added to your balance" : d.contract ? "Spent on a contract" : "Yours, onchain";
     case "sent_onchain":
-      return done ? "Arrived" : `Sent. ${CONFIRMING}`;
+      return done ? "Arrived" : `Sent. ${confirming(secs)}`;
     case "invoice":
       return done ? "In your balance" : "Paid, arriving";
     case "contract":
-      return done ? "Set up" : d.funding === null ? "Being set up" : CONFIRMING;
+      return done ? "Set up" : d.funding === null ? "Being set up" : confirming(secs);
     default:
       return a.state === "pending" ? "Under way" : a.kind === "dust_donation" ? "Donated" : paidOut(a.kind) ? "Paid" : "Received";
   }

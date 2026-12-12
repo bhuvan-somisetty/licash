@@ -262,7 +262,7 @@ internal fun paid(activity: Activity): Boolean =
 internal fun costOnly(activity: Activity): Boolean = activity.kind == Kind.REFRESHED || activity.kind == Kind.SENT_TO_SELF
 
 /** What a wait for a block is, said the same way wherever one shows. */
-private const val CONFIRMING = "Confirming, about 10 min"
+private fun confirming(blockSecs: UInt): String = "Confirming, about ${span(1, blockSecs)}"
 
 /**
  * Where it stands, in a few words: what a newcomer asks of a payment, not
@@ -274,7 +274,7 @@ internal fun status(
     details: Details?,
     blockSecs: UInt = BITCOIN_BLOCK_SECONDS,
 ): String = when {
-    coming -> CONFIRMING
+    coming -> confirming(blockSecs)
     activity.state == State.FAILED && details is Details.Payout -> when (details.progress.lock) {
         LockStep.LOCKED -> "${activity.detail}. Your money comes back by itself."
         else -> "${activity.detail}. Nothing was taken."
@@ -293,11 +293,11 @@ internal fun status(
     else -> when (details) {
         is Details.Payout -> when {
             activity.state == State.DONE -> "Arrived"
-            details.progress.claim != null -> "Sent. $CONFIRMING"
+            details.progress.claim != null -> "Sent. ${confirming(blockSecs)}"
             else -> "On its way"
         }
         is Details.Swap -> if (activity.state == State.DONE) "Done" else "Moving"
-        is Details.SentOnchain -> if (activity.state == State.DONE) "Arrived" else "Sent. $CONFIRMING"
+        is Details.SentOnchain -> if (activity.state == State.DONE) "Arrived" else "Sent. ${confirming(blockSecs)}"
         is Details.Moved -> moving(activity, details, blockSecs)
         is Details.Coin -> when {
             details.sentBy != null -> "Sent onchain"
@@ -309,7 +309,7 @@ internal fun status(
         is Details.Contract -> when {
             activity.state == State.DONE -> "Set up"
             details.funding == null -> "Being set up"
-            else -> CONFIRMING
+            else -> confirming(blockSecs)
         }
         else -> when {
             activity.state == State.PENDING -> "Under way"
@@ -347,7 +347,7 @@ private fun moving(activity: Activity, move: Details.Moved, blockSecs: UInt): St
     val depth = (move.depth ?: 1u).toInt()
     val left = depth - paid.confirmations.toInt()
     return when {
-        left > 0 -> "Confirming, about ${minutes(left.toLong(), blockSecs)} min"
+        left > 0 -> "Confirming, about ${span(left.toLong(), blockSecs)}"
         move.waiting -> "Waiting on the hub"
         else -> "Almost there"
     }

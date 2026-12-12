@@ -40,6 +40,8 @@ describe("its details", () => {
   test("say it arrived once in a block, else that it was sent and waits for one", () => {
     expect(statusOf(sent("done"), false, details(800_001))).toBe("Arrived");
     expect(statusOf(sent("pending"), false, details(null))).toBe("Sent. Confirming, about 10 min");
+    expect(statusOf(sent("pending"), false, details(null), 30)).toBe("Sent. Confirming, about 30 sec");
+    expect(statusOf(sent("pending"), true, null, 30)).toBe("Confirming, about 30 sec");
   });
 });
 
@@ -67,7 +69,7 @@ describe("Android's words for it are the view's", () => {
   test("its title, status and what is told of it", async () => {
     const kotlin = await Bun.file(`${ANDROID}/ui/Details.kt`).text();
     expect(kotlin).toContain('Kind.SENT_ONCHAIN -> "Sent onchain"');
-    expect(kotlin).toContain('is Details.SentOnchain -> if (activity.state == State.DONE) "Arrived" else "Sent. $CONFIRMING"');
+    expect(kotlin).toContain('is Details.SentOnchain -> if (activity.state == State.DONE) "Arrived" else "Sent. ${confirming(blockSecs)}"');
     expect(kotlin).toContain('FeeLine("Network fee"');
     // The coin that was sent says so, and links its sending.
     expect(kotlin).toContain('details.sentBy != null -> "Sent onchain"');
