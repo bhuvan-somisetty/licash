@@ -216,14 +216,22 @@ pub fn stats<T: Transport>(
 
 /// What a contract holds of the wallet's money that is neither a coin nor
 /// a note: her reserve, and her funded part until the hub issues it as
-/// notes. Both are counted from the moment the coin that paid for the
-/// contract's funding ends, as the balance counts them.
+/// notes. Her reserve is counted, and the coin that paid for the contract's
+/// funding less its `price`, from the moment the funding is signed, as the
+/// balance counts them; her funded part from the end of that coin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
     /// The contract's id: its recovery's claim of her notes ends with it.
     pub id: [u8; 32],
     /// The transaction and the value, in sat, of that coin.
     pub coin: (Txid, u64),
+    /// What the contract cost her of that coin, in sat: her reserve and the
+    /// hub's fee, gone from the balance once the funding is signed.
+    pub price: u64,
+    /// When she started the contract, in seconds since 1970, which the
+    /// funding's signing follows by minutes: the price is counted gone
+    /// from then, or from the coin's block if later.
+    pub signed_at: i64,
     /// Her reserve, in sat, held until `reserve_until`: none if not told.
     pub reserve: u64,
     /// When the reserve ends, in seconds since 1970: none while held.
@@ -292,11 +300,21 @@ fn replay(
             continue;
         }
         let until = spent.into_iter().chain(moved).min();
-        coins.push((coin.value, from, until));
-        // What its contract holds of it, from the end of the coin.
         let of = |h: &&Held| h.coin == (coin.txid, coin.value);
-        if let (Some(end), Some(h)) = (until, held.iter().find(of)) {
-            coins.push((h.reserve, end, h.reserve_until));
+        let Some(h) = held.iter().find(of) else {
+            coins.push((coin.value, from, until));
+            continue;
+        };
+        // Whole until the funding is signed, then less its price, which
+        // the reserve she holds in it makes up in part: as the balance
+        // counts them. Her part is its own from the end of the coin.
+        let signed = until
+            .map_or(h.signed_at, |end| h.signed_at.min(end))
+            .max(from);
+        coins.push((coin.value, from, Some(signed)));
+        coins.push((coin.value.saturating_sub(h.price), signed, until));
+        coins.push((h.reserve, signed, h.reserve_until));
+        if let Some(end) = until {
             coins.push((h.funded, end, h.funded_until));
         }
     }
@@ -788,6 +806,8 @@ mod tests {
         let held = [Held {
             id: [7; 32],
             coin: (deposit, 100_000),
+            price: 35_489,
+            signed_at: 110,
             reserve: 25_000,
             reserve_until: None,
             funded: 64_511,
@@ -809,6 +829,77 @@ mod tests {
         // As it was: the reserve and her part missing until the notes.
         assert_eq!(at(&[])[2..5], [0, 0, 0]);
         assert_eq!(at(&[])[6], 64_511);
+    }
+
+    /// A contract's price leaves the replayed balance when its funding is
+    /// signed, as Home's total drops it, and not when the funding is in a
+    /// block: a coin of 100,000 sat, a price of 35,489 (reserve 25,000, fee
+    /// 10,489), signed at 105 while the funding is mined at 110, her part
+    /// 54,511 issued as notes at 500, her change of 10,000 found at 110. Her
+    /// balance is 100,000 until 105, then 89,511 throughout.
+    #[test]
+    fn the_balance_replayed_drops_a_contracts_price_from_its_signing_not_its_block() {
+        use bitcoin::hashes::Hash as _;
+        use licash_wallet::{CoinSpan, NoteSpan};
+        let (deposit, funding, change) = (
+            Txid::from_byte_array([1; 32]),
+            Txid::from_byte_array([2; 32]),
+            Txid::from_byte_array([3; 32]),
+        );
+        let coin = |txid, value, height, spent_by, spent_height| CoinSpan {
+            txid,
+            value,
+            height,
+            change: false,
+            spent_by,
+            spent_height,
+        };
+        let journal = Journal {
+            coins: vec![
+                coin(deposit, 100_000, 10, Some(funding), Some(11)),
+                coin(change, 10_000, 11, None, None),
+            ],
+            notes: vec![NoteSpan {
+                hub: "http://hub".into(),
+                amount: Msat::from_msat(54_511_000),
+                added_at: 500,
+                spent_at: None,
+                claimed_by: None,
+                gone_at: None,
+                known_to_hub: false,
+            }],
+            ..Journal::default()
+        };
+        let held = |signed_at| {
+            [Held {
+                id: [7; 32],
+                coin: (deposit, 100_000),
+                price: 35_489,
+                signed_at,
+                reserve: 25_000,
+                reserve_until: None,
+                funded: 54_511,
+                funded_until: Some(500),
+            }]
+        };
+        let times = |height: u32| Some(i64::from(height) * 10);
+        let instants = vec![50, 104, 105, 109, 110, 300, 499, 500, 900];
+        let totals = |held: &[Held]| -> Vec<u64> {
+            let points = replay(&journal, &HashMap::new(), held, instants.clone(), &times);
+            let sat = |p: &BalancePoint| (p.licash_msat + p.bitcoin_msat) / 1_000;
+            points.iter().map(sat).collect()
+        };
+        let total = 89_511;
+        let signed = [0, 100_000, total, total, total, total, total, total, total];
+        assert_eq!(totals(&held(105)), signed);
+        // Signed with its block, or after it: the price is gone with the block.
+        let late = [
+            0, 100_000, 100_000, 100_000, total, total, total, total, total,
+        ];
+        assert_eq!(totals(&held(110)), late);
+        assert_eq!(totals(&held(500)), late);
+        // Before the coin was even in a block: not before the coin.
+        assert_eq!(totals(&held(0))[..3], [0, total, total]);
     }
 
     /// A coin of 200,000 sat funds a contract that lends nothing (reserve
@@ -854,6 +945,8 @@ mod tests {
         let held = [Held {
             id,
             coin: (deposit, 200_000),
+            price: 35_000,
+            signed_at: 110,
             reserve: 25_000,
             reserve_until: Some(900),
             funded: 165_000,

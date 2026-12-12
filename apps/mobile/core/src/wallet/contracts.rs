@@ -1129,9 +1129,10 @@ fn returned(
 /// her reserve in each (`reserves`, by id) until it is over, and her funded
 /// part until the hub's notes of it came (the earliest of `receipts`, her
 /// receipts as lines, as [`issued_receipts`] picks it) or, if they are
-/// not to come, until it ends. `returned_at` tells when a contract paid
-/// her back on Bitcoin as it closed; `time_of` the time of the block at a
-/// height.
+/// not to come, until it ends. Each carries its price and when it started,
+/// from which the price is gone from the balance's past. `returned_at` tells
+/// when a contract paid her back on Bitcoin as it closed; `time_of` the time
+/// of the block at a height.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn held(
     contracts: &[holder::Contract],
@@ -1170,6 +1171,8 @@ fn held(
         held.push(Held {
             id: c.id,
             coin: (c.deposit.txid, c.value),
+            price: c.price,
+            signed_at: c.created_at,
             reserve: reserves.get(&c.id).copied().unwrap_or(0),
             reserve_until: ended,
             funded: c.funded,
@@ -1996,6 +1999,8 @@ mod tests {
         let expected = Held {
             id: c.id,
             coin,
+            price: 35_489,
+            signed_at: 100,
             reserve: 25_000,
             reserve_until: None,
             funded: 64_511,
