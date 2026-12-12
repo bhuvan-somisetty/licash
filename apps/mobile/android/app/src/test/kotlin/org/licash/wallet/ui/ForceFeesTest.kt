@@ -39,7 +39,7 @@ class ForceFeesTest {
         // No notes elsewhere to cash out for it: no promise that they are.
         assertTrue(said[2], !said[2].contains("cashed out"))
         val paid = forceFeeWarnings(fees(FeeCheck.ENOUGH, FeeCheck.ENOUGH, shortfall = 64_000uL), elsewhere = 64_000uL)
-        assertTrue(paid.single(), paid.single().contains("notes of yours at other hubs are cashed out"))
+        assertTrue(paid.single(), paid.single().contains("money of yours at other hubs is cashed out"))
     }
 
     /** A contract with no reserve says her own onchain coins pay the claim, and never a reserve. */

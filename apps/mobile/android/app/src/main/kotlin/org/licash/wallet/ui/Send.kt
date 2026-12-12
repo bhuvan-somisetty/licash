@@ -1127,7 +1127,7 @@ private fun Review(quote: PayQuote, to: String, through: String?, all: AllScope?
 }
 
 /** Said of a "Send all" with several hubs: it takes the notes at one only. */
-internal const val ALL_AT_ONE_HUB = "Send all sends the notes at this hub only. Notes at your other hubs stay where they are."
+internal const val ALL_AT_ONE_HUB = "Send all sends only what you hold at this hub. What you hold at your other hubs stays where it is."
 
 /** What a "Send all" review adds: what stays at its hub once paid, if known, and whether other hubs hold notes too. */
 internal class AllScope(val left: ULong?, val others: Boolean)

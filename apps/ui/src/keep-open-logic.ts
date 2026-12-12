@@ -169,7 +169,7 @@ export function closingNotices(exits: ContractExit[], recoveries: Recovery[], wa
         key,
         text:
           e.owed === 0
-            ? `The contract protecting ${sat(e.uncovered)} ends soon. Open Licash and allow exits in Settings, Recovery safety, or pay those notes out yourself.`
+            ? `The contract protecting ${sat(e.uncovered)} ends soon. Open Licash and allow exits in Settings, Recovery safety, or pay that money out yourself.`
             : `The contract protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only forcing it closed recovers, ends soon. Open Licash and allow exits in Settings, Recovery safety.`,
       });
     } else if (e.step === "never_fitted") {
@@ -208,11 +208,11 @@ function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[
         key,
         text:
           e.owed === 0
-            ? `The contract protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, or pay those notes out yourself.`
+            ? `The contract protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, or pay that money out yourself.`
             : `The contract protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only forcing it closed recovers, ends soon. Allow exits in Settings, Recovery safety.`,
       });
     } else if (e.step === "never_fitted") {
-      told.push({ key, text: "A contract ends sooner than your exit margin allows. Pay its notes out or force close it yourself." });
+      told.push({ key, text: "A contract ends sooner than your exit margin allows. Pay its money out or force close it yourself." });
     } else if (e.step === "cashing_out" && done) {
       told.push({ key, text: `Paying out ${sat(e.uncovered)} to your address as their contract ends` });
     } else if (e.step === "folding" && done) {

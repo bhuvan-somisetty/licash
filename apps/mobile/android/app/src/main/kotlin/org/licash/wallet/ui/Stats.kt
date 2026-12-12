@@ -348,7 +348,7 @@ private fun Spending(s: Summary, developer: Boolean) {
             Line("Sending ${way.said().replaceFirstChar { it.lowercase() }}", said[i], share = share(fee, s.sent[way]?.amount ?: 0uL))
         }
         if (f.moving > 0uL) Line("Moving", said[ways.size], share = share(f.moving, s.moved.amount))
-        if (f.upkeep > 0uL) Line("Refreshing notes", said[ways.size + 1], share = share(f.upkeep, s.refreshed.amount))
+        if (f.upkeep > 0uL) Line("Refreshing your balance", said[ways.size + 1], share = share(f.upkeep, s.refreshed.amount))
         if (f.protection > 0uL) Line("Contracts", said[ways.size + 2], share = share(f.protection, s.covered.amount))
         More("Who was paid") {
             val (hubs, providers, miners, unsplit) = msatGroup(listOf(f.hub, f.provider, f.network, f.unsplit))
@@ -378,7 +378,7 @@ private fun Timing(s: Summary) {
     val rows = buildList {
         s.sending.forEach { (way, c) -> c.usualSecs?.let { add("Sending ${way.said().replaceFirstChar { it.lowercase() }}" to it) } }
         s.swapping?.usualSecs?.let { add("Moving between hubs" to it) }
-        s.refreshing?.usualSecs?.let { add("Refreshing notes" to it) }
+        s.refreshing?.usualSecs?.let { add("Refreshing your balance" to it) }
     }
     if (rows.isEmpty()) return
     Group("How long it takes") {

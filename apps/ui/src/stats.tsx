@@ -321,7 +321,7 @@ function Spending(props: { s: Summary; advanced: boolean }) {
         <Line key={w} label={`Sending ${lower(SAID[w])}`} value={said[i]!} quiet={share(f.sending[w]!, s.sent[w]?.amount ?? 0) ?? undefined} />
       ))}
       {f.moving > 0 ? <Line label="Moving" value={said[ways.length]!} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
-      {f.upkeep > 0 ? <Line label="Refreshing notes" value={said[ways.length + 1]!} quiet={share(f.upkeep, s.refreshed.amount) ?? undefined} /> : null}
+      {f.upkeep > 0 ? <Line label="Refreshing your balance" value={said[ways.length + 1]!} quiet={share(f.upkeep, s.refreshed.amount) ?? undefined} /> : null}
       {f.protection > 0 ? <Line label="Contracts" value={said[ways.length + 2]!} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
       <More label="Who was paid">
         <Line label="Hubs" value={hubs} testid="paid-hubs" />
@@ -339,7 +339,7 @@ function Timing(props: { s: Summary; advanced: boolean }) {
   const rows: [string, number][] = [];
   for (const w of WAYS) if (s.sending[w]?.usualSecs != null) rows.push([`Sending ${lower(SAID[w])}`, s.sending[w]!.usualSecs!]);
   if (s.swapping?.usualSecs != null) rows.push(["Moving between hubs", s.swapping.usualSecs]);
-  if (s.refreshing?.usualSecs != null) rows.push(["Refreshing notes", s.refreshing.usualSecs]);
+  if (s.refreshing?.usualSecs != null) rows.push(["Refreshing your balance", s.refreshing.usualSecs]);
   if (!rows.length) return null;
   return (
     <Group title="How long it takes">

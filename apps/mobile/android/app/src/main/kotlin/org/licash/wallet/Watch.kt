@@ -122,7 +122,7 @@ internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>):
                 true,
                 if (e.owed == 0uL) {
                     "The contract protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, " +
-                        "or pay those notes out yourself."
+                        "or pay that money out yourself."
                 } else {
                     "The contract protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only " +
                         "forcing it closed recovers, ends soon. Allow exits in Settings, Recovery safety."
@@ -131,7 +131,7 @@ internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>):
             ExitStep.NEVER_FITTED -> ExitNotice(
                 key,
                 true,
-                "A contract ends sooner than your exit margin allows. Pay its notes out or force close it yourself.",
+                "A contract ends sooner than your exit margin allows. Pay its money out or force close it yourself.",
             )
             ExitStep.CASHING_OUT -> if (done) ExitNotice(key, false, "Paying out ${sat(e.uncovered)} to your address as their contract ends") else null
             ExitStep.FOLDING -> if (done) ExitNotice(key, false, paidOutAndClosed(e.reserve)) else null

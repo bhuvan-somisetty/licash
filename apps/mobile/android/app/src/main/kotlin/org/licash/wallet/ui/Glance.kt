@@ -79,7 +79,7 @@ internal fun doing(activity: Activity, coming: Boolean): String = when {
         Kind.RECEIVED, Kind.INVOICE, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN, Kind.CLOSED -> "Receiving ${msat(activity.amountMsat)}"
         Kind.SWAP -> "Moving ${msat(activity.amountMsat)}"
         Kind.CONTRACT -> "Opening a contract"
-        Kind.REFRESHED -> "Refreshing notes"
+        Kind.REFRESHED -> "Refreshing your balance"
         Kind.BEARER -> "Making a bearer note"
         Kind.SENT_TO_SELF -> "Paying yourself"
         Kind.DUST_DONATION -> "Donating ${msat(activity.amountMsat)}"

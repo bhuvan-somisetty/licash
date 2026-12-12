@@ -71,7 +71,7 @@ class GlanceTest {
             Kind.ONCHAIN to "Receiving 10,000 sat",
             Kind.SWAP to "Moving 10,000 sat",
             Kind.CONTRACT to "Opening a contract",
-            Kind.REFRESHED to "Refreshing notes",
+            Kind.REFRESHED to "Refreshing your balance",
             Kind.CLOSED to "Receiving 10,000 sat",
             Kind.SENT_TO_SELF to "Paying yourself",
             Kind.DUST_DONATION to "Donating 10,000 sat",
@@ -91,7 +91,7 @@ class GlanceTest {
         val shaping = listOf(line(Kind.REFRESHED))
         assertNull(glance(Ui(history = shaping, chain = synced, hubs = listOf(hub())), now))
         val advanced = glance(Ui(history = shaping, chain = synced, hubs = listOf(hub()), developer = true), now)
-        assertEquals("Refreshing notes", advanced?.text)
+        assertEquals("Refreshing your balance", advanced?.text)
     }
 
     @Test

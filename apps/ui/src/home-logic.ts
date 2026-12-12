@@ -136,7 +136,7 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat"> & Partial<Pick<A
     case "contract":
       return "Opening a contract";
     case "refreshed":
-      return "Refreshing notes";
+      return "Refreshing your balance";
     case "bearer":
       return "Making a bearer note";
     case "sent_to_self":

@@ -171,7 +171,7 @@ describe("fees of a forced close", () => {
     expect(w[0]).toContain("below the least the network takes (1 sat/vB)");
     expect(w[1]).toContain("below the 5 sat/vB to confirm within the hour");
     expect(w[2]).toContain("20,000 sat");
-    expect(w[2]).toContain("notes of yours at other hubs are cashed out");
+    expect(w[2]).toContain("money of yours at other hubs is cashed out");
   });
   test("a coin short is not made up by notes that are not there", () => {
     expect(forceFeeWarnings({ ...forceFees, challenge_shortfall: 20_000 }, 0).at(-1)).toContain("a challenge pays what your coins hold");

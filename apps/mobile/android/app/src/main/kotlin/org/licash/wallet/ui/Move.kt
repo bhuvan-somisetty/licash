@@ -100,7 +100,7 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
                     explanation = "The hub lock fee is separate from the provider's quoted cost. No separate miner fee or base/rate terms were supplied.",
                 ))
             }
-            Say("If it never arrives, your notes come back once the lock expires.")
+            Say("If it never arrives, your money comes back once the lock expires.")
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
         Waited(rememberWait(busy))

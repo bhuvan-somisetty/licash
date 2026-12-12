@@ -57,7 +57,7 @@ describe("what a watching app tells of, out of sight, in Android's words", () =>
     const open = closingNotices(exits, [recovery("asserted")]);
     const watching = closingNotices(exits, [recovery("asserted")], true);
     expect(watching.map((n) => n.key)).toEqual(open.map((n) => n.key));
-    expect(watching[0]!.text).toBe("The contract protecting 42,000 sat ends soon. Allow exits in Settings, Recovery safety, or pay those notes out yourself.");
+    expect(watching[0]!.text).toBe("The contract protecting 42,000 sat ends soon. Allow exits in Settings, Recovery safety, or pay that money out yourself.");
     expect(watching[1]!.text).toBe("Not paid out in time: a contract forced closed. Keep Licash online until it is done.");
     expect(watching[2]!.text).toBe("A hub answered a forced close. Keep Licash online with a connection until it is done, so a false proof is challenged in time.");
     for (const n of watching) expect(n.text).not.toContain("Keep Licash open");

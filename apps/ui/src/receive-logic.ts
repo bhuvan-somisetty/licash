@@ -124,7 +124,7 @@ export const RECEIVED_UNPROTECTED = "No contract yet: what you receive is held b
 export function donationWords(a: DonationAddress): string {
   const by = a.name ?? a.provider.replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "");
   const fee = [a.fee_base_msat > 0 ? msat(a.fee_base_msat) : null, a.fee_ppm > 0 ? percent(a.fee_ppm) : null].filter(Boolean).join(" + ");
-  const paid = fee ? `Paid to you in notes by ${by}, less its fee of ${fee}.` : `Paid to you in notes by ${by}, with no fee.`;
+  const paid = fee ? `Paid to you by ${by}, less its fee of ${fee}.` : `Paid to you by ${by}, with no fee.`;
   if (!a.reachable) return `${paid} It isn't answering right now: payers may be refused until it does.`;
   return a.stocked ? paid : `${paid} It can't take donations right now: payers are refused until it can.`;
 }

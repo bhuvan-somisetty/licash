@@ -101,7 +101,7 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
             ))}
           </Group>
           {quote ? <FeeLine label="Fee" fee={quote.fee_msat} amount={quote.amount_msat} parts={moveFee(quote)} testid="move-fee" /> : null}
-          <Say text="If it never arrives, your notes come back once the lock expires." />
+          <Say text="If it never arrives, your money comes back once the lock expires." />
         </>
       )}
       {failure ? <Problem title="Couldn't move them" failure={failure} /> : null}

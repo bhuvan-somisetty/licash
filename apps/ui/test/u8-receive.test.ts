@@ -49,9 +49,9 @@ describe("the tabs of Receive (Receive.kt tabIndex, shownWay)", () => {
 
 describe("a donation address in words", () => {
   test("what it costs, by whom it is paid on", () => {
-    expect(donationWords({ ...donation, fee_base_msat: 0, fee_ppm: 0 })).toBe("Paid to you in notes by swaps.example, with no fee.");
-    expect(donationWords({ ...donation, name: "Swaps" })).toBe("Paid to you in notes by Swaps, less its fee of 1 sat + 0.01%.");
-    expect(donationWords({ ...donation, fee_ppm: 0 })).toBe("Paid to you in notes by swaps.example, less its fee of 1 sat.");
+    expect(donationWords({ ...donation, fee_base_msat: 0, fee_ppm: 0 })).toBe("Paid to you by swaps.example, with no fee.");
+    expect(donationWords({ ...donation, name: "Swaps" })).toBe("Paid to you by Swaps, less its fee of 1 sat + 0.01%.");
+    expect(donationWords({ ...donation, fee_ppm: 0 })).toBe("Paid to you by swaps.example, less its fee of 1 sat.");
   });
 
   test("a provider not answering or empty is said", () => {

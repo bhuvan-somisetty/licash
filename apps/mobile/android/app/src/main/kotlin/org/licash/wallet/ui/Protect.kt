@@ -777,7 +777,7 @@ internal fun forceFeeWarnings(fees: ForceCloseFees?, elsewhere: ULong = 0uL, res
     }
     fees.challengeShortfall?.let {
         val without = if (elsewhere >= it) {
-            "Without it, notes of yours at other hubs are cashed out for it while you are online, " +
+            "Without it, money of yours at other hubs is cashed out for it while you are online, " +
                 "else a challenge pays what your coins hold, and may come too late."
         } else {
             "Without it, a challenge pays what your coins hold, and may come too late."
@@ -830,7 +830,7 @@ internal const val SETUP_TAKES = "About 15 min"
 internal fun setupSays(download: ULong): String = "$SETUP_TAKES · ${megabytes(download)} upload"
 
 /** What a protection paid for with notes waits for: its coin of `value` sat on Bitcoin. */
-internal fun paidWaits(value: ULong): String = "Paid with notes: set up once its coin of ${sat(value)} is onchain"
+internal fun paidWaits(value: ULong): String = "Paid from your balance: set up once its coin of ${sat(value)} is onchain"
 
 /**
  * A protection paid for with notes, before it is paid: a swap provider sends

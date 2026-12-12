@@ -85,7 +85,7 @@ internal enum class Way(val label: String, val says: String, val tag: String) {
     LIGHTNING("Lightning invoice", "Any Lightning wallet, for an amount", "way-lightning"),
 
     /** The wallet's code, called its address, as what one is paid at is: paid in notes. */
-    CODE("Licash address", "Licash wallets only, paid in notes", "way-code"),
+    CODE("Licash address", "Licash wallets only", "way-code"),
 
     /** The code on Bitcoin: an address any wallet pays, handed out once asked for, and the silent payment address. */
     BITCOIN("Onchain address", "Any Bitcoin wallet, onchain", "way-bitcoin"),
@@ -218,8 +218,8 @@ internal fun donationWords(address: DonationAddress): String {
         percent(address.feePpm).takeIf { address.feePpm > 0u },
     ).joinToString(" + ")
     val paid = when {
-        fee.isEmpty() -> "Paid to you in notes by $by, with no fee."
-        else -> "Paid to you in notes by $by, less its fee of $fee."
+        fee.isEmpty() -> "Paid to you by $by, with no fee."
+        else -> "Paid to you by $by, less its fee of $fee."
     }
     return when {
         !address.reachable -> "$paid It isn't answering right now: payers may be refused until it does."

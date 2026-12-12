@@ -613,7 +613,7 @@ async fn donated(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tagged("way", "Donation address", 30).await?;
     let range = format!("{} sat to {} sat", in_sat(terms.min), in_sat(terms.max));
     phone.tagged("asking", &range, 10).await?;
-    phone.wait("Paid to you in notes by swaps", 10).await?;
+    phone.wait("Paid to you by swaps", 10).await?;
     // In upper case, as a QR code holds it best: the app's very code, at
     // the URL payers reach the provider at.
     let shown = phone.qr(30).await?;

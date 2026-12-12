@@ -182,7 +182,7 @@ describe("the lines of notes refreshed", () => {
   test("are shown in advanced mode only, named as Android names them", () => {
     expect(shownHistory(lines, false).map((a) => a.kind)).toEqual(["sent"]);
     expect(shownHistory(lines, true)).toEqual(lines);
-    expect(titleOf({ kind: "refreshed" })).toBe("Refreshing notes");
+    expect(titleOf({ kind: "refreshed" })).toBe("Refreshing your balance");
     // An amount paid to oneself was asked for: always shown, and told apart from the refresh.
     const self: Activity[] = [...lines, { ...history[0]!, kind: "sent_to_self", id: "s" }];
     expect(shownHistory(self, false).map((a) => a.kind)).toEqual(["sent", "sent_to_self"]);

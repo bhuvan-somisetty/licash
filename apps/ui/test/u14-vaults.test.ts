@@ -39,7 +39,7 @@ describe("a timelock's day, for everyone (Words.kt blockDay)", () => {
 
 describe("a vault paid for with notes waits for its coin (Protect.kt paidWaits)", () => {
   test("in Android's words", () => {
-    expect(paidWaits(50_000)).toBe("Paid with notes: set up once its coin of 50,000 sat is onchain");
+    expect(paidWaits(50_000)).toBe("Paid from your balance: set up once its coin of 50,000 sat is onchain");
   });
 });
 

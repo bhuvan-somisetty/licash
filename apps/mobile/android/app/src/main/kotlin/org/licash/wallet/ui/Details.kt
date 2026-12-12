@@ -244,7 +244,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.SENT_ONCHAIN -> "Sent onchain"
         Kind.CONTRACT -> "Contract"
         Kind.SWAP -> "Moved"
-        Kind.REFRESHED -> "Refreshing notes"
+        Kind.REFRESHED -> "Refreshing your balance"
         Kind.SENT_TO_SELF -> "Paid to yourself"
         Kind.CLOSED -> "Contract closed"
         Kind.DUST_DONATION -> "Dust donation"

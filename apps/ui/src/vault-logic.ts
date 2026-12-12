@@ -77,7 +77,7 @@ export function blockDay(height: number, tip: number, blockSecs: number, now: nu
 }
 
 /** What a vault paid for with notes waits for: its coin of `value` sat onchain (Protect.kt `paidWaits`). */
-export const paidWaits = (value: number): string => `Paid with notes: set up once its coin of ${sat(value)} is onchain`;
+export const paidWaits = (value: number): string => `Paid from your balance: set up once its coin of ${sat(value)} is onchain`;
 
 /** The hours between check-ins for a window of `blocks`, at least one (Safety.kt). */
 export const checkInHours = (blocks: number, blockSecs: number): number => Math.max(1, Math.floor((blocks * blockSecs) / 3600));
@@ -392,7 +392,7 @@ export function forceFeeWarnings(fees: ForceCloseFees | null, elsewhere = 0, res
   if (fees.challenge_shortfall !== null) {
     const without =
       elsewhere >= fees.challenge_shortfall
-        ? "Without it, notes of yours at other hubs are cashed out for it while you are online, else a challenge pays what your coins hold, and may come too late."
+        ? "Without it, money of yours at other hubs is cashed out for it while you are online, else a challenge pays what your coins hold, and may come too late."
         : "Without it, a challenge pays what your coins hold, and may come too late.";
     out.push(`Keep a coin of at least ${sat(fees.challenge_shortfall)} onchain besides your others first: should the hub prove falsely, your challenge's fee comes from it, set aside until the close is over. ${without}`);
   }
@@ -785,7 +785,7 @@ export function exitSays(e: ContractExit, height: number, blockSecs: number): st
     covered: "Covered: nothing to do",
     needs_consent: `Needs your consent to exit: ${sat(e.uncovered)} of it is not covered`,
     never_fitted: "No exit fits this contract: close it with the hub, or renew it",
-    cashing_out: "Cashing out its notes",
+    cashing_out: "Cashing out",
     paying: "Paying back onchain",
     folding: "Closing with the hub",
     force_closing: "Forcing closed",

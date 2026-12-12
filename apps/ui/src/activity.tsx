@@ -33,7 +33,7 @@ export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, co
     payout: "Sent onchain",
     contract: "Contract",
     swap: "Moved",
-    refreshed: "Refreshing notes",
+    refreshed: "Refreshing your balance",
     closed: "Contract closed",
     sent_onchain: "Sent onchain",
     bearer: "Bearer note",
