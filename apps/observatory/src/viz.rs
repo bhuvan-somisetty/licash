@@ -160,10 +160,49 @@ pub struct Series {
     pub values: Vec<Option<f64>>,
 }
 
+/// When a tip says it holds: the words before its first `: `, or none.
+fn tip_time(tip: &str) -> &str {
+    tip.split_once(": ").map_or("", |(when, _)| when)
+}
+
+/// The time axis under a chart: the time of its first, middle and last
+/// bucket (as each tip opens with it), each placed at its bucket's share of
+/// the width. Empty if the tips do not open with a time.
+fn time_axis(tips: &[String]) -> String {
+    let n = tips.len();
+    let mut picks = vec![(0, "start", 0.0)];
+    if n > 2 {
+        let mid = (n - 1) / 2;
+        picks.push((mid, "mid", (mid as f64 + 0.5) / n as f64 * 100.0));
+    }
+    if n > 1 {
+        picks.push((n - 1, "end", 100.0));
+    }
+    let mut out = String::new();
+    for (i, class, left) in picks {
+        let time = tips.get(i).map_or("", |tip| tip_time(tip));
+        if !time.is_empty() {
+            let _ = write!(
+                out,
+                "<span class=\"{class}\" style=\"left:{left:.1}%\">{}</span>",
+                esc(time)
+            );
+        }
+    }
+    if out.is_empty() {
+        out
+    } else {
+        format!("<div class=\"xaxis\">{out}</div>")
+    }
+}
+
 /// A chart of `series` over the buckets of a range, from 0, each a line
 /// (and its area if `fill`) broken where nothing is known. Each bucket says
 /// in words what it holds (`tips`) when hovered, as the script shows it,
-/// or the browser without it; `axis` says a value as the scale does.
+/// or the browser without it, and the first, middle and last time is said
+/// under the chart; `axis` says a value as the scale does. Each series'
+/// parts carry its index as `data-series`, as its legend item does, so that
+/// the script can hide it.
 pub fn lines(
     series: &[Series],
     tips: &[String],
@@ -181,13 +220,23 @@ pub fn lines(
         * 1.08;
     let x = |i: usize| (i as f64 + 0.5) * step;
     let y = |v: f64| H - 1.0 - (v / max) * (H - 8.0);
+    let (first, last) = (
+        tips.first().map_or("", |tip| tip_time(tip)),
+        tips.last().map_or("", |tip| tip_time(tip)),
+    );
+    let named = if tips.len() > 1 && !first.is_empty() && !last.is_empty() {
+        format!("{label}, from {first} to {last}")
+    } else {
+        label.to_owned()
+    };
     let mut out = format!(
         "<figure class=\"chart lines\"><div class=\"plot\"><span class=\"tick top\">{}</span>\
          <span class=\"tick mid\">{}</span><span class=\"tick foot\">0</span>\
-         <svg viewBox=\"0 0 {W} {H}\" preserveAspectRatio=\"none\" role=\"img\" aria-label=\"{}\">",
+         <svg viewBox=\"0 0 {W} {H}\" preserveAspectRatio=\"none\" role=\"img\" aria-label=\"{named}\">\
+         <title>{named}</title>",
         esc(&axis(max)),
         esc(&axis(max / 2.0)),
-        esc(label)
+        named = esc(&named)
     );
     for share in [0.5, 1.0] {
         let gy = y(max * share);
@@ -196,7 +245,7 @@ pub fn lines(
             "<line class=\"grid\" x1=\"0\" x2=\"{W}\" y1=\"{gy:.1}\" y2=\"{gy:.1}\"/>"
         );
     }
-    for s in series {
+    for (si, s) in series.iter().enumerate() {
         let (d, lone) = path(&s.values, x, y);
         if d.is_empty() {
             continue;
@@ -212,17 +261,21 @@ pub fn lines(
                 let x1 = last.split(' ').next().unwrap_or("0");
                 let _ = write!(
                     out,
-                    "<path class=\"area {}\" d=\"M{x0} {H} L{} L{x1} {H} Z\"/>",
+                    "<path class=\"area {}\" data-series=\"{si}\" d=\"M{x0} {H} L{} L{x1} {H} Z\"/>",
                     s.class,
                     points.join(" L")
                 );
             }
         }
-        let _ = write!(out, "<path class=\"line {}\" d=\"{d}\"/>", s.class);
+        let _ = write!(
+            out,
+            "<path class=\"line {}\" data-series=\"{si}\" d=\"{d}\"/>",
+            s.class
+        );
         for (cx, cy) in lone {
             let _ = write!(
                 out,
-                "<circle class=\"{}\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"3\"/>",
+                "<circle class=\"{}\" data-series=\"{si}\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"3\"/>",
                 s.class
             );
         }
@@ -240,12 +293,14 @@ pub fn lines(
             esc(tip)
         );
     }
-    out.push_str("</svg></div><ul class=\"legend\">");
-    for s in series {
+    out.push_str("</svg>");
+    out.push_str(&time_axis(tips));
+    out.push_str("</div><ul class=\"legend\">");
+    for (si, s) in series.iter().enumerate() {
         let now = s.values.last().copied().flatten();
         let _ = write!(
             out,
-            "<li><i class=\"key {}\"></i> {} <b>{}</b></li>",
+            "<li data-series=\"{si}\"><i class=\"key {}\"></i> {} <b>{}</b></li>",
             s.class,
             esc(&s.label),
             now.map_or_else(|| "–".to_owned(), |v| esc(&axis(v)))
@@ -361,6 +416,42 @@ mod tests {
         assert!(html.contains("Into hubs <b>20 sat</b>"), "{html}");
         assert!(html.contains("Lending <b>–</b>"), "unknown now, not none");
         assert_eq!(html.matches("class=\"area c1\"").count(), 1);
+    }
+
+    #[test]
+    fn a_chart_says_its_times_and_numbers_each_series() {
+        let series = [
+            Series {
+                label: "A".into(),
+                class: "c1",
+                values: vec![Some(1.0), Some(2.0), Some(3.0), Some(4.0), None],
+            },
+            Series {
+                label: "B".into(),
+                class: "c2",
+                values: vec![Some(1.0), None, None, None, None],
+            },
+        ];
+        let tips: Vec<String> = ["4 h ago", "3 h ago", "2 h ago", "1 h ago", "Now"]
+            .iter()
+            .map(|when| format!("{when}: 1 sat"))
+            .collect();
+        let html = lines(&series, &tips, "fee", false, |v| format!("{v:.0}"));
+        assert!(
+            html.contains("aria-label=\"fee, from 4 h ago to Now\""),
+            "{html}"
+        );
+        assert!(html.contains("<title>fee, from 4 h ago to Now</title>"));
+        assert!(html.contains("<span class=\"start\" style=\"left:0.0%\">4 h ago</span>"));
+        assert!(html.contains("<span class=\"mid\" style=\"left:50.0%\">2 h ago</span>"));
+        assert!(html.contains("<span class=\"end\" style=\"left:100.0%\">Now</span>"));
+        assert!(html.contains("<li data-series=\"1\"><i class=\"key c2\">"));
+        assert!(html.contains("class=\"line c2\" data-series=\"1\""));
+        assert_eq!(html.matches("class=\"hit\"").count(), 5);
+        let plain: Vec<String> = (0..3).map(|i| format!("tip {i}")).collect();
+        let html = lines(&series, &plain, "fee", false, |v| format!("{v:.0}"));
+        assert!(!html.contains("xaxis"), "no time said, no axis: {html}");
+        assert!(html.contains("aria-label=\"fee\""));
     }
 
     #[test]

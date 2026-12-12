@@ -1,9 +1,6 @@
-//! The observatory's pages as HTML: one page for a network, of what can be
-//! done on it now and how that went (its ways and their fees, liquidity,
-//! hubs, providers, measured moves, then reliability), and one for each
-//! service. Charts are SVG drawn here, readable without script; a small
-//! script of the site's own ([`SCRIPT`]) only shows what a chart holds
-//! where the pointer is.
+//! Network and service pages, including SVG history, readable without script.
+
+mod services;
 
 use std::{collections::HashMap, fmt::Write as _};
 
@@ -28,11 +25,13 @@ pub struct Here<'a> {
 
 impl Here<'_> {
     fn query(&self) -> String {
-        format!(
-            "range={}&amp;amount={}",
-            self.range.key(),
-            self.amount.sat_floor()
-        )
+        let sat = self.amount.sat_floor();
+        let key = if view::AMOUNTS.contains(&sat) {
+            "amount"
+        } else {
+            "sat"
+        };
+        format!("range={}&amp;{key}={sat}", self.range.key())
     }
 
     /// The network's page, at `anchor` if any.
@@ -65,11 +64,11 @@ pub fn shell(networks: &[String], here: Here, title: &str, id: Option<&str>, bod
     } = here;
     let mut nav = String::new();
     for (anchor, label) in [
-        ("ways", "Moves"),
+        ("ways", "Fees"),
+        ("measured", "Payment tests"),
         ("liquidity", "Liquidity"),
         ("hubs", "Hubs"),
         ("providers", "Providers"),
-        ("measured", "Measured"),
         ("reliability", "Reliability"),
     ] {
         let _ = write!(nav, "<a href=\"{}\">{label}</a>", here.page(anchor));
@@ -93,7 +92,7 @@ pub fn shell(networks: &[String], here: Here, title: &str, id: Option<&str>, bod
             "<a href=\"{}\"{}>{}</a>",
             to(r, amount),
             current(r == range),
-            r.label()
+            r.key()
         );
     }
     let mut amounts = String::new();
@@ -104,7 +103,7 @@ pub fn shell(networks: &[String], here: Here, title: &str, id: Option<&str>, bod
             "<a href=\"{}\"{}>{}</a>",
             to(range, a),
             current(a == amount),
-            format::sat(sat)
+            compact(sat as f64)
         );
     }
     let mut badges = String::new();
@@ -130,6 +129,51 @@ pub fn shell(networks: &[String], here: Here, title: &str, id: Option<&str>, bod
     } else {
         "<span class=\"badge warn\" title=\"Test coins: worth nothing\">Test network</span>"
     };
+    let service = id.map_or_else(String::new, |key| {
+        format!("<input type=\"hidden\" name=\"id\" value=\"{}\">", esc(key))
+    });
+    let home = id.map_or_else(String::new, |_| {
+        format!(
+            "<a class=\"back\" href=\"{}\">← {} overview</a>",
+            here.page(""),
+            esc(&network_name(network))
+        )
+    });
+    let empty = body.is_empty();
+    let empty_message = if empty {
+        let other = networks
+            .iter()
+            .find(|n| *n != network)
+            .map_or_else(String::new, |n| {
+                format!(
+                    "<a href=\"/{}?{}\">View {} →</a>",
+                    esc(n),
+                    here.query(),
+                    esc(&network_name(n))
+                )
+            });
+        format!("<section class=\"empty\"><h2>No services discovered on {}</h2>\
+            <p>This observatory hasn’t found any hubs or swap providers here yet.</p>{other}</section>", esc(&network_name(network)))
+    } else {
+        String::new()
+    };
+    let navigation = if empty {
+        String::new()
+    } else {
+        format!("<nav>{nav}</nav>")
+    };
+    let controls = if empty {
+        String::new()
+    } else {
+        format!(
+        "<div class=\"pickers\"><div class=\"amounts\"><div class=\"chips\" aria-label=\"Fee presets\">{amounts}</div>\
+         <form method=\"get\">{service}<input type=\"hidden\" name=\"range\" value=\"{}\">\
+         <label><input name=\"sat\" type=\"number\" min=\"1\" max=\"{}\" step=\"1\" required inputmode=\"numeric\" \
+         aria-label=\"Custom amount in sat\" value=\"{}\">sat</label><button>Calculate</button></form></div>\
+         <div class=\"chips\" aria-label=\"History range\">{ranges}</div></div>",
+        range.key(), view::MAX_SAT, amount.sat_floor()
+    )
+    };
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -140,12 +184,9 @@ pub fn shell(networks: &[String], here: Here, title: &str, id: Option<&str>, bod
          <title>{title} · Licash observatory</title><style>{STYLE}</style>\
          <script src=\"/assets/app.js\" defer></script></head><body>\
          <header><div class=\"bar\"><a class=\"brand\" href=\"/\">licash <span>observatory</span></a>\
-         <span class=\"badges\">{badges}</span>{test}</div>\
-         <nav>{nav}</nav></header>\
-         <main><div class=\"heading\"><h1>{title}</h1><div class=\"pickers\">\
-         <div class=\"chips\" title=\"The amount fees are shown for\">{amounts}</div>\
-         <div class=\"chips\" title=\"The time charts cover\">{ranges}</div></div></div>\
-         {body}</main>\
+         <span class=\"badges\">{badges}</span></div>{navigation}</header>\
+         <main>{home}<div class=\"heading\"><div class=\"title\"><h1>{title}</h1>{test}</div>{controls}</div>\
+         {empty_message}{body}</main>\
          <footer>A self-hosted Licash observatory. <a href=\"/{network}/api/v1/view?{query}\">JSON</a></footer>\
          </body></html>",
         title = esc(title),
@@ -193,14 +234,6 @@ fn ms(value: Option<u32>) -> String {
     opt(value.map(|v| format::millis(u64::from(v))))
 }
 
-fn card(label: &str, value: &str, note: &str) -> String {
-    format!(
-        "<div class=\"card\"><div class=\"label\">{}</div><div class=\"value\">{value}</div>\
-         <div class=\"note\">{note}</div></div>",
-        esc(label)
-    )
-}
-
 fn title(name: &Option<String>, host: &str) -> String {
     name.clone().unwrap_or_else(|| host.to_owned())
 }
@@ -224,19 +257,6 @@ fn compact(sat: f64) -> String {
     }
 }
 
-/// The class of a bar of a share that should be nearly all: green, amber
-/// below 99%, red below 90%.
-fn share_class(share: f64) -> &'static str {
-    if share >= 0.99 {
-        "ok"
-    } else if share >= 0.9 {
-        "some"
-    } else {
-        "bad"
-    }
-}
-
-/// When each slice of the history was, in words: `now` for the last.
 fn when(view: &View, i: usize) -> String {
     match view.history.get(i) {
         Some(_) if i + 1 == view.history.len() => "Now".into(),
@@ -255,14 +275,28 @@ fn when(view: &View, i: usize) -> String {
 
 /// The page of a network: `market` its ways for the amount asked.
 pub fn network(view: &View, market: &Market, here: Here) -> String {
+    if view.hubs.is_empty()
+        && view.providers.is_empty()
+        && view.moves.is_empty()
+        && view.history.iter().all(|s| s.offers.is_empty())
+    {
+        return String::new();
+    }
     let mut out = String::new();
     out.push_str(&summary(view, market));
+    out.push_str("<div class=\"overview\">");
     out.push_str(&ways(view, market, here));
-    out.push_str(&liquidity(view, market, here));
-    out.push_str(&hubs(view, market, here));
-    out.push_str(&providers(view, market, here));
     out.push_str(&measured(view, here));
-    out.push_str(&reliability(view, here));
+    out.push_str("</div>");
+    out.push_str(&liquidity(view, market, here));
+    out.push_str(&services::hubs(view, market, here));
+    out.push_str(&services::providers(view, market, here));
+    out.push_str("<section id=\"reliability\"><h2>Reliability</h2>");
+    if let Some(bar) = latency_bar(view.latency, view.tor) {
+        let _ = write!(out, "<p class=\"lead\">Median probe times over {}. These measure service responses, not payment speed.</p>{bar}", view.range.label());
+    }
+    out.push_str(&how(view));
+    out.push_str("</section>");
     out
 }
 
@@ -272,64 +306,43 @@ fn up_count<'a>(healths: impl Iterator<Item = &'a Health>) -> (usize, usize) {
     (up, healths.len())
 }
 
-/// How the network is, in a line, and in a few numbers.
 fn summary(view: &View, market: &Market) -> String {
     let (hubs_up, hubs) = up_count(view.hubs.iter().map(|h| &h.health));
     let (providers_up, providers) = up_count(view.providers.iter().map(|p| &p.health));
+    let services = view
+        .hubs
+        .iter()
+        .map(|h| &h.health)
+        .chain(view.providers.iter().map(|p| &p.health));
+    let last = services.clone().filter_map(|s| s.last_probe).max();
+    let unknown = services.filter(|s| s.up.is_none()).count();
     let open = market.ways.iter().filter(|w| w.best().is_some()).count();
-    let (class, said) = match (hubs_up + providers_up, hubs + providers) {
-        (_, 0) => ("idle", "No hub or provider found yet".to_owned()),
-        (0, _) => ("bad", "Nothing answers now".to_owned()),
-        (up, all) if up == all => (
-            "ok",
-            format!(
-                "All {all} services answer: {open} of {} kinds of move are open for {}",
-                Way::ALL.len(),
-                format::msat(market.amount)
-            ),
-        ),
-        (up, all) => (
-            "some",
-            format!(
-                "{up} of {all} services answer: {open} of {} kinds of move are open for {}",
-                Way::ALL.len(),
-                format::msat(market.amount)
-            ),
-        ),
+    let tests: u32 = view.moves.iter().map(|m| m.rate.total).sum();
+    let (class, status) = match hubs_up + providers_up {
+        0 if unknown == hubs + providers => ("idle", "No recent probes"),
+        0 => ("bad", "No services responding"),
+        n if n == hubs + providers => ("ok", "All services responding"),
+        _ => ("warn", "Partial availability"),
     };
-    let mut out = format!(
-        "<section class=\"banner {class}\"><span class=\"pulse\"></span><span>{}</span></section>\
-         <section class=\"cards\">",
-        esc(&said)
+    let checked = last.map_or_else(
+        || "Waiting for first check".into(),
+        |at| format!("Last check {}", format::ago(at, view.at)),
     );
-    let states = |h: Vec<&Health>| h.iter().map(|h| h.up).collect::<Vec<_>>();
-    out.push_str(&card(
-        "Hubs up",
-        &format!("{hubs_up} of {hubs}"),
-        &viz::dots(&states(view.hubs.iter().map(|h| &h.health).collect())),
-    ));
-    out.push_str(&card(
-        "Providers up",
-        &format!("{providers_up} of {providers}"),
-        &viz::dots(&states(view.providers.iter().map(|p| &p.health).collect())),
-    ));
-    for (pool, note) in [
-        (Pool::Notes, "advertised by providers"),
-        (Pool::Lending, "the most one contract may borrow"),
-    ] {
-        if let Some(p) = market.pool(pool) {
-            out.push_str(&card(pool.label(), &compact(sat_f(p.now)), note));
-        }
-    }
-    if let Some(swap) = market.way(Way::Swap).and_then(WayMarket::best) {
-        out.push_str(&card(
-            "Cheapest swap",
-            &opt(swap.fee.map(format::msat)),
-            &format!("on {}", format::msat(market.amount)),
-        ));
-    }
-    out.push_str("</section>");
-    out
+    let tests = if view.budget.is_some() {
+        format::grouped(tests.into())
+    } else {
+        "Off".into()
+    };
+    format!(
+        "<section class=\"overview-strip\" aria-label=\"Network status\">\
+        <div class=\"status {class}\"><strong>{status}</strong><small>{checked}</small></div>\
+        <a href=\"#hubs\">Hubs online<b>{hubs_up} of {hubs}</b></a>\
+        <a href=\"#providers\">Providers online<b>{providers_up} of {providers}</b></a>\
+        <a href=\"#ways\">Available at this amount<b>{open} of {}</b></a>\
+        <a href=\"#measured\">Finished tests · {}<b>{tests}</b></a></section>",
+        market.ways.len(),
+        view.range.key()
+    )
 }
 
 /// What a way says at the amount, in a figure and a line under it.
@@ -366,86 +379,98 @@ fn headline(way: &WayMarket, amount: Msat) -> (String, String) {
     }
 }
 
-/// Each way value moves, as a card: its fee for the amount, the largest
-/// move now, and how both went; its services' terms behind a click.
 fn ways(view: &View, market: &Market, here: Here) -> String {
     let mut out = format!(
         "<section id=\"ways\"><h2>What you can do with {}</h2>\
-         <p class=\"lead\">The cheapest fee each way, of the services answering now, \
-         and the largest move they say they can make. Lines show the {} gone.</p>\
-         <div class=\"ways\">",
-        format::msat(market.amount),
-        view.range.label()
-    );
-    for way in &market.ways {
-        out.push_str(&way_card(view, way, market.amount, here));
+         <p class=\"lead\">Lowest advertised fees from responding services. Your wallet confirms the final price.</p>",
+        format::msat(market.amount));
+    for (group, ways) in [
+        (
+            "Send",
+            &[Way::Pay, Way::LightningOut, Way::OnchainOut, Way::Swap][..],
+        ),
+        (
+            "Receive",
+            &[Way::LightningIn, Way::OnchainIn, Way::Donation],
+        ),
+        ("Protection", &[Way::Protect]),
+    ] {
+        let _ = write!(out, "<h3 class=\"group\">{group}</h3>");
+        for way in ways.iter().filter_map(|&w| market.way(w)) {
+            out.push_str(&way_card(view, way, market.amount, here));
+        }
     }
-    out.push_str("</div>");
-    out.push_str(&pairs(view, market, here));
+    let grid = pairs(view, market, here);
+    if !grid.is_empty() {
+        let _ = write!(
+            out,
+            "<details><summary>Compare transfers between hubs</summary>{grid}</details>"
+        );
+    }
     out.push_str("</section>");
     out
 }
 
 fn way_card(view: &View, way: &WayMarket, amount: Msat, here: Here) -> String {
-    let (from, to) = way.way.route();
     let (figure, line) = headline(way, amount);
-    let class = if way.best().is_some() { "" } else { " closed" };
-    let mut out = format!(
-        "<article class=\"way{class}\" id=\"way-{}\"><div class=\"route\">{} → {}</div>\
-         <h3>{}</h3><div class=\"figure\">{}</div><div class=\"line\">{}</div>",
-        way.way.key(),
-        esc(from),
-        esc(to),
-        esc(way.way.label()),
-        esc(&figure),
-        esc(&line)
-    );
-    let most = if way.unlimited() {
-        Some("No limit said".to_owned())
-    } else {
-        way.most().map(format::msat)
-    };
-    if way.way != Way::Pay {
-        // A contract is priced for the longest its hub lets it last, up to
-        // a year: said, as its interest depends on it.
-        let term = (way.way == Way::Protect)
-            .then(|| way.best())
-            .flatten()
-            .and_then(|best| {
-                let offer = (view.offers.iter())
-                    .find(|o| o.way == Way::Protect && o.service == best.service)?;
-                let blocks = market::contract_blocks(&offer.price)?;
-                let ms = u64::from(blocks) * view::block_secs(&view.network) * 1000;
-                Some(format!("<dt>Term</dt><dd>{}</dd>", term_words(ms)))
-            });
-        let _ = write!(
-            out,
-            "<dl class=\"mini\"><dt>Largest now</dt><dd>{}</dd><dt>Offered by</dt><dd>{}</dd>{}</dl>",
-            opt(most),
-            way.quotes.len(),
-            term.unwrap_or_default()
-        );
-    }
     let fees: Vec<Option<f64>> = way.series.iter().map(|p| p.fee.map(sat_f)).collect();
-    let mosts: Vec<Option<f64>> = way.series.iter().map(|p| p.most.map(sat_f)).collect();
-    let range = view.range.label();
-    out.push_str("<div class=\"sparks\">");
-    let fee_spark = viz::spark(&fees, "c1", &format!("Cheapest fee over {range}"));
-    if !fee_spark.is_empty() {
-        let _ = write!(out, "<div><span>Fee</span>{fee_spark}</div>");
-    }
-    if way.way != Way::Pay {
-        let most_spark = viz::spark(&mosts, "c2", &format!("Largest move over {range}"));
-        if !most_spark.is_empty() {
-            let _ = write!(out, "<div><span>Largest</span>{most_spark}</div>");
+    let spark = viz::spark(
+        &fees,
+        "c1",
+        &format!("Lowest fee over {}", view.range.label()),
+    );
+    let offer = way.best().and_then(|best| {
+        view.offers
+            .iter()
+            .find(|o| o.way == way.way && o.service == best.service && o.quote(amount) == best.fee)
+    });
+    let name = match way.way {
+        Way::Protect => offer
+            .and_then(|o| market::contract_blocks(&o.price))
+            .map_or_else(
+                || "Open a contract".into(),
+                |blocks| {
+                    format!(
+                        "Open a contract · {}",
+                        term_words(u64::from(blocks) * view::block_secs(&view.network) * 1000)
+                    )
+                },
+            ),
+        Way::Donation => "Offline Lightning donations".into(),
+        Way::OnchainIn => "Move onchain bitcoin into Licash".into(),
+        _ => way.way.label().to_owned(),
+    };
+    let mut out = format!(
+        "<details class=\"fee-row\" id=\"way-{}\"><summary><strong>{}</strong><span class=\"trend\">{spark}</span>\
+         <span class=\"price\">{}<small>{}</small></span></summary>\
+         <div class=\"offer-detail\"><p class=\"about\">{}</p>",
+        way.way.key(), esc(&name), esc(&figure), esc(&line), esc(way.way.about())
+    );
+    if let (Some(best), Some(offer)) = (way.best(), offer) {
+        match offer.price {
+            market::Price::Contract {
+                opening,
+                min_cap,
+                max_cap,
+                blocks,
+                ..
+            } => {
+                if let Some(cap) = market::contract_cap(amount, min_cap, max_cap) {
+                    let term =
+                        term_words(u64::from(blocks) * view::block_secs(&view.network) * 1000);
+                    let _ = write!(out, "<p>Example: {} of protection for {term}. Opening fee: {}. Interest assumes the hub funds the full limit.</p>", format::sat(u64::from(cap)), format::sat(opening));
+                }
+            }
+            market::Price::Fee { extra, .. }
+                if matches!(way.way, Way::OnchainIn | Way::OnchainOut) =>
+            {
+                if let Some(fee) = best.fee {
+                    let _ = write!(out, "<p>Provider: {} · Miner allowance: {}. Other wallet or network fees may apply.</p>", format::msat(fee.saturating_sub(extra)), format::msat(extra));
+                }
+            }
+            _ => {}
         }
     }
-    out.push_str("</div>");
-    let _ = write!(
-        out,
-        "<details><summary>Details</summary><p class=\"about\">{}</p>",
-        esc(way.way.about())
-    );
     if !way.quotes.is_empty() {
         let dearest = (way.quotes.iter())
             .filter_map(|q| q.fee)
@@ -499,7 +524,7 @@ fn way_card(view: &View, way: &WayMarket, amount: Msat, here: Here) -> String {
         values: fees,
     };
     out.push_str(&viz::lines(&[fee], &tips, &label, false, compact));
-    out.push_str("</details></article>");
+    out.push_str("</div></details>");
     out
 }
 
@@ -683,153 +708,6 @@ fn liquidity(view: &View, market: &Market, here: Here) -> String {
     out
 }
 
-/// A service's fee for each way it offers, at the amount, as chips.
-fn offered(market: &Market, id: &str) -> String {
-    let mut out = String::from("<ul class=\"offers\">");
-    let mut any = false;
-    for way in &market.ways {
-        let Some(q) = way.quotes.iter().find(|q| q.service == id) else {
-            continue;
-        };
-        any = true;
-        let fee = match q.fee {
-            Some(fee) if fee.is_zero() => "free".to_owned(),
-            Some(fee) => format::msat(fee),
-            None => "not this amount".into(),
-        };
-        let _ = write!(
-            out,
-            "<li class=\"{}\"><span>{}</span><b>{}</b></li>",
-            if q.fee.is_some() { "open" } else { "closed" },
-            esc(way.way.label()),
-            esc(&fee)
-        );
-    }
-    if !any {
-        out.push_str("<li class=\"closed\"><span>Nothing it offers is open now</span></li>");
-    }
-    out.push_str("</ul>");
-    out
-}
-
-fn service_head(
-    here: Here,
-    id: &str,
-    name: &str,
-    role: &str,
-    health: &Health,
-    range: Range,
-) -> String {
-    format!(
-        "<div class=\"head\"><div>{} <span class=\"tag\">{role}</span></div>{}</div>\
-         <div class=\"uptime\">{}<span>{} up</span></div>",
-        link(here, id, name),
-        state(health),
-        viz::strip(&health.chart, &format!("Probes over {}", range.label())),
-        health.uptime.map_or_else(|| "–".into(), format::uptime)
-    )
-}
-
-fn hubs(view: &View, market: &Market, here: Here) -> String {
-    let mut out = String::from("<section id=\"hubs\"><h2>Hubs</h2>");
-    if view.hubs.is_empty() {
-        out.push_str(
-            "<p class=\"calm\">No hub found yet. Hubs announce themselves on Nostr every \
-             30 minutes.</p></section>",
-        );
-        return out;
-    }
-    out.push_str("<div class=\"services\">");
-    for hub in &view.hubs {
-        let _ = write!(
-            out,
-            "<article class=\"svc\">{}",
-            service_head(
-                here,
-                &hub.id,
-                &title(&hub.name, &hub.host),
-                "hub",
-                &hub.health,
-                view.range
-            )
-        );
-        out.push_str(&offered(market, &hub.id));
-        let p = hub.terms.as_ref().and_then(|t| t.protection.as_ref());
-        let protection = match p {
-            None => "No contracts".to_owned(),
-            Some(p) if p.mock => "Test contracts: protect nothing".into(),
-            Some(p) if p.full => "Contracts: full now".into(),
-            Some(p) => match (p.opening, p.ppm_year) {
-                (Some(o), Some(ppm)) => {
-                    format!("Contracts: {} to open, {}", format::sat(o), yearly(ppm))
-                }
-                _ => "Contracts offered".into(),
-            },
-        };
-        let _ = write!(out, "<p class=\"dim small\">{}", esc(&protection));
-        if let Some(behind) = hub.behind.filter(|b| *b > 1) {
-            let _ = write!(out, "<br>{}", behind_line(&view.network, behind));
-        }
-        out.push_str("</p></article>");
-    }
-    out.push_str("</div></section>");
-    out
-}
-
-fn providers(view: &View, market: &Market, here: Here) -> String {
-    let mut out = String::from("<section id=\"providers\"><h2>Swap providers</h2>");
-    if view.providers.is_empty() {
-        out.push_str("<p class=\"calm\">No swap provider found yet.</p></section>");
-        return out;
-    }
-    out.push_str("<div class=\"services\">");
-    for provider in &view.providers {
-        let name = title(&provider.name, &provider.host);
-        let _ = write!(
-            out,
-            "<article class=\"svc\">{}",
-            service_head(
-                here,
-                &provider.id,
-                &name,
-                "provider",
-                &provider.health,
-                view.range
-            )
-        );
-        out.push_str(&offered(market, &provider.id));
-        if !provider.hubs.is_empty() {
-            let deepest = (provider.hubs.iter())
-                .map(|(_, m)| sat_f(*m))
-                .fold(1.0, f64::max);
-            out.push_str(
-                "<div class=\"stock\"><span class=\"dim small\">Max liquidity offered into</span>",
-            );
-            for (id, stock) in &provider.hubs {
-                let hub = view.hubs.iter().find(|h| &h.id == id);
-                let label = hub.map_or_else(
-                    || "<span class=\"dim\">a hub not watched</span>".to_owned(),
-                    |h| link(here, &h.id, &title(&h.name, &h.host)),
-                );
-                let _ = write!(
-                    out,
-                    "<div class=\"row\"><span>{label}</span>{}<b>{}</b></div>",
-                    viz::bar(
-                        "c1",
-                        sat_f(*stock) / deepest,
-                        "The most it offers into this hub, against its largest"
-                    ),
-                    compact(sat_f(*stock))
-                );
-            }
-            out.push_str("</div>");
-        }
-        out.push_str("</article>");
-    }
-    out.push_str("</div></section>");
-    out
-}
-
 fn kind_label(kind: &str) -> &str {
     match Kind::parse(kind) {
         Some(kind) => kind.label(),
@@ -840,25 +718,14 @@ fn kind_label(kind: &str) -> &str {
 /// The observatory's own moves: how each kind went, then its budget and
 /// its latest moves, folded.
 fn measured(view: &View, here: Here) -> String {
-    let mut out = String::from(
-        "<section id=\"measured\"><h2>Measured moves</h2><p class=\"lead\">The observatory \
-         moves a small balance of its own, as a holder would, and times what each move \
-         takes and costs.</p>",
-    );
+    let mut out = String::from("<section id=\"measured\"><h2>Real payment tests</h2>");
     let Some(budget) = &view.budget else {
         out.push_str(
-            "<p class=\"calm\">This observatory has no wallet: it watches, and moves \
-             nothing.</p></section>",
+            "<p class=\"calm\">Payment tests are off on this network. Service checks still run.</p></section>",
         );
         return out;
     };
-    for note in &budget.notes {
-        let _ = write!(
-            out,
-            "<p class=\"calm\"><span class=\"state warn\">! {}</span></p>",
-            esc(note)
-        );
-    }
+    let _ = write!(out, "<p class=\"lead\">The observatory tests with its own funds, independently of your selected amount. Medians for successful tests over {}.</p>", view.range.label());
     if view.moves.is_empty() {
         let _ = write!(
             out,
@@ -866,9 +733,37 @@ fn measured(view: &View, here: Here) -> String {
             view.range.label()
         );
     } else {
-        out.push_str("<div class=\"cards\">");
-        for kind in &view.moves {
-            let share = kind.rate.share();
+        out.push_str("<table class=\"tests\"><thead><tr><th>Test</th><th>Succeeded</th><th>Time</th><th>Cost</th></tr></thead><tbody>");
+        for key in Kind::ALL {
+            let Some(kind) = view.moves.iter().find(|k| k.kind == key.key()) else {
+                continue;
+            };
+            let rate = kind.rate;
+            let result = match rate.share() {
+                None => "Under way".to_owned(),
+                Some(_) if rate.total == 1 => if rate.done == 1 {
+                    "1 passed"
+                } else {
+                    "1 failed"
+                }
+                .to_owned(),
+                Some(share) => format!(
+                    "{} of {}<small>{}{}</small>",
+                    rate.done,
+                    rate.total,
+                    esc(&format::percent(share)),
+                    if rate.total < 5 { " · Few tests" } else { "" }
+                ),
+            };
+            let label = match key {
+                Kind::Hub => "In Licash",
+                Kind::Swap => "Between hubs",
+                Kind::Lightning => "Lightning invoice",
+                Kind::Chain => "Onchain round trip",
+            };
+            let last = kind.last_success.map_or_else(String::new, |at| {
+                format!("<small>Last success {}</small>", format::ago(at, view.at))
+            });
             let took = kind.duration.map(|d| {
                 let swap = Kind::parse(&kind.kind) == Some(Kind::Chain);
                 match swap {
@@ -876,35 +771,33 @@ fn measured(view: &View, here: Here) -> String {
                     false => format::millis(d),
                 }
             });
-            let note = format!(
-                "{} of {} · {} · {}{}",
-                kind.rate.done,
-                kind.rate.total,
-                took.unwrap_or_else(|| "–".into()),
-                kind.cost.map_or_else(|| "–".into(), format::msat),
-                share.map_or_else(String::new, |s| viz::bar(
-                    share_class(s),
-                    s,
-                    &format::percent(s)
-                ))
-            );
-            out.push_str(&card(
-                kind_label(&kind.kind),
-                &opt(share.map(format::percent)),
-                &note,
-            ));
+            let status = if rate.total == 0 {
+                "idle"
+            } else if rate.done == rate.total {
+                "ok"
+            } else {
+                "warn"
+            };
+            let _ = write!(out, "<tr><th scope=\"row\">{label}{last}</th><td class=\"{status}\">{result}</td><td>{}</td><td>{}</td></tr>",
+                opt(took), opt(kind.cost.map(format::msat)));
         }
-        out.push_str("</div>");
+        out.push_str("</tbody></table>");
     }
+    out.push_str(&recent(view, here, None));
     let _ = write!(
         out,
-        "<details><summary>Budget: {} of {} spent in 30 days, {} held</summary>",
+        "<details><summary>Test methodology and budget</summary>\
+         <p>Running tests don’t count toward success rates. Lightning invoices can settle within a provider. Onchain time measures the swap, excluding block waits. Costs can include estimates.</p>\
+         <p>Budget: {} of {} spent in 30 days, {} held</p>",
         format::msat(budget.spent),
         format::msat(budget.monthly),
         budget
             .balance
             .map_or_else(|| "balance unknown".into(), format::msat)
     );
+    for note in &budget.notes {
+        let _ = write!(out, "<p class=\"why\">{}</p>", esc(note));
+    }
     out.push_str("<ul class=\"budget\">");
     for k in &budget.kinds {
         let used = match k.allowance.is_zero() {
@@ -940,7 +833,6 @@ fn measured(view: &View, here: Here) -> String {
         );
     }
     out.push_str("</ul></details>");
-    out.push_str(&recent(view, here, None));
     out.push_str("</section>");
     out
 }
@@ -970,7 +862,8 @@ fn recent(view: &View, here: Here, of: Option<&str>) -> String {
         return String::new();
     }
     let open = if of.is_some() { " open" } else { "" };
-    let mut out = format!("<details{open}><summary>Latest moves</summary><ul class=\"moves\">");
+    let mut out =
+        format!("<details{open}><summary>Recent tests and failures</summary><ul class=\"moves\">");
     for a in actions {
         let outcome = match a.outcome {
             Outcome::Done => "<span class=\"state ok\">✓ Done</span>".to_owned(),
@@ -989,7 +882,7 @@ fn recent(view: &View, here: Here, of: Option<&str>) -> String {
             ),
             _ => format::millis(ms),
         });
-        let route = [&a.source, &a.target, &a.via]
+        let route = [&a.source, &a.via, &a.target]
             .into_iter()
             .filter(|s| s.is_some())
             .map(|s| name_of(view, here, s))
@@ -1009,50 +902,6 @@ fn recent(view: &View, here: Here, of: Option<&str>) -> String {
         );
     }
     out.push_str("</ul></details>");
-    out
-}
-
-/// Uptime and latency, last: of each service, in a line.
-fn reliability(view: &View, here: Here) -> String {
-    let mut out = format!(
-        "<section id=\"reliability\"><h2>Reliability</h2><p class=\"lead\">Probes over {}, \
-         and the median round trip{}.</p><ul class=\"reliable\">",
-        view.range.label(),
-        if view.tor { " over Tor" } else { "" }
-    );
-    let slowest = (view.hubs.iter().map(|h| &h.health))
-        .chain(view.providers.iter().map(|p| &p.health))
-        .filter_map(|h| h.latency.rtt)
-        .max()
-        .map_or(1.0, |m| f64::from(m.max(1)));
-    let rows = (view.hubs.iter())
-        .map(|h| (&h.id, title(&h.name, &h.host), "hub", &h.health))
-        .chain(
-            (view.providers.iter())
-                .map(|p| (&p.id, title(&p.name, &p.host), "provider", &p.health)),
-        );
-    for (id, name, role, health) in rows {
-        let _ = write!(
-            out,
-            "<li><span class=\"who\">{} <span class=\"tag\">{role}</span></span>{}\
-             <span class=\"num\">{}</span><span class=\"rtt\">{}<span class=\"num\">{}</span></span></li>",
-            link(here, id, &name),
-            viz::strip(&health.chart, &format!("Probes over {}", view.range.label())),
-            health.uptime.map_or_else(|| "–".into(), format::uptime),
-            health.latency.rtt.map_or_else(String::new, |rtt| viz::bar(
-                "ok",
-                f64::from(rtt) / slowest,
-                "Round trip, against the slowest"
-            )),
-            ms(health.latency.rtt)
-        );
-    }
-    out.push_str("</ul>");
-    if let Some(bar) = latency_bar(view.latency, view.tor) {
-        let _ = write!(out, "<h3 class=\"sub\">Where a probe's time goes</h3>{bar}");
-    }
-    out.push_str(&how(view));
-    out.push_str("</section>");
     out
 }
 
@@ -1139,7 +988,7 @@ fn health_facts(view: &View, health: &Health) -> Vec<(&'static str, String)> {
         ("Opening a connection", ms(health.latency.open)),
         ("Answering its terms", ms(health.latency.work)),
         (
-            "Moves succeeded",
+            "Tests involving this service",
             opt(health.actions.share().map(|s| {
                 format!(
                     "{} ({} of {})",
@@ -1292,8 +1141,13 @@ fn behind_line(network: &str, blocks: u32) -> String {
 }
 
 fn service_top(view: &View, health: &Health) -> String {
+    let warning = if health.up == Some(true) {
+        ""
+    } else {
+        "<p class=\"calm warn\">Last known terms only. This service hasn’t responded recently.</p>"
+    };
     format!(
-        "<div class=\"split\"><section>{}</section><section>{}</section></div>",
+        "{warning}<div class=\"split\"><section>{}</section><section>{}</section></div>",
         facts(&health_facts(view, health)),
         probes_chart(view, health)
     )

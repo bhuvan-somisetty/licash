@@ -360,16 +360,16 @@ async fn the_pages_show_what_was_seen() {
     ));
     let router = web::router(vec![app]);
 
-    // One page: what can be done, liquidity, services, moves, reliability.
+    // Fees and real payment results together, then capacity and services.
     let (status, page) = get_page(router.clone(), "/signet").await;
     assert_eq!(status, 200);
     assert!(page.contains("Test network"), "a test network is said");
     let sections = [
         "ways",
+        "measured",
         "liquidity",
         "hubs",
         "providers",
-        "measured",
         "reliability",
     ];
     let at: Vec<usize> = (sections.iter())
@@ -377,6 +377,10 @@ async fn the_pages_show_what_was_seen() {
         .collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "reliability last");
     assert!(page.contains("What you can do with 10,000 sat"));
+    assert!(page.contains("Real payment tests"));
+    assert!(page.contains("class=\"fee-row\""));
+    assert!(page.contains("class=\"sortable services"));
+    assert!(!page.contains("the most one contract may borrow"));
     // Pay in Licash: 1 sat flat, and 0.1 sat for each note made.
     assert!(page.contains("1.2 sat"), "the hub's fee at the amount");
     // Pay onchain: 100 sat + 0.10% of 10,000, and 400 for miners.
@@ -404,6 +408,20 @@ async fn the_pages_show_what_was_seen() {
         page.contains("with 10,000 sat"),
         "an amount not offered is not taken"
     );
+    let (_, page) = get_page(router.clone(), "/signet?range=24h&sat=12345").await;
+    assert!(page.contains("What you can do with 12,345 sat"));
+    assert!(page.contains("range=24h&amp;sat=12345#hubs"));
+    assert!(page.contains("/api/v1/view?range=24h&amp;sat=12345"));
+    for (sat, expected) in [
+        (0, 10000),
+        (12345, 12345),
+        (view::MAX_SAT, view::MAX_SAT),
+        (view::MAX_SAT + 1, 10000),
+    ] {
+        let (_, body) = get_page(router.clone(), &format!("/signet/api/v1/view?sat={sat}")).await;
+        let json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["market"]["amount"], expected);
+    }
 
     // The pages of before lead to their sections.
     for (old, anchor) in [
@@ -582,6 +600,8 @@ async fn several_networks_are_served_each_under_its_name() {
     let (status, page_bitcoin) = get_page(router.clone(), "/bitcoin").await;
     assert_eq!(status, 200);
     assert!(!page_bitcoin.contains("Test network"), "{page}");
+    assert!(page_bitcoin.contains("No services discovered on Bitcoin"));
+    assert!(!page_bitcoin.contains("class=\"fee-row\""));
     assert!(
         !page_bitcoin.contains("127.0.0.1"),
         "not the other's records"

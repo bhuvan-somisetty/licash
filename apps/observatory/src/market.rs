@@ -87,22 +87,21 @@ impl Way {
     /// What it is, in a line.
     pub fn about(self) -> &'static str {
         match self {
-            Way::Pay => "Notes to anyone at the same hub, paid to the hub.",
+            Way::Pay => "Same-hub payment with one recipient and change. Delivery fees may apply.",
             Way::Swap => "Notes at one hub for notes at another, through a provider.",
             Way::OnchainOut => {
-                "An onchain coin for notes, paid out by a provider, miners included."
+                "Send from Licash to a Bitcoin address through a swap provider."
             }
             Way::OnchainIn => {
-                "Notes for an onchain coin, deposited with a provider, miners included."
+                "Swap an onchain coin for a Licash balance through a provider."
             }
-            Way::LightningOut => "A Lightning invoice paid for notes, routing included.",
+            Way::LightningOut => "Pay a Lightning invoice from Licash. The provider includes routing in its fee.",
             Way::LightningIn => "Notes for a Lightning payment, the invoice asking the fee on top.",
             Way::Donation => {
                 "Lightning payments to a Licash code taken while its wallet is offline."
             }
             Way::Protect => {
-                "A contract that pays your notes back onchain if the hub stops: \
-                             its opening and interest, the reserve aside."
+                "Recover your protected balance on Bitcoin if a hub stops responding. The estimate excludes recovery fees and any reserve."
             }
         }
     }
@@ -139,10 +138,10 @@ impl Pool {
 
     pub fn label(self) -> &'static str {
         match self {
-            Pool::Notes => "Into hubs",
-            Pool::Coins => "Out onchain",
-            Pool::Channels => "Out to Lightning",
-            Pool::Lending => "Contract lending",
+            Pool::Notes => "Into Licash",
+            Pool::Coins => "Onchain withdrawals",
+            Pool::Channels => "Lightning payments",
+            Pool::Lending => "Contract funding",
         }
     }
 
@@ -153,7 +152,7 @@ impl Pool {
             }
             Pool::Coins => "Coins providers can pay out onchain now",
             Pool::Channels => "What providers and hubs can pay over Lightning now",
-            Pool::Lending => "What hubs lend to one contract's opening now",
+            Pool::Lending => "Sum of individual hub limits, not available to one contract",
         }
     }
 }

@@ -132,7 +132,7 @@ impl App {
 }
 
 /// A view as computed, and what was answered of it: each answer of the
-/// network's page or its JSON, for each amount, made once while the view
+/// network's page or its JSON, for each preset, made once while the view
 /// is shown, then the same bytes served to all who ask.
 pub struct Computed {
     view: View,
@@ -163,6 +163,9 @@ impl Computed {
         amount: Msat,
         make: impl FnOnce(&View) -> Result<Bytes, String>,
     ) -> Result<Bytes, String> {
+        if !view::AMOUNTS.contains(&amount.sat_floor()) {
+            return make(&self.view);
+        }
         let mut rendered = self.rendered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(bytes) = rendered.get(&(answer, amount)) {
             return Ok(bytes.clone());
@@ -251,6 +254,7 @@ struct Asked {
     id: Option<String>,
     /// The amount fees are shown for, in sat: one of [`view::AMOUNTS`].
     amount: Option<u64>,
+    sat: Option<u64>,
 }
 
 impl Asked {
@@ -262,6 +266,9 @@ impl Asked {
     }
 
     fn amount(&self) -> Msat {
+        if let Some(sat) = self.sat.filter(|n| (1..=view::MAX_SAT).contains(n)) {
+            return Msat::sats(sat);
+        }
         match self.amount.filter(|a| view::AMOUNTS.contains(a)) {
             Some(sat) => Msat::sats(sat),
             None => view::REFERENCE,
@@ -459,12 +466,26 @@ mod tests {
             Ok(Bytes::from_static(b"made"))
         };
         let computed = app.view(Range::Day).await.unwrap();
-        let first = computed.answer(Answer::Json, Msat::sats(1), make).unwrap();
-        let again = (app.view(Range::Day).await.unwrap()).answer(Answer::Json, Msat::sats(1), make);
+        let first = computed
+            .answer(Answer::Json, view::REFERENCE, make)
+            .unwrap();
+        let again =
+            (app.view(Range::Day).await.unwrap()).answer(Answer::Json, view::REFERENCE, make);
         assert_eq!(again.unwrap().as_ptr(), first.as_ptr(), "the same bytes");
         assert_eq!(made.load(Ordering::Relaxed), 1);
-        computed.answer(Answer::Page, Msat::sats(1), make).unwrap();
-        computed.answer(Answer::Json, Msat::sats(2), make).unwrap();
+        computed
+            .answer(Answer::Page, view::REFERENCE, make)
+            .unwrap();
+        computed
+            .answer(Answer::Json, Msat::sats(100_000), make)
+            .unwrap();
         assert_eq!(made.load(Ordering::Relaxed), 3);
+        for _ in 0..2 {
+            computed
+                .answer(Answer::Json, Msat::sats(12345), make)
+                .unwrap();
+        }
+        assert_eq!(made.load(Ordering::Relaxed), 5);
+        assert_eq!(computed.rendered.lock().unwrap().len(), 3);
     }
 }

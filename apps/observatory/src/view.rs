@@ -21,6 +21,9 @@ pub const REFERENCE: Msat = Msat::sats(10_000);
 /// The amounts the page shows fees for, in sat.
 pub const AMOUNTS: [u64; 3] = [10_000, 100_000, 1_000_000];
 
+/// The largest custom amount in whole satoshis.
+pub const MAX_SAT: u64 = 2_100_000_000_000_000;
+
 /// Points in a chart.
 pub const BUCKETS: i64 = 48;
 
@@ -294,6 +297,8 @@ pub struct KindStats {
     #[serde(serialize_with = "crate::format::json_sat")]
     pub cost: Option<Msat>,
     pub last: Option<i64>,
+    #[serde(skip)]
+    pub last_success: Option<i64>,
 }
 
 /// What the view is computed from: read from the store, then computed
@@ -776,6 +781,7 @@ fn moves(actions: &[&Action]) -> Vec<KindStats> {
                 duration: median(&mut durations),
                 cost: median(&mut costs),
                 last: actions.iter().map(|a| a.started).max(),
+                last_success: done.iter().map(|a| a.ended.unwrap_or(a.started)).max(),
             }
         })
         .collect()
