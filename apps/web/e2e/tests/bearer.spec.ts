@@ -109,12 +109,33 @@ async function makeNote(page: Page, sats: number): Promise<number> {
   return satsIn(fee);
 }
 
-/** Home, then Activity's Pending filter: the notes waiting are lines of it. */
-async function openPending(page: Page) {
+async function openActivity(page: Page) {
   await page.getByRole("button", { name: "Home" }).click();
   await page.getByTestId("to-activity").first().click();
   await expect(page.getByTestId("activity-page")).toBeVisible();
+}
+
+async function openPending(page: Page) {
+  await openActivity(page);
   await page.getByTestId("filter-pending").click();
+}
+
+async function expectClaimed(page: Page, sats: number) {
+  await openActivity(page);
+  const amount = `${sats.toLocaleString("en-US")} sat`;
+  const row = page.getByTestId("activity").filter({ hasText: "Bearer note" }).filter({ hasText: `−${amount}` });
+  // Opening a waiting note checks the hubs. A background check may already have marked it taken.
+  await row.click();
+  const claimed = page.getByTestId("bearer-gone");
+  await expect(claimed.or(page.getByTestId("details"))).toBeVisible({ timeout: 3 * MINUTE });
+  if (await claimed.isVisible()) {
+    await expect(claimed).toContainText("Claimed by someone");
+    await expect(page.getByTestId("bearer-gone-amount")).toHaveText(amount);
+    await page.getByTestId("done").click();
+  } else {
+    await page.getByTestId("back").click();
+  }
+  await expect(row.getByTestId("bearer-state")).toHaveText("Taken");
 }
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
@@ -238,11 +259,7 @@ test("4. the second wallet pastes the text, is shown the note and its fee, and t
 
 test("5. the first wallet finds its note claimed, and its line is done", async () => {
   test.setTimeout(4 * MINUTE);
-  await openPending(a);
-  // Opening it asks the hubs: the note is claimed, not waiting.
-  await a.getByTestId("activity").filter({ hasText: "Waiting" }).click();
-  await expect(a.getByTestId("bearer-gone")).toContainText("Claimed by someone", { timeout: 3 * MINUTE });
-  await a.getByTestId("done").click();
+  await expectClaimed(a, FIRST);
   await a.getByRole("button", { name: "Home" }).click();
   const line = a.getByTestId("activity").first();
   await expect(line).toContainText("Bearer note");
@@ -380,9 +397,5 @@ test("9. a note is left on a relay under a small static code, which the second w
   await b.getByRole("button", { name: "Home" }).click();
   await expect.poll(async () => (await balanceOf(b)) - before, { timeout: 3 * MINUTE }).toBeGreaterThan(DROPPED - 300);
 
-  // The first wallet finds the note claimed.
-  await openPending(a);
-  await a.getByTestId("activity").filter({ hasText: "Waiting" }).click();
-  await expect(a.getByTestId("bearer-gone")).toContainText("Claimed by someone", { timeout: 3 * MINUTE });
-  await a.getByTestId("done").click();
+  await expectClaimed(a, DROPPED);
 });
