@@ -1947,6 +1947,7 @@ async fn notes_past_the_threshold_are_withdrawn_to_cold_storage_never_to_an_addr
         threshold: 2_000,
         keep: 1_000,
         max_fee_percent: 30.0,
+        privacy: None,
     };
     let birthday = eco.view.height();
     // An xpub's kind of address is chosen.
@@ -1957,7 +1958,7 @@ async fn notes_past_the_threshold_are_withdrawn_to_cold_storage_never_to_an_addr
         .unwrap();
     assert_eq!((cold.next_index, cold.balance, cold.pending), (0, 0, None));
     assert!(cold.next.starts_with("bcrt1q"), "{}", cold.next);
-    let due = eco.client.cold_due().unwrap().expect("due past 2,000");
+    let due = eco.client.cold_due(0).unwrap().expect("due past 2,000");
     assert_eq!(
         (due.to.as_str(), due.amount, due.max_fee),
         (cold.next.as_str(), 2_000, 600)
@@ -1980,7 +1981,7 @@ async fn notes_past_the_threshold_are_withdrawn_to_cold_storage_never_to_an_addr
     assert_eq!(cold.pending.as_deref(), Some(payout.hash.as_str()));
     assert_eq!(cold.next_index, 1);
     assert_ne!(cold.next, due.to);
-    assert_eq!(eco.client.cold_due().unwrap(), None);
+    assert_eq!(eco.client.cold_due(0).unwrap(), None);
 
     pending(eco.follow(&payout).await, "not confirmed yet");
     let coin = eco.desk.fund(None, None);
@@ -2010,7 +2011,7 @@ async fn notes_past_the_threshold_are_withdrawn_to_cold_storage_never_to_an_addr
         .unwrap();
     assert_eq!(again, cold);
     // Below the threshold now: nothing due.
-    assert_eq!(eco.client.cold_due().unwrap(), None);
+    assert_eq!(eco.client.cold_due(0).unwrap(), None);
     // Its block replaced while the wallet is blocks behind: looked in
     // again all the same, the coin gone.
     eco.net.reorg(A, claimed - 1);
@@ -2020,4 +2021,250 @@ async fn notes_past_the_threshold_are_withdrawn_to_cold_storage_never_to_an_addr
     assert_eq!(gone.scanned, Some(cold.scanned.unwrap() + 1));
     eco.client.clear_cold().unwrap();
     assert_eq!(eco.client.cold().unwrap(), None);
+}
+
+fn cold_tpub() -> String {
+    use bitcoin::bip32::{Xpriv, Xpub};
+    let secp = bitcoin::secp256k1::Secp256k1::new();
+    let master = Xpriv::new_master(bitcoin::NetworkKind::Test, &[0xc0; 32]).unwrap();
+    Xpub::from_priv(&secp, &master).to_string()
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+fn client_rows(eco: &Eco, table: &str) -> i64 {
+    rusqlite::Connection::open(eco.dir.path().join("client.sqlite"))
+        .unwrap()
+        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+
+/// Under privacy, the first look past the threshold draws a wait and an
+/// amount for the next address, kept as drawn until a payout to it; all
+/// but what is kept is withdrawn at once past the ceiling of what no
+/// recovery covers; changing the rules forgets the plan; one drawn for a
+/// longer wait than the rules allow is drawn again.
+#[tokio::test]
+async fn privacy_draws_a_wait_and_an_amount_once_and_keeps_them_to_the_ceiling() {
+    use licash_wallet::{ColdPrivacy, ColdRules, ColdScript};
+    let eco = Eco::new().await;
+    let tpub = cold_tpub();
+    let rules = |ceiling| ColdRules {
+        threshold: 2_000,
+        keep: 1_000,
+        max_fee_percent: 30.0,
+        privacy: Some(ColdPrivacy {
+            delay: Some((3_600, 3_600)),
+            amount: Some((600, 700)),
+            ceiling,
+        }),
+    };
+    let set = |ceiling| {
+        eco.client
+            .set_cold(&tpub, Some(ColdScript::Wpkh), rules(ceiling), 0)
+            .unwrap()
+    };
+    let cold = set(5_000);
+    assert_eq!((cold.rules, cold.plan), (rules(5_000), None));
+    let now = unix_now();
+    assert_eq!(eco.client.cold_due_at(0, now).unwrap(), None);
+    let plan = eco.client.cold().unwrap().unwrap().plan.expect("drawn");
+    assert_eq!(plan.due_at, now + 3_600);
+    let amount = plan.amount.expect("an amount drawn");
+    assert!((600..=700).contains(&amount), "{amount}");
+    assert_eq!(client_rows(&eco, "cold_plan"), 1);
+
+    // Waiting: the same plan.
+    assert_eq!(eco.client.cold_due_at(0, now + 3_599).unwrap(), None);
+    assert_eq!(eco.client.cold().unwrap().unwrap().plan, Some(plan));
+    let due = eco
+        .client
+        .cold_due_at(0, now + 3_600)
+        .unwrap()
+        .expect("due");
+    assert_eq!(
+        (due.to.as_str(), due.amount, due.max_fee),
+        (cold.next.as_str(), amount, amount * 3 / 10)
+    );
+    assert_eq!(
+        eco.client.cold_due_at(0, now + 7_200).unwrap().as_ref(),
+        Some(&due)
+    );
+    assert_eq!(eco.client.cold().unwrap().unwrap().plan, Some(plan));
+
+    // Set again: no plan, and past the ceiling, all but what is kept at
+    // once; what a recovery covers does not count toward it.
+    let cold = set(2_500);
+    assert_eq!(cold.plan, None);
+    assert_eq!(client_rows(&eco, "cold_plan"), 0);
+    let urgent = eco.client.cold_due_at(0, now).unwrap().expect("urgent");
+    assert_eq!((urgent.amount, urgent.max_fee), (2_000, 600));
+    assert_eq!(eco.client.cold_due_at(600, now).unwrap(), None);
+
+    // Drawn for a wait longer than the clock allows now: drawn again.
+    let cold = set(5_000);
+    assert_eq!(cold.plan, None);
+    assert_eq!(eco.client.cold_due_at(0, now).unwrap(), None);
+    assert_eq!(eco.client.cold_due_at(0, now - 10_000).unwrap(), None);
+    let plan = eco
+        .client
+        .cold()
+        .unwrap()
+        .unwrap()
+        .plan
+        .expect("drawn again");
+    assert_eq!(plan.due_at, now - 10_000 + 3_600);
+    assert_eq!(client_rows(&eco, "cold_plan"), 1);
+
+    // Without privacy: as before, nothing kept.
+    let plain = ColdRules {
+        privacy: None,
+        ..rules(5_000)
+    };
+    let cold = (eco.client)
+        .set_cold(&tpub, Some(ColdScript::Wpkh), plain, 0)
+        .unwrap();
+    assert_eq!((cold.rules.privacy, cold.plan), (None, None));
+    assert_eq!(client_rows(&eco, "cold_privacy"), 0);
+    assert_eq!(client_rows(&eco, "cold_plan"), 0);
+    let due = eco.client.cold_due(0).unwrap().expect("due past 2,000");
+    assert_eq!((due.amount, due.max_fee), (2_000, 600));
+    assert_eq!(client_rows(&eco, "cold_plan"), 0);
+    eco.client.clear_cold().unwrap();
+    assert_eq!(client_rows(&eco, "cold_privacy"), 0);
+}
+
+/// No wait drawn, the amount is: due at once, within its range; the
+/// payout to the address consumes the plan (the next address has none),
+/// and the plan is forgotten once the notes held are under the threshold.
+#[tokio::test]
+async fn a_payout_consumes_the_plan_and_the_notes_under_the_threshold_forget_it() {
+    use licash_wallet::{ColdPrivacy, ColdRules, ColdScript};
+    let eco = Eco::new().await;
+    let rules = ColdRules {
+        threshold: 2_500,
+        keep: 500,
+        max_fee_percent: 50.0,
+        privacy: Some(ColdPrivacy {
+            delay: None,
+            amount: Some((1_000, 1_100)),
+            ceiling: 10_000,
+        }),
+    };
+    let cold = (eco.client)
+        .set_cold(&cold_tpub(), Some(ColdScript::Wpkh), rules, 0)
+        .unwrap();
+    let now = unix_now();
+    let due = eco
+        .client
+        .cold_due_at(0, now)
+        .unwrap()
+        .expect("due at once");
+    assert!((1_000..=1_100).contains(&due.amount), "{due:?}");
+    assert_eq!(due.to, cold.next);
+    assert_eq!(client_rows(&eco, "cold_plan"), 1);
+    let quote = eco
+        .client
+        .payout_quote(
+            PROVIDER,
+            &due.from,
+            &due.to,
+            due.amount,
+            Msat::sats(due.max_fee),
+            ONE_SAT,
+        )
+        .await
+        .unwrap();
+    let payout = eco.client.payout(&quote).await.unwrap();
+    let cold = eco.client.cold().unwrap().unwrap();
+    assert_eq!(cold.plan, None);
+    assert_eq!(eco.client.cold_due_at(0, now).unwrap(), None);
+    assert_eq!(client_rows(&eco, "cold_plan"), 1);
+
+    pending(eco.follow(&payout).await, "not confirmed yet");
+    let coin = eco.desk.fund(None, None);
+    assert_eq!(
+        eco.follow(&payout).await.unwrap().state,
+        PayoutState::Claimed
+    );
+    let claims = eco.client.payout_claims().unwrap();
+    eco.net.confirm(A, claims.clone());
+    assert_eq!(eco.follow(&payout).await.unwrap().state, PayoutState::Done);
+    eco.desk.settle(&claims[0], coin).await;
+    assert!(eco.held().sat_floor() <= 2_500, "{:?}", eco.held());
+    assert_eq!(eco.client.cold_due_at(0, now).unwrap(), None);
+    assert_eq!(client_rows(&eco, "cold_plan"), 0);
+}
+
+/// A wallet of schema 11 with cold storage, a coin found and a withdrawal
+/// under way steps to 12 at open keeping all three: no privacy, no plan,
+/// and its withdrawals as the rules alone said.
+#[tokio::test]
+async fn a_wallet_of_schema_11_steps_to_12_with_no_privacy_keeping_its_cold_storage() {
+    use licash_wallet::{ColdRules, ColdScript};
+    let eco = Eco::new().await;
+    let rules = ColdRules {
+        threshold: 2_000,
+        keep: 1_000,
+        max_fee_percent: 30.0,
+        privacy: None,
+    };
+    let cold = (eco.client)
+        .set_cold(&cold_tpub(), Some(ColdScript::Wpkh), rules, 7)
+        .unwrap();
+    let due = eco.client.cold_due(0).unwrap().expect("due past 2,000");
+    let quote = eco
+        .client
+        .payout_quote(
+            PROVIDER,
+            &due.from,
+            &due.to,
+            due.amount,
+            Msat::sats(due.max_fee),
+            ONE_SAT,
+        )
+        .await
+        .unwrap();
+    let payout = eco.client.payout(&quote).await.unwrap();
+    let Eco {
+        net,
+        desk,
+        dir,
+        client,
+        ..
+    } = eco;
+    drop(client);
+    {
+        let db = rusqlite::Connection::open(dir.path().join("client.sqlite")).unwrap();
+        db.execute_batch(
+            "DROP TABLE cold_privacy;
+             DROP TABLE cold_plan;
+             UPDATE schema_versions SET version = 11 WHERE component = 'wallet';
+             INSERT INTO cold_coins (txid, vout, idx, value, height)
+             VALUES (zeroblob(32), 0, 0, 500, 5);",
+        )
+        .unwrap();
+    }
+    let client = Eco::client(&net, &desk, &dir, false).await;
+    let after = client.cold().unwrap().unwrap();
+    assert_eq!(after.rules, rules);
+    assert_eq!(after.plan, None);
+    assert_eq!((after.balance, after.coins), (500, 1));
+    assert_eq!(after.birthday, cold.birthday);
+    assert_eq!(after.pending.as_deref(), Some(payout.hash.as_str()));
+    assert_eq!(client.cold_due(0).unwrap(), None);
+    drop(client);
+    let db = rusqlite::Connection::open(dir.path().join("client.sqlite")).unwrap();
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT version FROM schema_versions WHERE component = 'wallet'"),
+        12
+    );
+    assert_eq!(count("SELECT COUNT(*) FROM cold_privacy"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM cold_plan"), 0);
 }

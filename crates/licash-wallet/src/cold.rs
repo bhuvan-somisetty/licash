@@ -13,6 +13,13 @@
 //! but what they keep, from the hub holding the most, the swap provider's
 //! fees at most the rules' percent of it, and one at a time
 //! ([`Wallet::cold_due`]). The apps pay it out ([`Wallet::payout`]).
+//!
+//! With [`ColdPrivacy`], the withdrawal is planned once the threshold is
+//! exceeded: a wait and an amount are drawn at random within its limits,
+//! kept for the address that is next ([`ColdPlan`]) until a payout to it
+//! is recorded, and a plan drawn again if none is in force. The wait is
+//! skipped, and all but what is kept withdrawn, once the notes no
+//! recovery covers exceed its ceiling.
 
 use std::{collections::HashMap, str::FromStr};
 
@@ -23,6 +30,7 @@ use bitcoin::{
     Address, NetworkKind, OutPoint, ScriptBuf, Txid,
 };
 use licash::amount::Msat;
+use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension};
 
 use crate::{payouts::checked_block, sql, Blocks, Error, PayoutState, Transport, Wallet};
@@ -69,15 +77,96 @@ impl FromStr for ColdScript {
     }
 }
 
+/// The longest wait a [`ColdPrivacy`] may draw, in seconds.
+const MAX_DELAY: u32 = 30 * 24 * 3_600;
+
+/// How withdrawals are made less alike the payments that cause them: a
+/// wait and an amount each drawn at random, never by the clock or the
+/// balance alone. Either may be off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColdPrivacy {
+    /// The seconds waited once the notes exceed the threshold, drawn
+    /// uniformly between the two; none, no wait.
+    pub delay: Option<(u32, u32)>,
+    /// The satoshis withdrawn, drawn uniformly between the two, fees not
+    /// counted; none, all but what is kept as without privacy. Replaces
+    /// the rule of never less than the threshold over what is kept.
+    pub amount: Option<(u64, u64)>,
+    /// The satoshis held that no recovery covers beyond which the wait is
+    /// skipped: too much at stake to hold.
+    pub ceiling: u64,
+}
+
+impl ColdPrivacy {
+    /// A privacy for `threshold`, `keep` and `max_fee_percent`, to start
+    /// from: a wait of an hour to a day, and an amount of three quarters
+    /// to 39/40 of the threshold over what is kept, less where its fees
+    /// would not fit under it; none if that leaves no range. The ceiling
+    /// is twice the threshold.
+    pub fn suggested(threshold: u64, keep: u64, max_fee_percent: f64) -> Self {
+        let gap = threshold.saturating_sub(keep);
+        let rules = ColdRules {
+            threshold,
+            keep,
+            max_fee_percent,
+            privacy: None,
+        };
+        let low = (gap as u128 * 3 / 4) as u64;
+        let high = ((gap as u128 * 39 / 40) as u64).min(rules.largest_within(gap));
+        Self {
+            delay: Some((3_600, 86_400)),
+            amount: (low > 0 && low <= high).then_some((low, high)),
+            ceiling: threshold.saturating_mul(2),
+        }
+    }
+
+    fn check(&self, rules: &ColdRules) -> Result<(), Error> {
+        let invalid = |why: &str| Err(Error::Invalid(why.into()));
+        if self.delay.is_none() && self.amount.is_none() {
+            return invalid("privacy needs a wait or an amount");
+        }
+        if let Some((min, max)) = self.delay {
+            if min > max {
+                return invalid("the shortest wait must not exceed the longest");
+            }
+            if max > MAX_DELAY {
+                return invalid("a wait of 30 days at most");
+            }
+        }
+        if let Some((low, high)) = self.amount {
+            if low == 0 || low > high {
+                return invalid("an amount range above 0, its low end at most its high");
+            }
+            let gap = rules.threshold.saturating_sub(rules.keep);
+            if high.saturating_add(rules.fee_of(high)) > gap {
+                return invalid("the highest amount and its fees must fit under the threshold over what is kept");
+            }
+        }
+        if self.ceiling < rules.threshold {
+            return invalid("a ceiling of at least the threshold");
+        }
+        Ok(())
+    }
+}
+
+/// A uniform integer between `low` and `high`, both included.
+fn draw(low: u64, high: u64, rng: &mut impl RngCore) -> u64 {
+    match high.checked_sub(low).and_then(|span| span.checked_add(1)) {
+        Some(count) => low + rng.next_u64() % count,
+        None => rng.next_u64(),
+    }
+}
+
 /// When to withdraw: once the notes held exceed `threshold`, all but
 /// `keep`, the provider's fees at most `max_fee_percent` of the amount. In
 /// whole satoshis, as Bitcoin pays them: notes are counted in them rounded
-/// down.
+/// down. With `privacy`, when and how much are drawn instead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColdRules {
     pub threshold: u64,
     pub keep: u64,
     pub max_fee_percent: f64,
+    pub privacy: Option<ColdPrivacy>,
 }
 
 impl ColdRules {
@@ -93,7 +182,33 @@ impl ColdRules {
                 "a fee limit above 0% and at most 100%".into(),
             ));
         }
+        if let Some(privacy) = &self.privacy {
+            privacy.check(self)?;
+        }
         Ok(())
+    }
+
+    fn fee_of(&self, amount: u64) -> u64 {
+        (amount as f64 * self.max_fee_percent / 100.0) as u64
+    }
+
+    /// The most that one hub holding `most` can withdraw, fees included.
+    fn fits(&self, most: u64) -> u64 {
+        (most as f64 / (1.0 + self.max_fee_percent / 100.0)) as u64
+    }
+
+    /// The largest amount whose fees too are at most `gap`.
+    fn largest_within(&self, gap: u64) -> u64 {
+        let (mut low, mut high) = (0, gap);
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if mid.saturating_add(self.fee_of(mid)) <= gap {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
     }
 
     /// The withdrawal due of `total` held, `most` of it at one hub: its
@@ -105,12 +220,20 @@ impl ColdRules {
         if total <= self.threshold {
             return None;
         }
-        let fee_of = |amount: u64| (amount as f64 * self.max_fee_percent / 100.0) as u64;
-        let fits = (most as f64 / (1.0 + self.max_fee_percent / 100.0)) as u64;
-        let amount = (total - self.keep).min(fits);
+        let amount = (total - self.keep).min(self.fits(most));
         (amount > 0 && amount >= self.threshold.saturating_sub(self.keep))
-            .then(|| (amount, fee_of(amount)))
+            .then(|| (amount, self.fee_of(amount)))
     }
+}
+
+/// The withdrawal drawn under privacy for the address that is next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColdPlan {
+    /// When it is due, in unix seconds.
+    pub due_at: i64,
+    /// The satoshis to withdraw, fees not counted; none, all but what is
+    /// kept.
+    pub amount: Option<u64>,
 }
 
 /// The wallet's cold storage, as configured and last looked for.
@@ -132,6 +255,9 @@ pub struct Cold {
     pub next_index: u32,
     /// The withdrawal under way, by its payout's hash.
     pub pending: Option<String>,
+    /// The plan in force: only under privacy, for `next`, and not drawn
+    /// for a longer wait than the rules allow now.
+    pub plan: Option<ColdPlan>,
 }
 
 /// A withdrawal due ([`Wallet::cold_due`]): `amount` from notes at `from`
@@ -257,6 +383,27 @@ impl<T: Transport> Wallet<T> {
                     same
                 ],
             )?;
+            tx.execute("DELETE FROM cold_privacy", [])?;
+            tx.execute("DELETE FROM cold_plan", [])?;
+            if let Some(privacy) = &rules.privacy {
+                let (min_delay, max_delay) = privacy.delay.unzip();
+                let (min_amount, max_amount) = match privacy.amount {
+                    Some((low, high)) => (Some(sql(low)?), Some(sql(high)?)),
+                    None => (None, None),
+                };
+                tx.execute(
+                    "INSERT INTO cold_privacy
+                        (id, min_delay, max_delay, min_amount, max_amount, ceiling)
+                     VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        min_delay,
+                        max_delay,
+                        min_amount,
+                        max_amount,
+                        sql(privacy.ceiling)?
+                    ],
+                )?;
+            }
             Ok(())
         })?;
         Ok(self.cold()?.expect("just set"))
@@ -266,8 +413,57 @@ impl<T: Transport> Wallet<T> {
     pub fn clear_cold(&self) -> Result<(), Error> {
         self.store.write(|tx| {
             tx.execute("DELETE FROM cold_coins", [])?;
+            tx.execute("DELETE FROM cold_privacy", [])?;
+            tx.execute("DELETE FROM cold_plan", [])?;
             tx.execute("DELETE FROM cold", [])?;
             Ok(())
+        })
+    }
+
+    /// The privacy configured, if any.
+    fn cold_privacy(&self) -> Result<Option<ColdPrivacy>, Error> {
+        let row = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT min_delay, max_delay, min_amount, max_amount, ceiling FROM cold_privacy",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<u32>>(0)?,
+                        r.get::<_, Option<u32>>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .optional()?)
+        })?;
+        Ok(row.map(
+            |(min_delay, max_delay, min_amount, max_amount, ceiling)| ColdPrivacy {
+                delay: min_delay.zip(max_delay),
+                amount: min_amount
+                    .zip(max_amount)
+                    .map(|(l, h)| (l as u64, h as u64)),
+                ceiling: ceiling as u64,
+            },
+        ))
+    }
+
+    /// The plan stored: for which address, and the plan itself.
+    fn cold_plan(&self) -> Result<Option<(String, ColdPlan)>, Error> {
+        self.store.read(|c| {
+            Ok(
+                c.query_row("SELECT address, due_at, amount FROM cold_plan", [], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        ColdPlan {
+                            due_at: r.get(1)?,
+                            amount: r.get::<_, Option<i64>>(2)?.map(|a| a as u64),
+                        },
+                    ))
+                })
+                .optional()?,
+            )
         })
     }
 
@@ -303,6 +499,7 @@ impl<T: Transport> Wallet<T> {
                 threshold: threshold as u64,
                 keep: keep as u64,
                 max_fee_percent,
+                privacy: self.cold_privacy()?,
             },
             birthday,
             scanned,
@@ -336,6 +533,10 @@ impl<T: Transport> Wallet<T> {
 
     /// The cold storage configured, as last looked for, if any.
     pub fn cold(&self) -> Result<Option<Cold>, Error> {
+        self.cold_at(crate::store::now())
+    }
+
+    fn cold_at(&self, now: i64) -> Result<Option<Cold>, Error> {
         let Some(config) = self.cold_config()? else {
             return Ok(None);
         };
@@ -360,6 +561,16 @@ impl<T: Transport> Wallet<T> {
         let pending = self.payouts()?.into_iter().find(|p| {
             matches!(p.state, PayoutState::Open | PayoutState::Claimed) && ours.contains(&p.address)
         });
+        let plan = match (config.rules.privacy, self.cold_plan()?) {
+            (Some(privacy), Some((address, plan)))
+                if address == next
+                    && plan.due_at
+                        <= now.saturating_add(privacy.delay.map_or(0, |d| d.1).into()) =>
+            {
+                Some(plan)
+            }
+            _ => None,
+        };
         Ok(Some(Cold {
             key: config.key,
             script: config.script,
@@ -371,6 +582,7 @@ impl<T: Transport> Wallet<T> {
             next,
             next_index,
             pending: pending.map(|p| p.hash),
+            plan,
         }))
     }
 
@@ -378,8 +590,22 @@ impl<T: Transport> Wallet<T> {
     /// under way, nor with notes held up to the threshold. The notes at a
     /// hub frozen ([`Wallet::export_hub`]) are another wallet's to claim:
     /// neither counted nor withdrawn.
-    pub fn cold_due(&self) -> Result<Option<ColdWithdrawal>, Error> {
-        let Some(cold) = self.cold()? else {
+    ///
+    /// Under privacy, the first call past the threshold draws the plan and
+    /// none is due before its time, nor, with an amount drawn, before one
+    /// hub holds it and its fees. `covered` is the satoshis of the notes
+    /// not frozen that live contracts can recover, 0 if not known: what
+    /// is held past it, unprotected, beyond the ceiling makes all but
+    /// what is kept due at once. Privacy off, `covered` counts for
+    /// nothing, and nothing is written.
+    pub fn cold_due(&self, covered: u64) -> Result<Option<ColdWithdrawal>, Error> {
+        self.cold_due_at(covered, crate::store::now())
+    }
+
+    /// [`Wallet::cold_due`] at the unix time `now`.
+    #[doc(hidden)]
+    pub fn cold_due_at(&self, covered: u64, now: i64) -> Result<Option<ColdWithdrawal>, Error> {
+        let Some(cold) = self.cold_at(now)? else {
             return Ok(None);
         };
         if cold.pending.is_some() {
@@ -390,18 +616,76 @@ impl<T: Transport> Wallet<T> {
             .filter(|b| !frozen.contains(&b.hub))
             .collect();
         let total: Msat = balance.iter().map(|b| b.available).sum();
-        let Some(richest) = balance.iter().max_by_key(|b| b.available) else {
+        let total = total.sat_floor();
+        let richest = balance.iter().max_by_key(|b| b.available);
+        let rules = cold.rules;
+        let withdrawal = |hub: &str, (amount, max_fee): (u64, u64)| ColdWithdrawal {
+            from: hub.to_string(),
+            to: cold.next.clone(),
+            amount,
+            max_fee,
+        };
+        let Some(privacy) = rules.privacy else {
+            let Some(richest) = richest else {
+                return Ok(None);
+            };
+            return Ok(rules
+                .due(total, richest.available.sat_floor())
+                .map(|due| withdrawal(&richest.hub, due)));
+        };
+        if total <= rules.threshold {
+            if self.cold_plan()?.is_some() {
+                self.store.write(|tx| {
+                    tx.execute("DELETE FROM cold_plan", [])?;
+                    Ok(())
+                })?;
+            }
+            return Ok(None);
+        }
+        let Some(richest) = richest else {
             return Ok(None);
         };
-        Ok(cold
-            .rules
-            .due(total.sat_floor(), richest.available.sat_floor())
-            .map(|(amount, max_fee)| ColdWithdrawal {
-                from: richest.hub.clone(),
-                to: cold.next,
-                amount,
-                max_fee,
-            }))
+        let most = richest.available.sat_floor();
+        let plan = match cold.plan {
+            Some(plan) => plan,
+            None => {
+                let delay = privacy
+                    .delay
+                    .map_or(0, |(min, max)| draw(min.into(), max.into(), &mut OsRng));
+                let plan = ColdPlan {
+                    due_at: now.saturating_add(delay as i64),
+                    amount: privacy
+                        .amount
+                        .map(|(low, high)| draw(low, high, &mut OsRng)),
+                };
+                self.store.write(|tx| {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO cold_plan (id, address, due_at, amount)
+                         VALUES (1, ?1, ?2, ?3)",
+                        params![cold.next, plan.due_at, plan.amount.map(sql).transpose()?],
+                    )?;
+                    Ok(())
+                })?;
+                plan
+            }
+        };
+        if total.saturating_sub(covered) > privacy.ceiling {
+            return Ok(rules
+                .due(total, most)
+                .map(|due| withdrawal(&richest.hub, due)));
+        }
+        if now < plan.due_at {
+            return Ok(None);
+        }
+        let Some(amount) = plan.amount else {
+            return Ok(rules
+                .due(total, most)
+                .map(|due| withdrawal(&richest.hub, due)));
+        };
+        let amount = amount.min(rules.fits(most));
+        let low = privacy.amount.map_or(0, |(low, _)| low);
+        Ok((amount > 0 && amount >= low)
+            .then(|| withdrawal(&richest.hub, (amount, rules.fee_of(amount)))))
     }
 
     /// Look in the blocks of `chain` for what cold storage's addresses hold,
@@ -500,6 +784,7 @@ mod tests {
             threshold: 100_000,
             keep: 20_000,
             max_fee_percent: 1.0,
+            privacy: None,
         };
         assert_eq!(rules.due(100_000, 100_000), None);
         assert_eq!(rules.due(150_000, 150_000), Some((130_000, 1_300)));
@@ -525,6 +810,121 @@ mod tests {
             ..rules
         };
         assert!(free.check().is_err());
+    }
+
+    fn private(threshold: u64, keep: u64) -> ColdRules {
+        ColdRules {
+            threshold,
+            keep,
+            max_fee_percent: 1.0,
+            privacy: Some(ColdPrivacy::suggested(threshold, keep, 1.0)),
+        }
+    }
+
+    #[test]
+    fn suggested_privacy_draws_a_range_under_the_threshold_over_what_is_kept() {
+        let rules = private(1_000_000, 200_000);
+        assert_eq!(
+            rules.privacy,
+            Some(ColdPrivacy {
+                delay: Some((3_600, 86_400)),
+                amount: Some((600_000, 780_000)),
+                ceiling: 2_000_000,
+            })
+        );
+        assert!(rules.check().is_ok());
+        // Fees that cost more leave less of the room: 727,273 and its
+        // fees are the most that fit under 800,000.
+        let dear = ColdPrivacy::suggested(1_000_000, 200_000, 10.0);
+        assert_eq!(dear.amount, Some((600_000, 727_273)));
+        let rules = ColdRules {
+            max_fee_percent: 10.0,
+            privacy: Some(dear),
+            ..rules
+        };
+        assert!(rules.check().is_ok());
+        assert_eq!(rules.largest_within(800_000), 727_273);
+        // Nothing over what is kept, nothing to draw: the wait only.
+        let all_kept = ColdPrivacy::suggested(100_000, 100_000, 1.0);
+        assert_eq!(all_kept.amount, None);
+        assert_eq!(all_kept.delay, Some((3_600, 86_400)));
+        assert!(private(100_000, 100_000).check().is_ok());
+        assert_eq!(ColdPrivacy::suggested(0, 0, 1.0).ceiling, 0);
+    }
+
+    #[test]
+    fn privacy_is_checked_with_the_rules() {
+        let base = private(1_000_000, 200_000);
+        let privacy = base.privacy.unwrap();
+        let refused = |privacy: ColdPrivacy| {
+            ColdRules {
+                privacy: Some(privacy),
+                ..base
+            }
+            .check()
+            .is_err()
+        };
+        assert!(!refused(privacy));
+        assert!(refused(ColdPrivacy {
+            delay: None,
+            amount: None,
+            ..privacy
+        }));
+        assert!(refused(ColdPrivacy {
+            delay: Some((90, 60)),
+            ..privacy
+        }));
+        assert!(!refused(ColdPrivacy {
+            delay: Some((0, 2_592_000)),
+            ..privacy
+        }));
+        assert!(refused(ColdPrivacy {
+            delay: Some((60, 2_592_001)),
+            ..privacy
+        }));
+        assert!(refused(ColdPrivacy {
+            amount: Some((0, 700_000)),
+            ..privacy
+        }));
+        assert!(refused(ColdPrivacy {
+            amount: Some((700_000, 600_000)),
+            ..privacy
+        }));
+        // 792,080 and its fees fit under 800,000; 792,081 and its do not.
+        assert!(!refused(ColdPrivacy {
+            amount: Some((600_000, 792_080)),
+            ..privacy
+        }));
+        assert!(refused(ColdPrivacy {
+            amount: Some((600_000, 792_081)),
+            ..privacy
+        }));
+        assert!(refused(ColdPrivacy {
+            amount: Some((600_000, 800_000)),
+            ..privacy
+        }));
+        assert!(refused(ColdPrivacy {
+            ceiling: 999_999,
+            ..privacy
+        }));
+        assert!(!refused(ColdPrivacy {
+            ceiling: 1_000_000,
+            ..privacy
+        }));
+    }
+
+    #[test]
+    fn a_draw_stays_within_its_bounds_and_covers_them() {
+        let mut seen = [false; 4];
+        for _ in 0..1_000 {
+            let n = draw(7, 10, &mut OsRng);
+            assert!((7..=10).contains(&n));
+            seen[(n - 7) as usize] = true;
+        }
+        assert_eq!(seen, [true; 4]);
+        assert_eq!(draw(5, 5, &mut OsRng), 5);
+        let _ = draw(0, u64::MAX, &mut OsRng);
+        assert!(draw(u64::MAX - 1, u64::MAX, &mut OsRng) >= u64::MAX - 1);
     }
 
     #[test]

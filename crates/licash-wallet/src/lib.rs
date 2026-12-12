@@ -113,7 +113,9 @@ pub use code::{
     MAX_HUBS,
 };
 pub use codes::{CodeActivity, CodesCollected, ExtraCode, MAX_LABEL};
-pub use cold::{Cold, ColdRules, ColdScript, ColdWithdrawal, GAP as COLD_GAP};
+pub use cold::{
+    Cold, ColdPlan, ColdPrivacy, ColdRules, ColdScript, ColdWithdrawal, GAP as COLD_GAP,
+};
 pub use delivery::{Delivery, Due, Inboxed, ACK_WITHIN, PAGES_AT_ONCE};
 pub use deposits::{Deposit, DepositState, DepositTerms};
 pub use deposits_via::DepositOffer;

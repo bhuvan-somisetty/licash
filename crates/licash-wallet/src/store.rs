@@ -35,9 +35,11 @@ pub(crate) use licash_store::now;
 /// locks: a column of `swaps`, null for every swap before, which is of
 /// hashes. And the locks beside the first of a payment paid from several
 /// hubs (`crate::parts`): a table, empty for every wallet before, whose
-/// payments each had one lock.
+/// payments each had one lock. 12 adds the privacy of withdrawals to cold
+/// storage (`crate::ColdPrivacy`) and the plan drawn under it: two
+/// tables, empty for every wallet before, whose withdrawals have none.
 pub(crate) const COMPONENT: &str = "wallet";
-pub(crate) const VERSION: i64 = 11;
+pub(crate) const VERSION: i64 = 12;
 
 /// The table of the early releases of locks, which the fresh schema and
 /// the step from 8 both make.
@@ -145,6 +147,43 @@ CREATE TABLE lock_parts (
     };
 }
 
+/// The privacy of withdrawals to cold storage (`crate::cold`), and the plan
+/// of the next one.
+macro_rules! cold_privacy_ddl {
+    () => {
+        "
+-- How withdrawals to cold storage are made less alike, at most one row:
+-- the seconds waited, drawn between min_delay and max_delay, and the
+-- satoshis withdrawn, drawn between min_amount and max_amount; each null
+-- if not drawn. ceiling is the satoshis unprotected past which the wait
+-- is skipped. No row is no privacy: withdrawals as the rules alone say,
+-- which every wallet before this table has.
+CREATE TABLE cold_privacy (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    min_delay INTEGER,
+    max_delay INTEGER,
+    min_amount INTEGER,
+    max_amount INTEGER,
+    ceiling INTEGER NOT NULL CHECK (ceiling >= 0),
+    CHECK ((min_delay IS NULL) = (max_delay IS NULL)),
+    CHECK ((min_amount IS NULL) = (max_amount IS NULL)),
+    CHECK (min_delay IS NULL OR (0 <= min_delay AND min_delay <= max_delay)),
+    CHECK (min_amount IS NULL OR (0 < min_amount AND min_amount <= max_amount))
+) STRICT;
+-- The withdrawal drawn for the address that is next: when it is due, in
+-- unix seconds, and its amount in satoshis, none if all but what is kept.
+-- Made only under privacy; out of force once a payout to its address is
+-- recorded, and drawn again then.
+CREATE TABLE cold_plan (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    address TEXT NOT NULL,
+    due_at INTEGER NOT NULL,
+    amount INTEGER CHECK (amount IS NULL OR amount > 0)
+) STRICT;
+"
+    };
+}
+
 /// The steps forward to [`VERSION`], one from each version a build since
 /// value notes wrote (docs/releases.md, Compatibility).
 const STEPS: &[licash_store::Step] = &[
@@ -159,6 +198,10 @@ const STEPS: &[licash_store::Step] = &[
     licash_store::Step {
         from: 10,
         run: licash_store::Run::Sql(point_locks_ddl!()),
+    },
+    licash_store::Step {
+        from: 11,
+        run: licash_store::Run::Sql(cold_privacy_ddl!()),
     },
 ];
 
@@ -579,7 +622,8 @@ CREATE TABLE cold_coins (
 ",
     lock_releases_ddl!(),
     tx_locks_ddl!(),
-    point_locks_ddl!()
+    point_locks_ddl!(),
+    cold_privacy_ddl!()
 );
 
 /// What a wallet file holds of its owner.
