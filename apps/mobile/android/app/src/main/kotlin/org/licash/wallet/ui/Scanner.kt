@@ -63,16 +63,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.licash.core.BearerScan
 import org.licash.wallet.AppLog
 
+/** Said where the camera was refused, as the view's scanner.tsx says it. */
+internal const val CAMERA_DENIED = "Allow the camera to scan QR codes, or paste instead."
+
 /**
  * The back camera, until it sees a QR code: its text, once. Pinching or the
  * slider, named, zooms; the light, a switch apart from it, shows if the
  * camera has one. With `animated`, every code seen goes to a [BearerScan]
  * first: the frames of an animated bearer note are read, in any order, their
  * progress said, and the whole note is the text; any other code is read as
- * ever.
+ * ever. With `denied`, a refused camera is told to it and nothing is shown in
+ * its place.
  */
 @Composable
-fun Scanner(modifier: Modifier = Modifier, animated: Boolean = false, onText: (String) -> Unit) {
+fun Scanner(
+    modifier: Modifier = Modifier,
+    animated: Boolean = false,
+    denied: (() -> Unit)? = null,
+    onText: (String) -> Unit,
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -80,11 +89,13 @@ fun Scanner(modifier: Modifier = Modifier, animated: Boolean = false, onText: (S
     var granted by remember { mutableStateOf(allowed) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
+        if (!it) denied?.invoke()
     }
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     if (!granted) {
+        if (denied != null) return
         Box(modifier, contentAlignment = Alignment.Center) {
-            Text("Allow the camera to scan QR codes, or paste instead.", style = MaterialTheme.typography.bodyMedium)
+            Text(CAMERA_DENIED, style = MaterialTheme.typography.bodyMedium)
         }
         return
     }

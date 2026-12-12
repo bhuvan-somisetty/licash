@@ -221,6 +221,8 @@ fun Send(
     // Opened with a link: no camera to start.
     var step by remember { mutableStateOf<Step>(if (link == null) Step.Looking else Step.Busy(READING)) }
     var empty by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var cameraDenied by remember { mutableStateOf(false) }
     // The first step's other mode: bearer notes, in place of paying someone.
     var bearerMode by rememberSaveable { mutableStateOf(false) }
     // Protection offered, the balance being too little to pay.
@@ -522,7 +524,7 @@ fun Send(
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar(
             when {
-                bearerOnly -> "Take a bearer note"
+                bearerOnly -> "Receive"
                 cashOut == null && ownAddress == null -> "Send"
                 else -> "Cash out"
             },
@@ -565,16 +567,8 @@ fun Send(
                                                 )
                                             }
                                         }
-                                        Text(
-                                            "Or scan an address",
-                                            modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center,
-                                        )
+                                        Spacer(Modifier.height(16.dp))
                                     }
-                                    Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)), animated = cashOut == null) { read(it) }
-                                    Spacer(Modifier.height(16.dp))
                                     // What Paste takes, typed: a Licash or Bitcoin address, a Lightning invoice or address.
                                     if (!bearerOnly) {
                                         OutlinedTextField(
@@ -593,6 +587,36 @@ fun Send(
                                         }
                                         Spacer(Modifier.height(8.dp))
                                     }
+                                    BigButton(
+                                        if (scanning) "Stop scanning" else "Scan a QR code",
+                                        Modifier.fillMaxWidth().testTag("scan"),
+                                        quiet = true,
+                                    ) {
+                                        cameraDenied = false
+                                        scanning = !scanning
+                                    }
+                                    if (cameraDenied) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            CAMERA_DENIED,
+                                            modifier = Modifier.fillMaxWidth().testTag("camera-denied"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                    if (scanning) {
+                                        Spacer(Modifier.height(12.dp))
+                                        Scanner(
+                                            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)),
+                                            animated = cashOut == null,
+                                            denied = { scanning = false; cameraDenied = true },
+                                        ) {
+                                            scanning = false
+                                            read(it)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
                                     BigButton("Paste", Modifier.fillMaxWidth().testTag("paste"), quiet = true) {
                                         scope.launch {
                                             val clip = clipboard.getClipEntry()?.clipData
