@@ -1,6 +1,6 @@
 // Settings, Advanced: Recovery safety (Settings.kt `ExitMargin`, `ExitConsentEntry`):
 // the margin a forced close is planned with, in days, and her consent to exit a
-// vault that is ending, with the address its notes are paid out to. Given, shown
+// vault that is ending, with the address its money is paid out to. Given, shown
 // and revoked here only, never assumed.
 
 import { useState } from "preact/hooks";
@@ -16,7 +16,7 @@ const MARGIN_SAYS =
   "Time reserved for a forced close to play out (your exit margin), about 14 days by default. Nothing closes on its own unless you allow exits below. Your wallet must stay online and confirm its timeout promptly; a hub may answer late until that timeout wins.";
 
 const EXITS_SAY =
-  "Allowed, as a contract nears its end and no other at its hub protects your notes there, Licash pays those notes out to your address for at most 1% and 1,000 sat, then closes the contract early. If they are not paid out a day before its last safe block, it forces the contract closed. Not allowed, it only tells you. Revoking stops new steps; steps under way are finished.";
+  "Allowed, as a contract nears its end and no other at its hub protects your money there, Licash pays that money out to your address for at most 1% and 1,000 sat, then closes the contract early. If it is not paid out a day before it is too late, it forces the contract closed. Not allowed, it only tells you. Revoking stops new steps; steps under way are finished.";
 
 /** The days typed, if a margin: a whole number of 1 to 30. */
 const daysOf = (text: string): number | null => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= 30 ? Number(text) : null);
@@ -39,7 +39,7 @@ export function RecoverySafety() {
       <div class="stack">
         <Say text={MARGIN_SAYS} />
         <div class="recovery-row">
-          <Field label="Days" hint="1 to 30, estimated from block times">
+          <Field label="Days" hint="1 to 30, an estimate">
             <input
               inputMode="numeric"
               value={days}
@@ -75,10 +75,10 @@ export function RecoverySafety() {
             {revoke.failure ? <Problem title="Couldn't revoke it" failure={revoke.failure} /> : null}
           </>
         ) : !contracts?.length ? (
-          <Say text="Asked once a contract protects your notes." />
+          <Say text="Asked once a contract protects your money." />
         ) : (
           <>
-            <Field label="Onchain address" hint="Where your notes are paid out to">
+            <Field label="Onchain address" hint="Where your money is paid out to">
               <input value={address} onInput={(e) => setAddress(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="consent-address" />
             </Field>
             {problem ? <p class="hint error" data-testid="consent-problem">{problem}</p> : null}

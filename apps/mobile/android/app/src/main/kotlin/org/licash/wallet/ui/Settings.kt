@@ -604,7 +604,7 @@ private fun ExitMargin(engine: Engine) {
     val value = days.toIntOrNull()?.takeIf { it in 1..30 }
     Say("Time reserved for a forced close to play out (your exit margin), about 14 days by default. Nothing closes on its own unless you allow exits below. Your wallet must stay online and confirm its timeout promptly; a hub may answer late until that timeout wins.")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Field(days, { days = it; saved = false }, "Days", "1 to 30, estimated from block times", Modifier.weight(1f), failed = value == null, number = true)
+        Field(days, { days = it; saved = false }, "Days", "1 to 30, an estimate", Modifier.weight(1f), failed = value == null, number = true)
         FilledTonalButton(enabled = value != null && !saved, onClick = {
             value?.let { scope.launch { engine.setExitMargin(it).onSuccess { saved = true } } }
         }) { Text(if (saved) "Saved" else "Save") }
@@ -625,9 +625,9 @@ private fun ExitConsentEntry(engine: Engine, contracts: Boolean) {
     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Exits", style = MaterialTheme.typography.bodyLarge)
         Say(
-            "Allowed, as a contract nears its end and no other at its hub protects your notes there, Licash pays " +
-                "those notes out to your address for at most 1% and 1,000 sat, then closes the contract early. " +
-                "If they are not paid out a day before its last safe block, it forces the contract closed. " +
+            "Allowed, as a contract nears its end and no other at its hub protects your money there, Licash pays " +
+                "that money out to your address for at most 1% and 1,000 sat, then closes the contract early. " +
+                "If it is not paid out a day before it is too late, it forces the contract closed. " +
                 "Not allowed, it only tells you. Revoking stops new steps; steps under way are finished.",
         )
         val given = consent
@@ -637,9 +637,9 @@ private fun ExitConsentEntry(engine: Engine, contracts: Boolean) {
                 scope.launch { engine.revokeExitConsent().onSuccess { consent = null }.onFailure { error = explain(it) } }
             }, modifier = Modifier.testTag("revoke-exits")) { Text("Revoke") }
         } else if (!contracts) {
-            Say("Asked once a contract protects your notes.")
+            Say("Asked once a contract protects your money.")
         } else {
-            Field(address, { address = it; error = null }, "Onchain address", error ?: "Where your notes are paid out to", failed = error != null)
+            Field(address, { address = it; error = null }, "Onchain address", error ?: "Where your money is paid out to", failed = error != null)
             FilledTonalButton(enabled = address.isNotBlank(), onClick = {
                 scope.launch {
                     engine.consentToExit(address.trim()).onSuccess { consent = it }.onFailure { error = explain(it) }
