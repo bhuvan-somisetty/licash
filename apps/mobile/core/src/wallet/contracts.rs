@@ -1132,13 +1132,16 @@ pub fn held_in_contracts<T: Transport>(
     Ok(held(&all, tip, &reserves, receipts, &returned_at, time_of))
 }
 
+/// Each contract's cap and cost, in sat, by its id.
+pub type CapsAndCosts = HashMap<String, (u64, u64)>;
+
 /// What the contracts count for the statistics: each one's cap and cost, in
 /// sat, by its id, and the transactions funding those signed; `tip` is the
 /// chain's height.
 pub fn stats_of_contracts<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     tip: u32,
-) -> Result<(HashMap<String, (u64, u64)>, Vec<Txid>), LicashError> {
+) -> Result<(CapsAndCosts, Vec<Txid>), LicashError> {
     let all = holder::list(wallet.path()).map_err(failed)?;
     let by_id = listed(wallet, tip, &all)?
         .iter()
