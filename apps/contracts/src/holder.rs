@@ -698,13 +698,18 @@ pub fn code_hubs<T: Transport>(
 /// itself), is not [`Contract::over`], or a recovery of one is not over,
 /// or an opening paid for with notes there has not ended ([`paid::list`]).
 /// Reads only: a wallet that never kept a contract has none. Should what
-/// is kept not be read, it is refused too, as not known to be free.
+/// is kept not be read (a recovery of a state this build cannot decode
+/// is outstanding, too), it is refused, as not known to be free.
 pub fn check_hub_removal<T: Transport>(wallet: &Wallet<T>, url: &str, tip: u32) -> Result<()> {
     let mut urls = wallet.hub_urls(url)?;
     urls.push(url.to_owned());
-    let kept = || format!("not known whether {url} holds contracts of hers");
-    let file = wallet.path();
-    let contracts = list(file).with_context(kept)?;
+    let Some(store) =
+        Store::existing(wallet.path()).with_context(|| format!("{url}'s contracts not read"))?
+    else {
+        return Ok(());
+    };
+    let kept = || format!("{url}'s contracts not read");
+    let contracts = store.list().with_context(kept)?;
     let there: Vec<&Contract> = contracts.iter().filter(|c| c.at(&urls)).collect();
     if let Some(c) = there.iter().find(|c| !c.over(tip)) {
         bail!(
@@ -712,16 +717,17 @@ pub fn check_hub_removal<T: Transport>(wallet: &Wallet<T>, url: &str, tip: u32) 
             crate::hex_id(&c.id)
         );
     }
-    let recoveries = recovery::recoveries(file).with_context(kept)?;
-    let recovering =
-        (recoveries.iter()).find(|r| !r.stage.over() && there.iter().any(|c| c.id == r.id));
+    let ended = [recovery::Stage::Done, recovery::Stage::Lost].map(recovery::Stage::as_str);
+    let recoveries = store.recoveries().with_context(kept)?;
+    let recovering = (recoveries.iter())
+        .find(|r| !ended.contains(&r.stage.as_str()) && there.iter().any(|c| c.id == r.id));
     if let Some(r) = recovering {
         bail!(
             "{url} holds a recovery of hers ({}), not over: remove the hub once it is",
             crate::hex_id(&r.id)
         );
     }
-    let paid = paid::list(file).with_context(kept)?;
+    let paid = store.paid().with_context(kept)?;
     let at = |hub: &str| {
         let hub = hub.trim_end_matches('/');
         urls.iter().any(|u| u.trim_end_matches('/') == hub)
