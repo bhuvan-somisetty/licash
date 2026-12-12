@@ -672,6 +672,9 @@ export type Next =
   /** A wallet made here whose words were shown before its birthday was known: `block` to write down with them. */
   | { type: "birthday"; block: number };
 
+/** Whether `next` is shown as a line rather than a card: a warning that asks one thing (NextStep.kt `asRow`). */
+export const asRow = (next: Next): boolean => next.type === "backup";
+
 /** The vault to renew: one protecting that is to be renewed within `within` blocks, at a hub with no other protecting longer nor one being opened (NextStep.kt `renewing`). */
 export function renewing(contracts: Contract[], height: number, within = RENEW_BLOCKS): Extract<Next, { type: "renew" }> | null {
   if (height === 0) return null;

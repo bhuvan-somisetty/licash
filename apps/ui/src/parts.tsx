@@ -548,6 +548,19 @@ export function StepCard(props: { icon: IconName; title: string; sub: string; ch
   );
 }
 
+/** A step that warns, on one line: a warning glyph, its title and its action beside it (Android's `StepRow`). */
+export function StepRow(props: { title: string; action: string; onClick: () => void | Promise<void>; testid?: string }) {
+  return (
+    <section class="step-row" data-testid={props.testid}>
+      <span class="step-row-icon" aria-hidden="true">
+        <Icon name="warning" size={20} />
+      </span>
+      <span class="step-row-title">{props.title}</span>
+      <Button label={props.action} kind="text" onClick={props.onClick} testid={props.testid ? `${props.testid}-go` : undefined} />
+    </section>
+  );
+}
+
 /** An amount as a figure: the number big, its unit small beside it. */
 export function Figures(props: { msat: number | null; testid?: string; heading?: boolean }) {
   const text = props.msat === null ? "…" : msatDigits(props.msat);

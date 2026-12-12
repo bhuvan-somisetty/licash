@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { birthdayHint, birthdayOk } from "../src/backup-says";
 import { behindBitcoin } from "../src/home-logic";
-import { CHECKING, fundSays, fundTitle, quietStep, stageSays } from "../src/vault-logic";
+import { CHECKING, asRow, fundSays, fundTitle, quietStep, stageSays } from "../src/vault-logic";
 import { stepWords } from "../src/vaults";
 import type { Connection, Scan } from "../src/types";
 
@@ -68,6 +68,30 @@ describe("the first funding's page (Funding.kt stageSays, fundTitle, fundSays)",
     for (const words of ["Send test bitcoin to this address.", "Send bitcoin to this address, from any wallet or exchange.", "Fund your contract", "Checking for payments"]) {
       expect(kotlin).toContain(`"${words}"`);
     }
+  });
+});
+
+describe("the backup reminder is one line (NextStep.kt asRow)", () => {
+  test("only a backup is a row, the other steps are cards", () => {
+    expect(asRow({ type: "backup" })).toBe(true);
+    expect(asRow({ type: "confirm" })).toBe(false);
+    expect(asRow({ type: "fund" })).toBe(false);
+    expect(asRow({ type: "birthday", block: 1 })).toBe(false);
+  });
+  test("its words are Android's", async () => {
+    expect(stepWords({ type: "backup" }).title).toBe("Back up your wallet");
+    expect(stepWords({ type: "backup" }).action).toBe("Back up");
+    const kotlin = await Bun.file(`${ANDROID}/NextStep.kt`).text();
+    expect(kotlin).toContain('"Back up your wallet"');
+    expect(kotlin).toContain('"Back up",');
+  });
+});
+
+describe("the first catching up promises no notification (Notify.kt leaveSays)", () => {
+  test("the view says it keeps catching up, and never that it notifies", async () => {
+    const view = await viewSource("catching-up.tsx");
+    expect(view).toContain("it keeps catching up.");
+    expect(view).not.toMatch(/notification/i);
   });
 });
 

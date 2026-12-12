@@ -1229,6 +1229,40 @@ textarea:focus {
   min-width: 0;
 }
 
+.step-row {
+  margin-top: 16px;
+  min-height: 48px;
+  padding: 0 4px 0 16px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.step-row-icon {
+  display: flex;
+  flex: none;
+  color: var(--error);
+}
+
+.step-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.step-row .button.text {
+  align-self: center;
+  flex: none;
+}
+
 .handle {
   align-self: center;
   display: flex;

@@ -9,20 +9,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.licash.core.Balance
 import org.licash.core.Contract
@@ -220,6 +225,36 @@ internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, progress
             Spacer(Modifier.height(12.dp))
             BigButton(words.action, Modifier.fillMaxWidth().testTag("$tag-go"), quiet = true, onClick = onClick)
         }
+    }
+}
+
+/** Whether `next` is shown as a line ([StepRow]) rather than a card: a warning that asks one thing. */
+internal fun asRow(next: Next): Boolean = next == Next.Backup
+
+/**
+ * A step that warns, on one line: its title and its action beside it, tagged
+ * `tag` and, for the action, `tag-go`. The line under the title is for the
+ * card, not for a row.
+ */
+@Composable
+internal fun StepRow(words: StepWords, tag: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(16.dp))
+            .background(colors.error.copy(alpha = 0.12f)).clickable(onClick = onClick)
+            .heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Warning, contentDescription = null, Modifier.size(20.dp), tint = colors.error)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            words.title,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(onClick = onClick, modifier = Modifier.testTag("$tag-go")) { Text(words.action) }
     }
 }
 

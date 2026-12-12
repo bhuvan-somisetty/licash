@@ -336,7 +336,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         is Next.Onchain -> Glyphs.bitcoin to "held-onchain"
         Next.Fund -> return
     }
-    StepCard(words, icon, tag) {
+    val act: () -> Unit = {
         when (next) {
             // Its coin to move, here; else its page lists what is onchain.
             is Next.OnBitcoin -> if (coins.isEmpty()) money(ON_BITCOIN) else moving = true
@@ -346,4 +346,5 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
             else -> sheet = next
         }
     }
+    if (asRow(next)) StepRow(words, tag, act) else StepCard(words, icon, tag, onClick = act)
 }

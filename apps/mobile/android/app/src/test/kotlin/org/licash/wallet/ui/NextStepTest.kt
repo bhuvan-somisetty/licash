@@ -3,6 +3,7 @@ package org.licash.wallet.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Balance
 import org.licash.core.Contract
@@ -183,6 +184,9 @@ class NextStepTest {
             stepWords(Next.Renew(one, 1_008u), "One"),
         )
         assertEquals("Back up", stepWords(Next.Backup)?.action)
+        assertTrue(asRow(Next.Backup))
+        assertFalse(asRow(Next.Confirm))
+        assertFalse(asRow(Next.Fund))
         assertEquals("5,000 sat at One not protected", stepWords(Next.Protect(one, 5_000uL), "One")?.title)
         // The first vault: paid from the balance, no deposit needed.
         assertEquals(
