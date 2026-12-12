@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { arrivedText } from "../src/arrivals";
 import { netOf } from "../src/everyday";
 import { doing } from "../src/home-logic";
-import { BEARER_CLAIMED, FEE_KNOWN_AFTER_TRUST, NOT_TAKEABLE, NOT_WORTH_TAKING, attemptTake, makePlan, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, goneWords, verdictOf } from "../src/bearer-logic";
+import { BEARER_CLAIMED, BEARER_ONCHAIN_SAYS, BEARER_ONCHAIN_TITLE, FEE_KNOWN_AFTER_TRUST, NOT_TAKEABLE, NOT_WORTH_TAKING, attemptTake, bearerHeldOnchain, makePlan, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, goneWords, verdictOf } from "../src/bearer-logic";
 import { TAKE_BEARER, fileWay } from "../src/receive-logic";
 import { sendIntent, sendSub } from "../src/send-logic";
 import { parentOf, Router, type HistoryHost } from "../src/router";
@@ -251,5 +251,16 @@ describe("making a note: what taking it will cost", () => {
 
   test("no take fee is None", () => {
     expect(makePlan({ fee_msat: 0, take_fee_msat: 0 }, 5_000)).toEqual({ takeFee: "None", warning: null });
+  });
+});
+
+describe("a note short of money while bitcoin is onchain", () => {
+  test("offers the move to Licash only for too little with coins onchain", () => {
+    expect(bearerHeldOnchain({ kind: "insufficient" }, 1)).toBe(true);
+    expect(bearerHeldOnchain({ kind: "insufficient" }, 0)).toBe(false);
+    expect(bearerHeldOnchain({ kind: "network" }, 50_000)).toBe(false);
+    expect(bearerHeldOnchain(null, 50_000)).toBe(false);
+    expect(BEARER_ONCHAIN_TITLE).toBe("Not enough in Licash");
+    expect(BEARER_ONCHAIN_SAYS).toBe("Your bitcoin is held onchain.");
   });
 });

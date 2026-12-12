@@ -402,7 +402,7 @@ export function Send() {
         );
       if (modes && bearerMode) {
         // Straight to an amount; past notes are in Activity.
-        return <MakeBearer header={header} modes={modes} done={back} />;
+        return <MakeBearer header={header} modes={modes} done={back} moved={(moved) => setStep({ at: "done", title: `Adding ${msat(moved.amount_msat)}`, line: ADDING, waiting: true })} />;
       }
       return (
         <main class="page" data-testid="send">

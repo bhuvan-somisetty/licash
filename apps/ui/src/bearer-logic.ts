@@ -9,6 +9,13 @@ import type { Activity, BearerDropCode, BearerItem, BearerQuote, BearerScanned, 
 /** Said before a bearer note is made, and again where it is shown. Plain: it is money in the open. */
 export const BEARER_WARNING = "Whoever has this note can take the money. Until someone does, you can take it back. It never expires.";
 
+/** Said where a note cannot be made for want of money in Licash while bitcoin is held onchain (Bearer.kt). */
+export const BEARER_ONCHAIN_TITLE = "Not enough in Licash";
+export const BEARER_ONCHAIN_SAYS = "Your bitcoin is held onchain.";
+
+/** Whether a note cannot be made for too little while some of the wallet's bitcoin is held onchain, to be moved to Licash (Bearer.kt `bearerHeldOnchain`). */
+export const bearerHeldOnchain = (failure: Pick<Failure, "kind"> | null, onchain: number): boolean => failure?.kind === "insufficient" && onchain > 0;
+
 /** Said to a taker whose note someone took first (the host's `bearer_claimed`). */
 export const BEARER_CLAIMED = "Someone already took this bearer note";
 

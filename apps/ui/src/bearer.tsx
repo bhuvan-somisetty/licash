@@ -13,10 +13,12 @@ import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
 import { msat, msatOf, shortHost } from "./format";
 import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Notice, Outcome, Problem, Qr, Sheet } from "./parts";
-import { BEARER_CLAIMED, BEARER_DROP_WARNING, BEARER_WARNING, attemptDrop, attemptTake, dropExpiry, dropHosts, makePlan, frameIndex, goneWords, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
+import { BEARER_CLAIMED, BEARER_DROP_WARNING, BEARER_ONCHAIN_SAYS, BEARER_ONCHAIN_TITLE, BEARER_WARNING, bearerHeldOnchain, attemptDrop, attemptTake, dropExpiry, dropHosts, makePlan, frameIndex, goneWords, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
+import { MoveCoinSheet } from "./move-in";
+import { MOVE_COIN_TITLE } from "./move-in-logic";
 import { useRouter } from "./router";
 import { explain } from "./send-logic";
-import type { Activity, BearerDropCode, BearerItem, BearerQuote, BearerScanned, Failure } from "./types";
+import type { Activity, Balance, BearerDropCode, BearerItem, BearerQuote, BearerScanned, Failure, SendableCoin } from "./types";
 
 /** The most characters a lone frame may have and still be drawn as a code. */
 const MOST_STATIC = 1500;
@@ -112,7 +114,7 @@ type Making = { at: "amount" } | { at: "review"; amountMsat: number } | { at: "m
  * Send's bearer note mode: an amount first, under `modes` (the segment that
  * chose it), then the fee and the risk, then the note made. `done` leaves.
  */
-export function MakeBearer(props: { header: ComponentChildren; modes: ComponentChildren; done: () => void }) {
+export function MakeBearer(props: { header: ComponentChildren; modes: ComponentChildren; done: () => void; moved: (activity: Activity) => void }) {
   const [step, setStep] = useState<Making>({ at: "amount" });
   const [amount, setAmount] = useState("");
   const typed = msatOf(amount);
@@ -131,7 +133,7 @@ export function MakeBearer(props: { header: ComponentChildren; modes: ComponentC
         </main>
       );
     case "review":
-      return <ReviewBearer amountMsat={step.amountMsat} header={header} back={() => setStep({ at: "amount" })} made={(item) => setStep({ at: "made", item })} />;
+      return <ReviewBearer amountMsat={step.amountMsat} header={header} back={() => setStep({ at: "amount" })} made={(item) => setStep({ at: "made", item })} moved={props.moved} />;
     case "made":
       return (
         <main class="page" data-testid="bearer-made">
@@ -161,11 +163,15 @@ function useBearerQuote(amountMsat: number): { quote: BearerQuote | null; failur
 }
 
 /** The step before making: the exact fee at the hub it is made at, what taking it will cost, the risk said. */
-function ReviewBearer(props: { amountMsat: number; header: ComponentChildren; back: () => void; made: (item: BearerItem) => void }) {
+function ReviewBearer(props: { amountMsat: number; header: ComponentChildren; back: () => void; made: (item: BearerItem) => void; moved: (activity: Activity) => void }) {
   const core = useCore();
   const amountMsat = props.amountMsat;
   const { quote, failure: unquoted } = useBearerQuote(amountMsat);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const balance = useAnswer<Balance>("balance");
+  const coins = useAnswer<SendableCoin[]>("sendable_coins");
+  const [moving, setMoving] = useState(false);
+  const held = bearerHeldOnchain(unquoted, balance?.onchain ?? 0);
   const plan = quote ? makePlan(quote, amountMsat) : null;
   const make = async () => {
     if (!quote) return;
@@ -191,11 +197,26 @@ function ReviewBearer(props: { amountMsat: number; header: ComponentChildren; ba
       <p class="line-text center wrap" data-testid="bearer-warning">
         {BEARER_WARNING}
       </p>
-      {shown ? <Problem title="Couldn't make it" failure={{ ...shown, message: explain(shown) }} /> : null}
+      {held ? (
+        <>
+          <h2 class="center" data-testid="bearer-onchain">
+            {BEARER_ONCHAIN_TITLE}
+          </h2>
+          <p class="quiet center wrap" data-testid="bearer-onchain-says">
+            {BEARER_ONCHAIN_SAYS}
+          </p>
+          <Actions inline>
+            <Button label={MOVE_COIN_TITLE} onClick={() => setMoving(true)} disabled={!coins?.length} testid="move-to-licash" />
+          </Actions>
+        </>
+      ) : shown ? (
+        <Problem title="Couldn't make it" failure={{ ...shown, message: explain(shown) }} />
+      ) : null}
       <Actions follow>
         <Button label="Make bearer note" onClick={make} disabled={!quote} testid="make" />
         <Button label="Back" kind="quiet" onClick={props.back} testid="back" />
       </Actions>
+      {moving && coins?.length ? <MoveCoinSheet coins={coins} close={() => setMoving(false)} moved={props.moved} /> : null}
     </main>
   );
 }
