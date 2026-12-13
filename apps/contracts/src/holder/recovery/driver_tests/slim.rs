@@ -67,16 +67,23 @@ impl World {
     }
 }
 
-/// A filing of one note of 4 sat under the contract's keyset, as her
-/// wallet's recovery makes (`Run::filing`), its claim of 4.
-fn one_note_filing(o: &Opening) -> Filing {
+/// A filing of one note of `sats` under the contract's keyset, as her
+/// wallet's recovery makes (`Run::filing`), its claim of `sats`.
+pub(super) fn one_note_filing(o: &Opening, sats: u32) -> Filing {
     use licash::note::{Derivation, HoldRoot, IssuerKeys, Note};
     let p = o.base.parts();
     let point =
         |n: u64| licash::crypto::Point::from_projective(&licash::crypto::generator_mul(&n.into()));
     let issuer = IssuerKeys::from_seed(&[7; 32], 0);
     let hold = HoldRoot::from_seed(&[7; 32]).unwrap();
-    let d = Derivation::derive(Msat::sats(4), point(41), hold.public(), &[3; 32], 0).unwrap();
+    let d = Derivation::derive(
+        Msat::sats(sats.into()),
+        point(41),
+        hold.public(),
+        &[3; 32],
+        0,
+    )
+    .unwrap();
     // Issued in public, as a mint does: the Hub saw its amount.
     let ctx = [0xAB; 32];
     let issued = (issuer.value())
@@ -91,7 +98,7 @@ fn one_note_filing(o: &Opening) -> Filing {
             cap: p.cap,
         },
         &p.keyset,
-        4,
+        sats,
         claim::Parts {
             items: vec![Item::Settled {
                 message: d.message().clone(),
@@ -137,7 +144,7 @@ async fn ready_to_file() -> World {
     let state = State {
         amount: 4,
         filing: Some(hex::encode(
-            one_note_filing(&o).to_bytes(Format::of(&o.base)),
+            one_note_filing(&o, 4).to_bytes(Format::of(&o.base)),
         )),
         ..State::default()
     };
@@ -421,7 +428,7 @@ async fn her_publication_is_paid_by_the_coin_her_commitment_spends() {
     let run = w.run(&file).await;
     let r = w.r();
     assert_eq!(r.output.len(), PURSE_VOUT as usize, "no purse in R");
-    let filing = one_note_filing(&run.o);
+    let filing = one_note_filing(&run.o, 4);
     let state = State::default();
     let (p, prevouts, c) = run.build_p(&r, &filing, None, &state, false).unwrap();
     let c = c.expect("a commitment");
@@ -516,7 +523,7 @@ async fn her_commitment_is_signed_by_her_wallet_and_sent_with_her_request() {
     let (r, filing, p, prevouts, c) = {
         let run = w.run(&file).await;
         let r = w.r();
-        let filing = one_note_filing(&run.o);
+        let filing = one_note_filing(&run.o, 4);
         let (p, prevouts, c) = run
             .build_p(&r, &filing, None, &State::default(), false)
             .unwrap();

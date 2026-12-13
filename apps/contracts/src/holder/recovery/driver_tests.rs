@@ -603,10 +603,13 @@ async fn published_below_minimum(
         txid: r.compute_txid(),
         vout: 2,
     };
+    let o = w.holder.signed().unwrap();
+    let filing = slim::one_note_filing(&o, 4096).to_bytes(Format::of(&o.base));
     w.start(
         Stage::Published,
         &State {
             amount: 4096,
+            filing: Some(hex::encode(filing)),
             r: Some(r),
             p: Some(p.clone()),
             c,
