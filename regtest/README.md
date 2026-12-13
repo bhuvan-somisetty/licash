@@ -48,3 +48,28 @@ LICASH_REGTEST_ARCHIVE=$PWD/tmp/contracts.tar.zst regtest/run.sh --partition sli
 
 With `LICASH_REGTEST_ARCHIVE` set, arguments go to `cargo nextest run`
 instead of the test binary: a test's name, `--partition`, `--no-capture`.
+
+## Fee spikes
+
+From the repository root:
+
+```sh
+cargo test --locked -p licash-swaps fee_spike
+cargo test --locked --manifest-path apps/Cargo.toml -p licash-swaps-service --lib fee_spike
+cargo test --locked --manifest-path apps/Cargo.toml -p licash-contracts --lib through_a_fee_spike
+cargo test --locked --manifest-path apps/Cargo.toml -p licash-wallet-cli --test fee_spike
+cargo test --locked --manifest-path apps/Cargo.toml -p licash-mobile --test wallet fee_spike
+cargo test --locked --manifest-path apps/Cargo.toml -p licash-desktop --test host fee_spike
+regtest/run.sh fee_spike a_hub_posts_again_with_more_fee a_holder_bumps_her_leaf
+apps/e2e/run.sh fee_spike
+apps/web/e2e/run.sh -g 'fee spike|a vault is forced closed'
+```
+
+The provider tests change estimates independently of the block height.
+The contract tests keep individual transactions out of blocks. The payout
+test mines empty blocks after the provider learns the preimage, so Core
+must accept the wallet's replacements under its normal relay policy.
+Check the payee's output as well as confirmation: close to timeout, fees
+can leave only dust. None of these simulates a full node evicting
+transactions as its mempool fills. Run the two app stacks separately,
+since they share ports by default.
