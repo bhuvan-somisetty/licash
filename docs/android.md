@@ -480,7 +480,11 @@ out on Bitcoin (`licash-swaps run --chain URL`) announced on a relay a hub of
 the app names (`--nostr-relay URL --announce-url URL`); a hub's page, behind
 the balance, cashes out notes there to an address that way, all of them or
 an amount chosen. A `licash:` code is paid in notes only, through a swap to
-a hub it names if the app trusts none. A `licash:` code that
+a hub it names if the app trusts none. A code's memo
+(`memo=`) shows as "For" before paying, and its reference (`ref=`) as
+"Reference" in place of the note field: it is sent as the payment's note,
+nothing typed with it, and a hub keeping no notes refuses it, nothing paid.
+The web and desktop wallets show them the same way. A `licash:` code that
 names no amount also offers "Send all" under the amount: all the notes at the
 one hub of the code the wallet trusts and holds most at (never a swap), the
 amount calculated to the millisatoshi after the fee for a payment without
