@@ -1126,6 +1126,176 @@ async fn a_payout_worth_less_than_its_fee_waits_for_a_lower_rate() {
     );
 }
 
+/// Her forced close through an on-chain fee spike: a payout worth less than
+/// its fee at the rate waits as the rate rises past it, and again as it
+/// falls back toward it, and is swept only when it is worth it.
+#[tokio::test]
+async fn a_payout_waits_through_a_fee_spike_and_is_swept_when_it_falls_to_its_worth() {
+    let (w, waiting, sweep) = the_hub_pays_success(512, 400).await;
+    assert_eq!((sweep, waiting.stage.over()), (None, false));
+    let path = w.dir.path().join("wallet.sqlite");
+    let paid = w.state().payout.unwrap().compute_txid();
+    let spends_it = |t: &Transaction| t.input.iter().any(|i| i.previous_output.txid == paid);
+    let rate = |sat| FeeRate::from_sat_per_vb(sat).unwrap();
+    for sat in [10, 500, 100_000, 500, 10, 2] {
+        w.chain.to(w.tip() + 20);
+        let held = advance(&w.wallet, &w.chain, &path, rate(sat))
+            .await
+            .unwrap()
+            .remove(0);
+        let error = held.error.as_deref().unwrap_or_default();
+        assert!(
+            !held.stage.over()
+                && error.contains(&format!(
+                    "worth less than their fee at {sat} sat/vB: waiting for lower fees"
+                )),
+            "{sat}: {held:?}"
+        );
+        assert_eq!((held.received, w.state().sweep), (None, None), "{sat}");
+        assert!(!w.chain.sent.lock().unwrap().iter().any(spends_it), "{sat}");
+    }
+    w.chain.to(w.tip() + 20);
+    let mut swept = advance(&w.wallet, &w.chain, &path, rate(1))
+        .await
+        .unwrap()
+        .remove(0);
+    if swept.stage != Stage::Sweeping {
+        w.chain.to(swept.next_at.unwrap_or(w.tip() + 6));
+        swept = advance(&w.wallet, &w.chain, &path, rate(1))
+            .await
+            .unwrap()
+            .remove(0);
+    }
+    assert_eq!((swept.stage, swept.error), (Stage::Sweeping, None));
+    assert!(spends_it(&w.chain.last()));
+}
+
+/// A close the hub left unfolded waits on her coins, which the rate sets
+/// the worth of: through a spike (the rate rising, then falling) it stays
+/// held with nothing spent or sent while her coins fall short at the rate,
+/// and moves on to her claim at the highest rate they pay, whatever it was
+/// before.
+#[tokio::test]
+async fn an_unfolded_close_stays_held_through_a_fee_spike_and_starts_at_the_rate_her_coins_pay() {
+    let w = World::of(crate::testing::opened_slim());
+    w.store.set_fate(&w.id, Fate::Live).unwrap();
+    let path = w.dir.path().join("wallet.sqlite");
+    w.wallet.watch_silent(None, 0).unwrap();
+    let funding = Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint {
+                txid: Txid::from_byte_array([9; 32]),
+                vout: 0,
+            },
+            ..TxIn::default()
+        }],
+        output: [200_000, 70_000]
+            .map(|value| TxOut {
+                value: Amount::from_sat(value),
+                script_pubkey: w.wallet.fallback_address().unwrap().script_pubkey(),
+            })
+            .to_vec(),
+    };
+    w.chain.mine(Some(funding));
+    w.wallet
+        .scan_silent(None, &w.chain, u32::MAX)
+        .await
+        .unwrap();
+    w.start(
+        Stage::Folding,
+        &State {
+            amount: 4096,
+            ..State::default()
+        },
+    );
+    w.chain
+        .mine(Some(w.holder.signed().unwrap().funding.clone()));
+    let run_at = |sat| {
+        let (w, path) = (&w, &path);
+        async move {
+            let rate = FeeRate::from_sat_per_vb(sat).unwrap();
+            Run::load(&w.wallet, &w.chain, &w.store, path, &w.id, rate)
+                .await
+                .unwrap()
+        }
+    };
+    // The highest rate her coins pay for, found by trying: not every lower
+    // one is paid (a challenge's coin is capped at what it can win, so a
+    // rate may be refused that a higher one is not), none above is.
+    let mut afforded = vec![];
+    for sat in 1..=20 {
+        if run_at(sat).await.coins_afford_close().is_ok() {
+            afforded.push(sat);
+        }
+    }
+    let most = *afforded.last().unwrap();
+    assert!(afforded.contains(&2) && most < 20, "{afforded:?}");
+    let force_at = run_at(most).await.force_at(0).unwrap();
+    w.chain.to(force_at);
+    for sat in [
+        most + 1,
+        most * 3,
+        1_000,
+        100_000,
+        1_000,
+        most * 3,
+        most + 1,
+    ] {
+        let held = advance(
+            &w.wallet,
+            &w.chain,
+            &path,
+            FeeRate::from_sat_per_vb(sat).unwrap(),
+        )
+        .await
+        .unwrap()
+        .remove(0);
+        let told = held.error.as_deref().unwrap_or_default();
+        assert_eq!(held.stage, Stage::Folding, "{sat}: {held:?}");
+        assert!(
+            told.contains("no forced close without coins of hers on Bitcoin")
+                && told.contains(&format!("at {sat} sat/vB")),
+            "{sat}: {told}"
+        );
+        assert!(w.chain.sent.lock().unwrap().is_empty(), "{sat}");
+        assert!(w
+            .wallet
+            .silent_coins()
+            .unwrap()
+            .iter()
+            .all(|c| c.spending.is_none()));
+    }
+    // A rate no fee can be computed at is refused, not a panic.
+    let unpayable = run_at_rate(&w, &path, FeeRate::MAX).await;
+    assert!(unpayable.coins_afford_close().is_err());
+    let moved = advance(
+        &w.wallet,
+        &w.chain,
+        &path,
+        FeeRate::from_sat_per_vb(most).unwrap(),
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    assert_ne!(moved.stage, Stage::Folding, "{moved:?}");
+    assert!(!moved
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("no forced close without coins")));
+}
+
+async fn run_at_rate<'a>(
+    w: &'a World,
+    path: &'a std::path::Path,
+    rate: FeeRate,
+) -> Run<'a, Offline, Ledger> {
+    Run::load(&w.wallet, &w.chain, &w.store, path, &w.id, rate)
+        .await
+        .unwrap()
+}
+
 fn observed_challenge(store: &Store, id: &[u8; 32]) -> Transaction {
     State::decode(&store.recovery(id).unwrap().unwrap())
         .unwrap()
