@@ -184,6 +184,93 @@ async fn a_deposit_paid_wrong_returns_to_its_payer_after_its_timeout() -> anyhow
     Ok(())
 }
 
+/// A deposit's refund made unattended at the least relayed, Core's mempool
+/// filled past it: evicted, and refused when handed again, it waits, its
+/// coin unspent, until its owner speeds it up past the mempool's minimum.
+/// Then a block mines it, the deposit's refund.
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh"]
+async fn a_refund_evicted_from_a_congested_mempool_waits_until_its_owner_speeds_it_up(
+) -> anyhow::Result<()> {
+    let eco = Eco::up().await?;
+    let waited = refund_waits(&eco).await;
+    let cleared = eco.uncongest().await;
+    waited?;
+    cleared
+}
+
+async fn refund_waits(eco: &Eco) -> anyhow::Result<()> {
+    let hub = eco.hub(1);
+    eco.stock_at(hub, 30_000).await?;
+    let coins = eco.filler_coins(80).await?;
+    let alice = eco.wallet("refund-waits")?;
+    alice.add_hub(hub).await?;
+    let deposit = alice.deposit_through(eco.swaps(), hub, 15_000).await?;
+    let terms = deposit.terms.clone().context("its terms")?;
+    // A satoshi short: never told of, canceled, the coin its payer's.
+    let txid = eco.send_to(&terms.address, terms.pays - 1).await?;
+    let (funding, value) = eco.paying(&txid, &terms.address).await?;
+    eco.mine(1).await?;
+    followed(
+        eco,
+        &alice,
+        (&deposit.hash, true),
+        "the deposit canceled",
+        |s| matches!(s, DepositState::Canceled(_)),
+    )
+    .await?;
+    mine_to(eco, terms.timeout).await?;
+    let to = eco.miner_address("bech32m").await?;
+    let to = to
+        .parse::<bitcoin::Address<_>>()?
+        .assume_checked()
+        .script_pubkey();
+    let first = alice.refund_deposit_unattended(&deposit.hash, funding, value, to, None)?;
+    let hand = |tx: &Transaction| {
+        let hex = serialize_hex(tx);
+        async move { eco.core("sendrawtransaction", json!([hex])).await }
+    };
+    hand(&first).await?;
+    let paid = rate_of(&first, value.to_sat());
+    let least = eco
+        .evict(&coins, paid * 22 / 10, (first.compute_txid(), paid))
+        .await?;
+
+    // Blocks pass: none holds it, handed again it is refused, the coin
+    // still the deposit's.
+    let miner = eco.miner_address("bech32m").await?;
+    for _ in 0..3 {
+        eco.core("generateblock", json!([miner, []])).await?;
+    }
+    ensure!(hand(&first).await.is_err(), "the refund taken again");
+    ensure!(unspent(eco, &funding).await?, "the deposit was spent");
+
+    // Its owner speeds it up past the mempool's minimum, at the fee shown.
+    let rate = FeeRate::from_sat_per_kwu((least * 3 / 2).div_ceil(4));
+    let fee = alice.speed_up_refund_fee(&deposit.hash, value, rate)?;
+    let faster = alice.speed_up_refund(&deposit.hash, value, rate)?;
+    let paid_out: u64 = faster.output.iter().map(|o| o.value.to_sat()).sum();
+    ensure!(value.to_sat() - paid_out == fee, "not the fee shown");
+    ensure!(rate_of(&faster, value.to_sat()) > least, "{faster:?}");
+    hand(&faster).await?;
+    ensure!(eco.holds(faster.compute_txid()).await, "the refund unheld");
+    eco.mine(1).await?;
+    ensure!(
+        !eco.holds(faster.compute_txid()).await,
+        "the refund is unmined"
+    );
+    ensure!(
+        !unspent(eco, &funding).await?,
+        "the deposit is still unspent"
+    );
+    let state = alice.deposit_of(&deposit.hash)?.state;
+    ensure!(
+        state == DepositState::Refunded(faster.compute_txid()),
+        "{state:?}"
+    );
+    Ok(())
+}
+
 /// What `tx`, spending `funding` worth `value`, pays its miners per
 /// 1000 vB.
 fn rate_of(tx: &Transaction, value: u64) -> u64 {
