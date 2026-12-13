@@ -355,7 +355,8 @@ pub struct CodePaid {
 /// Pay `amount`, or the amount the code asks, to the wallet of `code` in
 /// notes, at a hub it names that `wallet` trusts and holds enough at, its
 /// hub asked to keep the payment for the payee, with `note`
-/// ([`Wallet::pay_code_saying`]).
+/// ([`Wallet::pay_code_saying`]), its text the code's reference if it has
+/// one ([`PaymentCode::note`]).
 /// Returned once its hub released it: nothing is mailed here, but by
 /// [`deliver`]. Refused, saying where to pay on Bitcoin if the code says,
 /// when no such hub is named.
@@ -366,6 +367,7 @@ pub async fn pay<T: Transport>(
     note: &PaymentNote,
 ) -> anyhow::Result<CodePaid> {
     let amount = asked(wallet, code, amount)?;
+    let note = code.note(note)?;
     let hub = match &code.licash {
         Some(licash) => wallet.hub_to_pay(licash, amount)?,
         None => None,
@@ -373,7 +375,7 @@ pub async fn pay<T: Transport>(
     let Some(hub) = hub else {
         return Err(unpayable(code, amount));
     };
-    send(wallet, code, hub, amount, note, None).await
+    send(wallet, code, hub, amount, &note, None).await
 }
 
 /// How [`pay_planned`] pays a payment code in notes.
@@ -682,7 +684,8 @@ async fn charges_as_planned<T: Transport>(wallet: &Wallet<T>, plan: &Plan) -> an
 /// the provider's terms as quoted, then pay as [`pay`] does at the hub it
 /// names. Refused, nothing paid, if the swap fails or is still under way:
 /// paying again once it is done pays from what it brought. Refused before
-/// any swap if the hub keeps no `note` ([`Wallet::note_for`]).
+/// any swap if the hub keeps no `note` ([`Wallet::note_for`]), its text the
+/// code's reference if it has one.
 pub async fn pay_planned<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
@@ -694,7 +697,7 @@ pub async fn pay_planned<T: Transport>(
         licash_wallet::progress::stage("Checking hub fees");
         charges_as_planned(wallet, plan).await?;
     }
-    let note = wallet.note_for(&plan.hub, note).await?;
+    let note = wallet.note_for(&plan.hub, &code.note(note)?).await?;
     if let Some(swap) = &plan.swap {
         let (provider, hub) = (&swap.provider, &plan.hub);
         let quote = &provider.quote;
