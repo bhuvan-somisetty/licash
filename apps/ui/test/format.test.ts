@@ -34,6 +34,13 @@ describe("amounts", () => {
     expect(msatOf("9".repeat(15))).toBeNull();
   });
 
+  test("the fractional sat counts toward the safe integer limit", () => {
+    expect(msatOf("9,007,199,254,740.991")).toBe(Number.MAX_SAFE_INTEGER);
+    for (let fraction = 992; fraction <= 999; fraction++) {
+      expect(msatOf(`9007199254740.${fraction}`)).toBeNull();
+    }
+  });
+
   test("an amount field takes up to three decimals, the whole sat grouped (Amount.kt amountText)", () => {
     expect(amountText("12.5")).toBe("12.5");
     expect(amountText("12345.5")).toBe("12,345.5");

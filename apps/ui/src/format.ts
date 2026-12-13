@@ -118,8 +118,8 @@ export function msatOf(typed: string): number | null {
   if (text.split(".").length > 2 || (whole === "" && decimals === "")) return null;
   if (decimals.length > 3 || !/^\d*$/.test(whole + decimals)) return null;
   const sats = whole === "" ? 0 : Number(whole);
-  if (!Number.isSafeInteger(sats * 1000)) return null;
-  return sats * 1000 + Number(decimals.padEnd(3, "0"));
+  const amount = sats * 1000 + Number(decimals.padEnd(3, "0"));
+  return Number.isSafeInteger(amount) ? amount : null;
 }
 
 /** The most digits of whole sat an amount field takes. */

@@ -338,7 +338,7 @@ function MainWay(props: {
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
-  const ok = !lightning || (msatOf(props.typed) ?? 0) > 0;
+  const ok = props.typed === "" ? !lightning : (msatOf(props.typed) ?? 0) > 0;
   return (
     <>
       <div class="receive-body">

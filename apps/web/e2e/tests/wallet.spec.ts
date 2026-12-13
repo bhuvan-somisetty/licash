@@ -173,6 +173,11 @@ test("4. a wallet pays another in Licash", async () => {
   const code = (await b.getByTestId("address").textContent()) ?? "";
   expect(code.length).toBeGreaterThan(20);
   bobCode = code;
+  await b.getByTestId("set-amount").click();
+  await expect(b.getByTestId("done")).toBeEnabled();
+  await b.getByTestId("amount").fill("9007199254740.993");
+  await expect(b.getByTestId("done")).toBeDisabled();
+  await b.getByTestId("cancel-amount").click();
 
   await a.getByTestId("to-send").click();
   await a.getByTestId("pay-to").fill(code);
@@ -458,6 +463,9 @@ test("5f. notes at one hub are moved to another through the stack's provider, an
     const first = a.getByTestId("holding").filter({ hasText: "38338" });
     await first.click();
     await a.getByTestId("move").click();
+    await expect(a.getByTestId("move-go")).toBeEnabled();
+    await a.getByTestId("move-amount").fill("9007199254740.993");
+    await expect(a.getByTestId("move-go")).toBeDisabled();
     await a.getByTestId("move-amount").fill("2000");
     await a.getByTestId("move-go").click();
     await expect(a.getByTestId("move-offer").first()).toBeVisible({ timeout: 2 * MINUTE });

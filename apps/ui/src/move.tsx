@@ -42,7 +42,9 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | string | null>(null);
   const fail = (f: unknown) => setFailure({ ...failureOf(f), message: explain(failureOf(f)) });
-  const offered = (target: string) => core.call<MoveQuote[]>("move_offers", { from: from.hub, to: target, amount_msat: amountOf(text) });
+  const amount = amountOf(text);
+  const invalid = text.trim() !== "" && amount === null;
+  const offered = (target: string) => core.call<MoveQuote[]>("move_offers", { from: from.hub, to: target, amount_msat: amount });
   const quote = offers?.[chosen];
 
   const go = async () => {
@@ -108,7 +110,7 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
       )}
       {failure ? <Problem title="Couldn't move them" failure={failure} /> : null}
       {trail && <Trail trail={trail} advanced={advanced} />}
-      <Button label={offers === null ? "See offers" : "Move"} disabled={busy || (offers === null && to === null)} onClick={() => act(go)} testid="move-go" />
+      <Button label={offers === null ? "See offers" : "Move"} disabled={busy || invalid || (offers === null && to === null)} onClick={() => act(go)} testid="move-go" />
     </Sheet>
   );
 }
