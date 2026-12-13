@@ -461,6 +461,34 @@ impl Desk {
         OutPoint::new(tx.compute_txid(), 0)
     }
 
+    /// Lock the coin of every payout taken and not yet funded, each in a
+    /// block of its own: by the lock it is for.
+    fn fund_all(&self) -> HashMap<String, OutPoint> {
+        let mut coins = HashMap::new();
+        let mut taken = self.taken.lock().unwrap();
+        for t in taken.values_mut() {
+            if t.answer.state == swaps::State::Locked {
+                continue;
+            }
+            let tx = unchecked(
+                OutPoint::new(Txid::from_byte_array([0xf0; 32]), 7),
+                TxOut {
+                    value: Amount::from_sat(t.answer.value),
+                    script_pubkey: t.htlc.script_pubkey(),
+                },
+            );
+            self.net.confirm(A, vec![tx.clone()]);
+            t.answer.state = swaps::State::Locked;
+            t.answer.funding = Some(Funding {
+                txid: tx.compute_txid().to_string(),
+                vout: 0,
+                height: self.net.view(A).height(),
+            });
+            coins.insert(t.lock.clone(), OutPoint::new(tx.compute_txid(), 0));
+        }
+        coins
+    }
+
     /// Take the coin back, by any spend but a claim, in a block of its own.
     fn refund(&self, coin: OutPoint) {
         let back = unchecked(
@@ -642,6 +670,18 @@ impl Eco {
 
     fn timeout(&self) -> u32 {
         self.desk.with(|t| t.htlc.timeout)
+    }
+
+    /// The timeout of `payout`'s coin.
+    fn timeout_of(&self, payout: &Payout) -> u32 {
+        let taken = self.desk.taken.lock().unwrap();
+        let lock = payout.lock.as_ref().unwrap();
+        taken
+            .values()
+            .find(|t| t.lock == *lock)
+            .unwrap()
+            .htlc
+            .timeout
     }
 }
 
@@ -1138,6 +1178,136 @@ async fn a_claim_made_again_to_the_timeout_pays_no_less_than_quoted() {
         "{last} of {}",
         quote.least_amount
     );
+}
+
+/// Follow every payout `times` over, all at once on threads of their own,
+/// as an application's worker and its screen do: each result, with the
+/// index of the payout it is of.
+fn follow_together(
+    eco: &Eco,
+    payouts: &[Payout],
+    times: usize,
+) -> Vec<(usize, Result<Payout, Error>)> {
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..times)
+            .flat_map(|_| 0..payouts.len())
+            .map(|i| {
+                let hash = payouts[i].hash.clone();
+                let (client, view) = (&eco.client, eco.net.view(A));
+                scope.spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap();
+                    (i, runtime.block_on(client.follow_payout(&hash, &view)))
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
+/// Payouts followed from two places at once through the last blocks before
+/// their coins time out, each claim made again at a higher fee: each keeps
+/// one claim, paying its payee less each time but never less than quoted,
+/// and none of the follows fails.
+#[tokio::test]
+async fn concurrent_follows_of_payouts_through_a_spike_keep_one_claim_each_paying_no_less_than_quoted(
+) {
+    let eco = Eco::new().await;
+    let (mut quotes, mut payouts) = (vec![], vec![]);
+    for amount in [400, 500, 600] {
+        let quote = eco
+            .client
+            .payout_quote(PROVIDER, A, PAYEE, amount, Msat::sats(MAX_FEE), ONE_SAT)
+            .await
+            .unwrap();
+        let payout = eco.client.payout(&quote).await.unwrap();
+        assert_eq!(payout.hash, quote.ticket);
+        assert!(payout.lock.is_some(), "{payout:?}");
+        quotes.push(quote);
+        payouts.push(payout);
+    }
+    let funded = eco.desk.fund_all();
+    let coins: Vec<OutPoint> = payouts
+        .iter()
+        .map(|p| funded[p.lock.as_ref().unwrap()])
+        .collect();
+
+    let paid = |why: &str| -> Vec<Transaction> {
+        let claims = eco.client.payout_claims().unwrap();
+        assert_eq!(claims.len(), payouts.len(), "{why}: {claims:?}");
+        coins
+            .iter()
+            .map(|coin| {
+                let mine: Vec<_> = (claims.iter())
+                    .filter(|c| c.input[0].previous_output == *coin)
+                    .collect();
+                assert_eq!(mine.len(), 1, "{why}: {coin}");
+                mine[0].clone()
+            })
+            .collect()
+    };
+    let follow = |mut errors: Vec<String>, results: Vec<(usize, Result<Payout, Error>)>| {
+        for (i, result) in results {
+            match result {
+                Ok(_) | Err(Error::Pending { .. }) => {}
+                Err(e) => errors.push(format!("payout {i}: {e}")),
+            }
+        }
+        errors
+    };
+
+    let timeout = eco.timeout_of(&payouts[0]);
+    for p in &payouts {
+        assert_eq!(eco.timeout_of(p), timeout);
+    }
+    let mut errors = follow(vec![], follow_together(&eco, &payouts, 2));
+    let first = paid("first claims");
+    for (claim, quote) in first.iter().zip(&quotes) {
+        assert_eq!(claim.output[0].value.to_sat(), quote.amount);
+    }
+    let mut last = first.clone();
+    let mut seen = vec![];
+    for left in (1..=CLAIM_ROOM).rev() {
+        eco.mine_to(timeout - left);
+        errors = follow(errors, follow_together(&eco, &payouts, 2));
+        let now = paid(&format!("{left} blocks left"));
+        for ((claim, before), quote) in now.iter().zip(&last).zip(&quotes) {
+            let value = claim.output[0].value.to_sat();
+            assert!(value <= before.output[0].value.to_sat(), "{left} left");
+            assert!(value >= quote.least_amount, "{value} of {quote:?}");
+        }
+        seen.push(
+            now.iter()
+                .map(|c| c.output[0].value.to_sat())
+                .collect::<Vec<_>>(),
+        );
+        last = now;
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+    for i in [1, 2] {
+        let value = last[i].output[0].value.to_sat();
+        assert!(value < quotes[i].amount, "{i}: {seen:?}");
+    }
+    assert_ne!(first[1], last[1]);
+
+    let mut confirmed = last.clone();
+    confirmed[1] = first[1].clone();
+    eco.net.confirm(A, confirmed.clone());
+    let done = follow_together(&eco, &payouts, 2);
+    for (i, result) in done {
+        let done = result.unwrap();
+        let value = confirmed[i].output[0].value.to_sat();
+        assert_eq!(done.state, PayoutState::Done, "{i}");
+        assert_eq!(done.claim, Some(confirmed[i].compute_txid()), "{i}");
+        let settlement = done.settlement.expect("a settlement");
+        assert_eq!(settlement.txid, confirmed[i].compute_txid(), "{i}");
+        assert_eq!(settlement.amount, value, "{i}");
+        assert!(settlement.amount >= quotes[i].least_amount, "{i}");
+    }
+    assert_eq!(confirmed[1].output[0].value.to_sat(), quotes[1].amount);
+    assert!(eco.client.payout_claims().unwrap().is_empty());
 }
 
 #[tokio::test]
