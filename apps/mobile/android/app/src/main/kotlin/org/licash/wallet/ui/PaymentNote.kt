@@ -28,6 +28,10 @@ internal const val MAX_NOTE_BYTES = 200
 internal fun noteOf(typed: String): String? =
     typed.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null }
 
+/** The note a payment sends: none typed if its code has a `reference`, which the core sends as the note. */
+internal fun noteSent(reference: String?, typed: String): String? =
+    if (reference != null) null else noteOf(typed)
+
 /** `typed`, cut to what a note holds: whole characters, [MAX_NOTE_BYTES] in UTF-8 at most. */
 internal fun fitNote(typed: String): String {
     var bytes = 0
@@ -70,6 +74,7 @@ internal fun NoteFields(
     codes: List<ExtraCode> = emptyList(),
     shareAs: UInt = 0u,
     onShareAs: (UInt) -> Unit = {},
+    reference: String? = null,
 ) {
     var picking by remember { mutableStateOf(false) }
     if (picking) {
@@ -87,18 +92,22 @@ internal fun NoteFields(
         }
     }
     Column(Modifier.fillMaxWidth()) {
-        OutlinedTextField(
-            value = note,
-            onValueChange = { onNote(fitNote(it)) },
-            modifier = Modifier.fillMaxWidth().testTag("note-field"),
-            singleLine = true,
-            label = { Text("Note (optional)") },
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Sentences,
-                imeAction = ImeAction.Done,
-            ),
-            shape = RoundedCornerShape(14.dp),
-        )
+        if (reference != null) {
+            Line("Reference", reference, tag = "reference")
+        } else {
+            OutlinedTextField(
+                value = note,
+                onValueChange = { onNote(fitNote(it)) },
+                modifier = Modifier.fillMaxWidth().testTag("note-field"),
+                singleLine = true,
+                label = { Text("Note (optional)") },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                shape = RoundedCornerShape(14.dp),
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             "Only they can read it.",

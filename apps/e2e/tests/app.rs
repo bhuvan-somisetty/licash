@@ -436,6 +436,49 @@ async fn separate_code(phone: &Phone, bob: &licash_e2e::Wallet) -> anyhow::Resul
     Ok(())
 }
 
+/// A code with a reference and a memo: both shown, the reference in place
+/// of the note field, and sent as the note's text.
+async fn referenced(
+    phone: &Phone,
+    bob: &licash_e2e::Wallet,
+    bobs: &PaymentCode,
+) -> anyhow::Result<()> {
+    let before = phone.balance().await?;
+    let mut code = bobs.clone();
+    code.reference = Some("order-7".into());
+    code.memo = Some("Two coffees".into());
+    phone.link(&code.to_string()).await?;
+    phone.tagged("memo", "Two coffees", 30).await?;
+    phone.tagged("reference", "order-7", 10).await?;
+    ensure!(
+        !phone.has("note-field").await?,
+        "a note field beside the reference"
+    );
+    until("the amount to type in", 10, || async {
+        let views = phone.views().await?;
+        Ok(views
+            .iter()
+            .any(|v| v.id == "amount" && v.focused)
+            .then_some(()))
+    })
+    .await?;
+    phone.type_text("1500").await?;
+    phone.tap_id("confirm").await?;
+    phone.tagged("result", "Sent", 60).await?;
+    phone.tap_id("done").await?;
+    ensure!(
+        collected(bob, 60).await? == Msat::sats(1_500),
+        "Bob got other than 1500"
+    );
+    let notes = bob.payment_notes()?;
+    ensure!(
+        notes.values().any(|n| n.text.as_deref() == Some("order-7")),
+        "Bob read no reference: {notes:?}"
+    );
+    changed(phone, before, 30).await?;
+    Ok(())
+}
+
 async fn contact(phone: &Phone, bob: &licash_e2e::Wallet) -> anyhow::Result<()> {
     let before = phone.balance().await?;
     phone.tap_id("send").await?;
@@ -914,6 +957,7 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.back_to("receive").await?;
     contact(phone, &bob).await?;
     separate_code(phone, &bob).await?;
+    referenced(phone, &bob, &bobs).await?;
     mark(since, "funded, refusing, paying and paid at its hub");
 
     lightning(eco, phone).await?;

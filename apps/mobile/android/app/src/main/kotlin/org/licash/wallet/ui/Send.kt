@@ -105,11 +105,13 @@ import org.licash.wallet.sharePaymentText
 /** Amounts in msat, as notes count, but those of payouts on Bitcoin, in sat. */
 private sealed interface Step {
     data object Looking : Step
-    /** A code to pay in notes. */
+    /** A code to pay in notes, with the `reference` and `memo` it carries, if any. */
     data class Paying(
         val code: String,
         val asked: ULong?,
         val visit: Boolean = false,
+        val reference: String? = null,
+        val memo: String? = null,
     ) : Step
     data object Planning : Step
     /** Swapping through `provider`, named `through`, if chosen. */
@@ -121,7 +123,7 @@ private sealed interface Step {
         val through: String? = null,
         val all: Boolean = false,
     ) : Step
-    data class Visit(val code: String, val asked: ULong?) : Step
+    data class Visit(val code: String, val asked: ULong?, val reference: String? = null, val memo: String? = null) : Step
     data class Invoice(val text: String, val quote: InvoiceQuote, val address: String? = null) : Step
     /** A Lightning Address or LNURL, what it takes known: how much, to choose. */
     data class Lnurl(val pay: LnurlPay) : Step
@@ -403,10 +405,10 @@ fun Send(
                             else -> Step.Failed("This is not a bearer note.", "Not a bearer note")
                         }
                         scanned is Scanned.Code -> when {
-                            scanned.notes -> Step.Paying(text, scanned.amountMsat)
+                            scanned.notes -> Step.Paying(text, scanned.amountMsat, reference = scanned.reference, memo = scanned.memo)
                             else -> Step.Failed("This address names no hub you use, and no onchain address to pay.", "Can't pay this")
                         }
-                        scanned is Scanned.Visit -> Step.Visit(text, scanned.amountMsat)
+                        scanned is Scanned.Visit -> Step.Visit(text, scanned.amountMsat, scanned.reference, scanned.memo)
                         scanned is Scanned.Bitcoin -> when (val asked = scanned.amount) {
                             null -> Step.Address(scanned.address)
                             else -> quoting(scanned.address, asked)
@@ -437,24 +439,25 @@ fun Send(
         return if (raised == null) Step.Failed(explain(e)) else Step.Approve(raised, again)
     }
 
-    suspend fun paying(code: String, amount: ULong?): Step =
-        engine.pay(code, amount, noteOf(note), shareAs.takeIf { shareCode }).fold(
+    suspend fun paying(code: String, amount: ULong?, reference: String? = null, memo: String? = null): Step =
+        engine.pay(code, amount, noteSent(reference, note), shareAs.takeIf { shareCode }).fold(
             { Step.Sent(it.amountMsat, it.handover, code, it.kept) },
             { e ->
                 when (e) {
                     is LicashException.Pending -> Step.Later()
-                    is LicashException.NoteUnkept -> Step.NoNote(code, amount, e.hub)
-                    else -> unpaid(e, { step = Step.Paying(code, amount) }) {
+                    is LicashException.NoteUnkept ->
+                        if (reference == null) Step.NoNote(code, amount, e.hub) else Step.Failed(explain(e))
+                    else -> unpaid(e, { step = Step.Paying(code, amount, reference = reference, memo = memo) }) {
                         step = Step.Busy(PAYING)
-                        scope.launch(stages.begin()) { step = paying(code, amount) }
+                        scope.launch(stages.begin()) { step = paying(code, amount, reference, memo) }
                     }
                 }
             },
         )
 
-    fun pay(code: String, amount: ULong?) {
+    fun pay(code: String, amount: ULong?, reference: String? = null, memo: String? = null) {
         step = Step.Busy(PAYING)
-        scope.launch(stages.begin()) { step = paying(code, amount) }
+        scope.launch(stages.begin()) { step = paying(code, amount, reference, memo) }
     }
 
     // Quoted first: paid at once at a hub trusted holding enough for no
@@ -467,7 +470,7 @@ fun Send(
                 { quote ->
                     if (quote.trusted && quote.swapFrom == null && shown != null && quote.feeMsat <= shown) {
                         step = Step.Busy(PAYING)
-                        paying(s.code, amount)
+                        paying(s.code, amount, quote.reference, quote.memo)
                     } else {
                         Step.Review(s.code, amount, quote)
                     }
@@ -653,7 +656,7 @@ fun Send(
                                 }
                             }
                             is Step.Paying -> Paying(engine, ui, s, {
-                                NoteFields(note, { note = it }, shareCode, { shareCode = it }, codes, shareAs, { shareAs = it })
+                                NoteFields(note, { note = it }, shareCode, { shareCode = it }, codes, shareAs, { shareAs = it }, s.reference)
                             }, { planAll(s) }) { amount, shown -> plan(s, amount, shown) }
                             is Step.Busy -> Middle("${s.doing}…")
                             Step.Planning -> Middle("Getting the price…")
@@ -662,7 +665,7 @@ fun Send(
                                 payee(engine, s.code),
                                 s.through.takeIf { ui.developer },
                                 if (s.all) allScope(s.quote, known(engine, ui.balance, s), ui.hubs.size > 1) else null,
-                                { pay(s.code, s.amount) },
+                                { pay(s.code, s.amount, s.quote.reference, s.quote.memo) },
                             ) {
                                 // A swap first: any provider that could, to choose.
                                 if (ui.developer && s.quote.swapFrom != null) {
@@ -697,7 +700,7 @@ fun Send(
                                 "Their hub is not one of yours.",
                                 "Pay there",
                                 {
-                                    val paying = Step.Paying(s.code, s.asked, visit = true)
+                                    val paying = Step.Paying(s.code, s.asked, visit = true, reference = s.reference, memo = s.memo)
                                     if (s.asked != null) plan(paying, null, null) else step = paying
                                 },
                                 back,
@@ -1041,10 +1044,13 @@ private fun Paying(
         } else {
             Text(figureFraction(msat(s.asked)), modifier = Modifier.testTag("paying"), style = Heading)
         }
-        if (!s.visit) {
+        if (s.visit) {
+            s.memo?.let { Facts(listOf(Fact("For", it, "memo"))) }
+        } else {
             Facts(
-                listOf(
+                listOfNotNull(
                     Fact("To", payee(engine, s.code), "to"),
+                    s.memo?.let { Fact("For", it, "memo") },
                     Fact(
                         "Fee",
                         fee?.let { if (it == 0uL) "None" else if (exact != null) msat(it) else "Up to ${msat(it)}" } ?: "",
@@ -1089,7 +1095,11 @@ private fun Review(quote: PayQuote, to: String, through: String?, all: AllScope?
     val swap = quote.swapFrom
     Confirm(
         quote.amountMsat,
-        listOf(Fact("To", to, "to")) +
+        listOfNotNull(
+            Fact("To", to, "to"),
+            quote.memo?.let { Fact("For", it, "memo") },
+            quote.reference?.let { Fact("Reference", it, "reference") },
+        ) +
             costs(quote.amountMsat, quote.feeMsat, if (swap == null) "Instantly" else "Shortly") + listOfNotNull(
             swap?.let { Fact("Moved first", "${msat(quote.swappedMsat)} from ${name(it)}", "moves") },
             through?.let { Fact("Through", it, "through") },

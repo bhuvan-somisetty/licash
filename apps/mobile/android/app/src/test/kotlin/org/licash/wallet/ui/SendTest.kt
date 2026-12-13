@@ -46,6 +46,30 @@ class SendTest {
     private fun held(hub: String, available: ULong) = Holding(hub, available, 0uL)
 
     @Test
+    fun a_code_with_a_reference_sends_no_typed_note() {
+        assertNull(noteSent("order-7", ""))
+        assertNull(noteSent("order-7", "  two coffees "))
+        assertNull(noteSent("order-7", "order-7"))
+    }
+
+    @Test
+    fun a_code_without_a_reference_sends_the_typed_note_as_before() {
+        assertEquals("two coffees", noteSent(null, "  two \n coffees "))
+        assertNull(noteSent(null, " \t"))
+    }
+
+    @Test
+    fun a_quote_carries_the_codes_reference_and_memo_to_show() {
+        val plain = payQuote()
+        assertNull(plain.reference)
+        assertNull(plain.memo)
+        val named = plain.copy(reference = "order-7", memo = "Two coffees")
+        assertEquals("order-7", named.reference)
+        assertEquals("Two coffees", named.memo)
+        assertNull(noteSent(named.reference, "any note"))
+    }
+
+    @Test
     fun send_all_says_what_stays_at_its_hub_from_what_was_read_there() {
         val all = allScope(payQuote(), listOf(held("https://b.example", 7_000uL), held("https://a.example/", 100_000uL)), others = true)
         assertEquals(9_000uL, all.left)
