@@ -59,12 +59,7 @@ pub async fn pay(
     // One costing more than the limit was asked about already.
     let (first, costs) = (&quotes[0], quotes[0].costs());
     if costs <= max_fee {
-        let what = format!(
-            "Paying {} sat to {to} through {} from {from} costs {} in fees",
-            say::grouped(amount),
-            first.provider,
-            say::fee_of(costs, Msat::sats(amount))
-        );
+        let what = paying(first, &first.provider, (from, to));
         crate::pay::go_ahead(&what, costs, max_fee, ask, json)?;
     }
     let made = || -> anyhow::Result<Vec<Payout>> { Ok(wallet.payouts()?) };
@@ -215,12 +210,7 @@ async fn quotes(
                     bail!("no provider announced pays {amount} sat out from {from}{why}");
                 };
                 let costs = found.quote.costs();
-                let what = format!(
-                    "Paying {} sat to {to} through {} from {from} costs {} in fees",
-                    say::grouped(amount),
-                    found.url,
-                    say::fee_of(costs, Msat::sats(amount))
-                );
+                let what = paying(&found.quote, &found.url, (from, to));
                 crate::pay::go_ahead(&what, costs, max_fee, false, json)?;
                 let quote = wallet.payout_quote(&found.url, from, to, amount, costs, rate);
                 return Ok(vec![quote.await?]);
@@ -230,6 +220,32 @@ async fn quotes(
             found.into_iter().map(|p| p.quote).collect()
         }
     })
+}
+
+/// What paying `quote` out to `to` through `provider` from `from` costs, as
+/// asked before going ahead: and the least `to` gets should fees spike
+/// before its claim is in a block, if less than the amount.
+fn paying(quote: &PayoutQuote, provider: &str, (from, to): (&str, &str)) -> String {
+    let amount = quote.amount;
+    let costs = say::fee_of(quote.costs(), Msat::sats(amount));
+    let mut what = format!(
+        "Paying {} sat to {to} through {provider} from {from} costs {costs} in fees",
+        say::grouped(amount),
+    );
+    what += &spike(amount, quote.least_amount, to);
+    what
+}
+
+/// What `to` gets at least, paid `amount` out, should fees spike before
+/// its claim confirms: nothing said if no less.
+fn spike(amount: u64, least: u64, to: &str) -> String {
+    match least < amount {
+        true => format!(
+            " (should fees spike before its claim confirms, {to} gets {} sat at least)",
+            say::grouped(least)
+        ),
+        false => String::new(),
+    }
 }
 
 /// The least `provider` pays out to `to`, the wallet's own, from notes at
@@ -553,6 +569,15 @@ fn payout_line(payout: &Payout) -> String {
 mod tests {
     use super::*;
     use licash_wallet::Balance;
+
+    #[test]
+    fn a_payout_says_the_least_its_address_gets_in_a_fee_spike() {
+        assert_eq!(
+            spike(20_000, 1_500, "bc1q"),
+            " (should fees spike before its claim confirms, bc1q gets 1,500 sat at least)"
+        );
+        assert_eq!(spike(20_000, 20_000, "bc1q"), "");
+    }
 
     #[test]
     fn payout_history_preserves_the_quote_and_reports_the_confirmed_payment() {

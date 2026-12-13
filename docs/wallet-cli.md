@@ -540,7 +540,9 @@ or preimage (the claim by the script otherwise). A claim still in no block fewer
 than 12 blocks before the provider may take its coin back is made again at
 twice its fee, by the script, doubling every 3 blocks (16 times at most), the
 address paid that much less: the preimage is out by then, and the provider's
-refund would lose the whole amount.
+refund would lose the whole amount. Asking before it pays, the wallet names
+the least the address gets should that happen, when less than the amount
+(dust at the least).
 
 Payout history shows what the confirmed claim paid and reports a reduction
 from the quote when more went to miners. With `--json`, `amount` and
