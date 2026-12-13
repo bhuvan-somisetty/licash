@@ -46,6 +46,8 @@ impl Transport for Offline {
 pub(crate) struct Opened {
     pub seed: [u8; 32],
     pub holder: Vec<u8>,
+    /// Her holder as it started, short of Funded, in compact form.
+    pub started: Vec<u8>,
     pub hub: Vec<u8>,
     /// The hub as it first awaited her instances.
     pub awaiting_instances: Vec<u8>,
@@ -155,6 +157,7 @@ fn build(id: u32) -> Opened {
         &ctx,
     )
     .unwrap();
+    let started = holder.to_compact_bytes();
     let mut hub = Hub::new(
         quote,
         opening::Bounds {
@@ -265,6 +268,7 @@ fn build(id: u32) -> Opened {
     Opened {
         seed,
         holder: holder.to_bytes(),
+        started,
         hub: hub.to_bytes(),
         awaiting_instances: awaiting_instances.expect("the hub awaited her instances"),
     }

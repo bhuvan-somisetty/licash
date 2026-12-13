@@ -144,16 +144,23 @@ fn held<T: Transport>(
     Ok(all)
 }
 
-/// The funded notes of `notes`, a contract's, her wallet does not hold:
-/// what her claim names them by. None of one funding none.
-pub fn unreceived<T: Transport>(
+/// The funded notes of `notes`, those of contract `id`, her wallet does not
+/// hold: what her claim names them by. None of one funding none, nor of one
+/// whose notes `store` keeps as received: a wallet restored from its seed
+/// may lack the rows of notes it received, and those are not claimed again.
+pub(super) fn unreceived<T: Transport>(
     wallet: &Wallet<T>,
+    store: &Store,
+    id: &[u8; 32],
     keyset: &Keyset,
     notes: Option<&FundedNotes>,
 ) -> Result<Vec<FundedNote>> {
     let Some(notes) = notes else {
         return Ok(vec![]);
     };
+    if store.funded_of(id)?.is_some_and(|(_, at)| at.is_some()) {
+        return Ok(vec![]);
+    }
     let held = wallet.funded_held(&notes.ephemeral, &notes.outputs)?;
     let all = wallet.funded_notes(keyset, &notes.ephemeral, &notes.outputs)?;
     Ok(all

@@ -10,6 +10,7 @@
 //! alike: [`claims`].
 
 pub mod activation;
+pub mod backup;
 mod chain;
 pub mod claims;
 mod driver;

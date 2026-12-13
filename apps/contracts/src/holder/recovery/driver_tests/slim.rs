@@ -154,6 +154,112 @@ async fn ready_to_file() -> World {
     w
 }
 
+impl World {
+    /// Her contract's row as funded, as a backup record needs it.
+    fn funded_row(&self) {
+        let o = self.holder.signed().unwrap();
+        let holder = &crate::testing::opened_slim().holder;
+        let funding = Some(o.funding.compute_txid());
+        (self.store)
+            .save(
+                &self.id,
+                licash_contract::opening::Phase::Funded,
+                funding,
+                holder,
+            )
+            .unwrap();
+    }
+
+    fn records(&self) -> Vec<crate::holder::backup::ContractRecord> {
+        crate::holder::backup::backup_records(&self.wallet, 0).unwrap()
+    }
+}
+
+/// A recovery past giving up, restored from its contract's backup records
+/// into a wallet of the same seed, files the claim it was going to file.
+#[tokio::test]
+async fn a_recovery_restored_from_its_record_files_the_same_claim() {
+    use crate::holder::backup::{import_records, Import};
+    let w = ready_to_file().await;
+    w.funded_row();
+    w.edit(|_| {});
+    let row = w.store.recovery(&w.id).unwrap().unwrap();
+    assert!(row.irrevocable);
+    let records = w.records();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|r| r.urgent));
+    eprintln!(
+        "recovery state {} bytes, its record's body {}",
+        row.state.len(),
+        records[1].body.len()
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("wallet.sqlite");
+    let wallet =
+        Wallet::create(&file, &[7; 32], ChainProfile::Core30DefaultRegtest, Offline).unwrap();
+    let reversed: Vec<_> = records.iter().rev().cloned().collect();
+    assert_eq!(
+        import_records(&wallet, &reversed).unwrap(),
+        vec![Import::RecoveryImported(w.id), Import::Imported(w.id)]
+    );
+    let store = Store::open(&file).unwrap();
+    let restored = store.recovery(&w.id).unwrap().unwrap();
+    assert_eq!(restored.state, State::decode(&row).unwrap().encode());
+    assert_eq!(store.request_guard(&w.id).unwrap(), None);
+    let run = Run::load(&wallet, &w.chain, &store, &file, &w.id, rate())
+        .await
+        .unwrap();
+    let state = State::decode(&restored).unwrap();
+    let was = w
+        .run(&w.file())
+        .await
+        .requested(&State::decode(&row).unwrap())
+        .unwrap();
+    let now = run.requested(&state).unwrap();
+    assert_eq!(was.claim_digest, now.claim_digest);
+    assert_eq!(was.amount, now.amount);
+}
+
+/// Her recovery watching her request go by, block after block, leaves the
+/// records of her contract as they were: they are written at once, paid for
+/// at every hub, each time they change. Her timeout's step changes them.
+#[tokio::test]
+async fn a_recovery_that_only_watches_changes_no_record_until_it_steps() {
+    let w = World::slim();
+    w.funded_row();
+    let o = w.holder.signed().unwrap();
+    w.start(
+        Stage::Requested,
+        &State {
+            amount: 4096,
+            r: Some(w.r()),
+            r_height: Some(0),
+            p: Some(w.p()),
+            p_height: Some(0),
+            from: Some(0),
+            ..State::default()
+        },
+    );
+    let delay = blocks(presign(&o.set, "request_timeout").unwrap().tx.input[0].sequence).unwrap();
+    assert!(delay > 12, "{delay}");
+    w.chain.to(5);
+    assert_eq!(w.advance().await[0].stage, Stage::Requested);
+    let (first, scanned) = (w.records(), w.state().from);
+    assert_eq!(first.len(), 2);
+    for tip in [8, 9, 12] {
+        w.chain.to(tip);
+        assert_eq!(w.advance().await[0].stage, Stage::Requested);
+        assert_ne!(w.state().from, scanned, "the cursor moved at {tip}");
+        assert_eq!(w.records(), first, "at {tip}");
+    }
+    w.chain.to(delay - 1);
+    assert_eq!(w.advance().await[0].stage, Stage::TimingOut);
+    let stepped = w.records();
+    assert_ne!(stepped[1], first[1]);
+    assert_eq!(stepped[0].body, first[0].body);
+}
+
 #[tokio::test]
 async fn a_pending_request_stops_a_new_filing_even_after_eviction() {
     let w = ready_to_file().await;

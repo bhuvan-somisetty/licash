@@ -186,7 +186,13 @@ async fn close_once<T: Transport, C: Chain>(
     // a fold would give them up.
     if contract.funded > 0 && !contract.funded_received {
         let base = holder.base().context("its terms are not signed")?;
-        let owed = super::funded::unreceived(wallet, &base.parts().keyset, holder.funded_notes())?;
+        let owed = super::funded::unreceived(
+            wallet,
+            &store,
+            id,
+            &base.parts().keyset,
+            holder.funded_notes(),
+        )?;
         ensure!(
             owed.is_empty(),
             "the notes she funded it with are not received yet: closed early, they would be lost"

@@ -819,6 +819,42 @@ pub(super) fn validate_backup(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// Whether `row` is a recovery this build carries on, as a backup record
+/// holds it.
+pub(super) fn check_row(row: &RecoveryRow) -> Result<()> {
+    State::decode(row).map(drop)
+}
+
+/// `row`, a recovery past giving up, as a backup record keeps it: of what a
+/// step saves while it only watches, nothing. A record is written at once
+/// each time its bytes change, so the state is kept as it stands but for what
+/// advances without a decision, which the restored wallet recomputes:
+/// - `from`, the cursor of her scans of the chain, which every step moves
+///   up. Unset, each scan starts from the height of the transaction it
+///   follows (F's, her request's, her payout's), where it would have been
+///   found.
+/// - `next_at` of an assertion not yet checked (the hub's π2 and π3 shown
+///   or not), set to the next block at each step; unset, it is looked at
+///   again at once, as it is at the next block.
+///
+/// Every other `next_at` is a block count from a transaction's height and
+/// stays. What else changes (her publication made again to pay more, a
+/// response, her payout, her contest) is a step of the recovery itself. Her
+/// error, her last update and the tips she saw are not in the state.
+pub(super) fn exported(row: &RecoveryRow) -> Result<RecoveryRow> {
+    let stage = Stage::parse(&row.stage)?;
+    let mut state = State::decode(row)?;
+    state.from = None;
+    if stage == Stage::Asserted && state.verified.is_none() {
+        state.next_at = None;
+    }
+    Ok(RecoveryRow {
+        state: state.encode(),
+        error: None,
+        ..row.clone()
+    })
+}
+
 /// Before installing a restored wallet, hold new requests for its contracts
 /// until the owner checks that no other copy started their recovery.
 pub fn guard_restored(c: &rusqlite::Connection) -> Result<()> {
@@ -1662,7 +1698,13 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         }
         let parts = self.o.base.parts();
         let keyset = *parts.keyset.id();
-        let funded = super::funded::unreceived(self.wallet, &parts.keyset, self.o.funded.as_ref())?;
+        let funded = super::funded::unreceived(
+            self.wallet,
+            self.store,
+            &self.id,
+            &parts.keyset,
+            self.o.funded.as_ref(),
+        )?;
         let mut notes = self.wallet.claimed_notes(&self.id, &keyset)?;
         let mut locks = self.wallet.claimed_locks(&self.id, &keyset)?;
         if notes.is_empty() && locks.is_empty() {

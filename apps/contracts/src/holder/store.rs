@@ -308,6 +308,19 @@ pub(super) struct New<'a> {
     pub state: &'a [u8],
 }
 
+/// A contract restored from a backup record, as [`Store::restore`] keeps it.
+pub(super) struct Restoring<'a> {
+    /// Its row as it was opened, its `state` the holder's whole snapshot.
+    pub new: &'a New<'a>,
+    pub fees: &'a Fees,
+    pub funding: Txid,
+    pub created_at: i64,
+    /// What she funded of it and when her wallet received the notes.
+    pub funded: Option<(u64, Option<i64>)>,
+    /// Its last fold's txid.
+    pub fold: Option<Txid>,
+}
+
 /// The component of her openings paid for with notes ([`super::paid`]),
 /// and its version: made with the first. A file without it holds none.
 const PAID_COMPONENT: &str = "contract_paid";
@@ -477,6 +490,81 @@ impl Store {
         Ok(())
     }
 
+    /// A funded contract of a backup record, if none of that id is kept:
+    /// false if one is, which stays as it is. Its fate open, to be found
+    /// again from the chain. In the same write, the request hold of a
+    /// restored copy: lifted by [`Store::restore_recovery`] alone.
+    pub fn restore(&self, r: &Restoring<'_>) -> Result<bool> {
+        let id = &r.new.id;
+        let t = rusqlite::Transaction::new_unchecked(&self.c, TransactionBehavior::Immediate)?;
+        let held: Option<i64> = t
+            .query_row("SELECT 1 FROM contracts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if held.is_some() {
+            return Ok(false);
+        }
+        insert(&t, r.new, r.fees)?;
+        t.execute(
+            "UPDATE contracts SET phase = ?2, funding = ?3, irrevocable = 1, fate = 'open',
+                                  created_at = ?4
+             WHERE id = ?1",
+            params![id, Phase::Funded as u8, serialize(&r.funding), r.created_at],
+        )?;
+        if let Some((amount, received_at)) = r.funded {
+            t.execute(
+                "INSERT INTO contract_funded (id, amount, received_at) VALUES (?1, ?2, ?3)",
+                params![id, i64::try_from(amount)?, received_at],
+            )?;
+        }
+        if let Some(txid) = &r.fold {
+            t.execute(
+                "INSERT INTO contract_folds (id, txid, created_at) VALUES (?1, ?2, ?3)",
+                params![id, serialize(txid), crate::now()],
+            )?;
+        }
+        licash_store::component_in(&t, REQUEST_GUARDS, 1, GUARD_SCHEMA)?;
+        t.execute("INSERT INTO contract_request_guards (id) VALUES (?1)", [id])?;
+        t.commit()?;
+        Ok(true)
+    }
+
+    /// The recovery `row` of a backup record, past giving up, kept for its
+    /// contract if the contract is kept and has no recovery: its request
+    /// pinned, the restored copy's hold is lifted in the same write (never
+    /// a request seen). False if it has one. Refused for no contract.
+    pub fn restore_recovery(&self, row: &RecoveryRow) -> Result<bool> {
+        let t = rusqlite::Transaction::new_unchecked(&self.c, TransactionBehavior::Immediate)?;
+        let known: Option<i64> = t
+            .query_row("SELECT 1 FROM contracts WHERE id = ?1", [row.id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        ensure!(known.is_some(), "no contract {}", crate::hex_id(&row.id));
+        let kept = t.execute(
+            "INSERT OR IGNORE INTO contract_recoveries (id, format, stage, irrevocable, state,
+                                                        created_at, updated_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)",
+            params![
+                row.id,
+                row.format,
+                row.stage,
+                row.state,
+                row.created_at,
+                crate::now()
+            ],
+        )?;
+        if kept == 1 && licash_store::component_version(&t, REQUEST_GUARDS)?.is_some() {
+            t.execute(
+                "DELETE FROM contract_request_guards WHERE id = ?1 AND word IS NULL",
+                [row.id],
+            )?;
+        }
+        t.commit()?;
+        Ok(kept == 1)
+    }
+
     /// The contracts whose funded notes her wallet has not received yet.
     pub fn funded_unreceived(&self) -> Result<Vec<[u8; 32]>> {
         let mut stmt = self
@@ -484,6 +572,20 @@ impl Store {
             .prepare("SELECT id FROM contract_funded WHERE received_at IS NULL")?;
         let ids = stmt.query_map([], |r| r.get(0))?;
         Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// What she funded of contract `id` in sat and when her wallet received
+    /// its notes, if she funded some.
+    pub fn funded_of(&self, id: &[u8; 32]) -> Result<Option<(u64, Option<i64>)>> {
+        let row: Option<(i64, Option<i64>)> = self
+            .c
+            .query_row(
+                "SELECT amount, received_at FROM contract_funded WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(amount, at)| (amount as u64, at)))
     }
 
     /// The funded notes of contract `id`, all received by her wallet.
