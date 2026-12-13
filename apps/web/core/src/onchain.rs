@@ -874,7 +874,7 @@ mod tests {
             json!({
                 "id": id, "kind": "onchain", "state": "done",
                 "amount_msat": 50_000_000, "fee_msat": 0, "detail": "block 14",
-                "at": 1_700_000_000, "memo": null, "from": null, "code": null,
+                "at": 1_700_000_000, "memo": null, "from": null, "to": null, "code": null,
             })
         );
         let shown = details(&wallet, Kind::Onchain, id.clone(), 18).unwrap();

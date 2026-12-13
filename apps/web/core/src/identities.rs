@@ -157,7 +157,7 @@ mod tests {
             serde_json::json!({
                 "id": "p1", "kind": "received", "state": "pending",
                 "amount_msat": 7_000, "fee_msat": 0, "detail": "https://hub.test",
-                "at": 50, "memo": null, "from": null, "code": "Shop sales",
+                "at": 50, "memo": null, "from": null, "to": null, "code": "Shop sales",
             })
         );
     }
