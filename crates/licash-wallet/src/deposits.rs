@@ -18,7 +18,7 @@ use bitcoin::{
     Amount, FeeRate, OutPoint, ScriptBuf, Transaction, Txid, Weight,
 };
 use licash_api::{Depositing, Hex};
-use licash_onchain::{cosign, deposit::Htlc};
+use licash_onchain::{cosign, deadline, deposit::Htlc};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension, Row};
 
@@ -451,6 +451,31 @@ impl<T: Transport> Wallet<T> {
         rate: impl Fn(Weight) -> FeeRate,
     ) -> Result<Transaction, Error> {
         let hash = hash_id(hash)?;
+        let (htlc, secret, timeout) = self.refund_htlc(&hash)?;
+        let sized = htlc
+            .refund_tx(funding, value, to.clone(), FeeRate::BROADCAST_MIN, &secret)
+            .map_err(invalid)?;
+        let tx = htlc
+            .refund_tx(funding, value, to, rate(sized.weight()), &secret)
+            .map_err(invalid)?;
+        self.store.write(|t| {
+            t.execute(
+                "UPDATE deposits SET refund = ?2,
+                     canceled = COALESCE(canceled, 'refunded by its owner')
+                 WHERE hash = ?1",
+                params![hash, bitcoin::consensus::serialize(&tx)],
+            )?;
+            Ok(())
+        })?;
+        let txid = tx.compute_txid();
+        tracing::info!(hash = %hex::encode(hash), %txid, timeout, "deposit refund made");
+        Ok(tx)
+    }
+
+    /// The address of the deposit of `hash`, the key that refunds it and
+    /// its timeout: refused once its notes were received, or if its hub
+    /// named none.
+    fn refund_htlc(&self, hash: &[u8; 32]) -> Result<(Htlc, SecretKey, u32), Error> {
         type Row = ([u8; 32], Option<[u8; 32]>, Option<u32>, bool);
         let row: Option<Row> = self.store.read(|c| {
             Ok(c.query_row(
@@ -475,25 +500,185 @@ impl<T: Transport> Wallet<T> {
             ));
         };
         let secret = SecretKey::from_slice(&refund_key).map_err(invalid)?;
-        let htlc = kept_htlc(&hash, &secret, &claim, timeout)?;
-        let sized = htlc
-            .refund_tx(funding, value, to.clone(), FeeRate::BROADCAST_MIN, &secret)
-            .map_err(invalid)?;
-        let tx = htlc
-            .refund_tx(funding, value, to, rate(sized.weight()), &secret)
-            .map_err(invalid)?;
+        let htlc = kept_htlc(hash, &secret, &claim, timeout)?;
+        Ok((htlc, secret, timeout))
+    }
+
+    /// Make the refund of the deposit of `hash` again, faster: of the coin
+    /// its refund takes, worth `value`, to where it pays, at `rate`, or at
+    /// the least rate that takes its place if more, 1 sat/vB past its own
+    /// at least ([`deadline::remake`]).
+    /// Recorded as its refund, the one it replaces kept, which a block may
+    /// hold yet ([`Wallet::settle_refund`]). `value` must be what that coin
+    /// holds, as the chain shows it: else the refund could never confirm.
+    /// Refused if none was made, or if the coin cannot pay more.
+    pub fn speed_up_refund(
+        &self,
+        hash: &str,
+        value: Amount,
+        rate: FeeRate,
+    ) -> Result<Transaction, Error> {
+        let key = hash_id(hash)?;
+        let (old, tx) = self.refund_remade(&key, value, rate)?;
+        let txid = tx.compute_txid();
+        let raw = bitcoin::consensus::serialize(&old);
         self.store.write(|t| {
+            let stored: Option<Vec<u8>> =
+                t.query_row("SELECT refund FROM deposits WHERE hash = ?1", [key], |r| {
+                    r.get(0)
+                })?;
+            if stored.as_ref() != Some(&raw) {
+                return Err(Error::Invalid("its refund was made again meanwhile".into()));
+            }
+            refund_versions(t, true)?;
             t.execute(
-                "UPDATE deposits SET refund = ?2,
-                     canceled = COALESCE(canceled, 'refunded by its owner')
-                 WHERE hash = ?1",
-                params![hash, bitcoin::consensus::serialize(&tx)],
+                "INSERT OR IGNORE INTO deposit_refunds (txid, hash, tx, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![old.compute_txid().to_byte_array(), key, raw, now()],
+            )?;
+            t.execute(
+                "UPDATE deposits SET refund = ?2 WHERE hash = ?1",
+                params![key, bitcoin::consensus::serialize(&tx)],
             )?;
             Ok(())
         })?;
-        let txid = tx.compute_txid();
-        tracing::info!(hash = %hex::encode(hash), %txid, timeout, "deposit refund made");
+        let replaced = old.compute_txid();
+        tracing::info!(%hash, %replaced, %txid, "deposit refund sped up");
         Ok(tx)
+    }
+
+    /// The fee, in sat, [`Wallet::speed_up_refund`] of the same arguments
+    /// pays, nothing recorded: what its owner is asked before it.
+    pub fn speed_up_refund_fee(
+        &self,
+        hash: &str,
+        value: Amount,
+        rate: FeeRate,
+    ) -> Result<u64, Error> {
+        let (_, tx) = self.refund_remade(&hash_id(hash)?, value, rate)?;
+        let paid: Amount = tx.output.iter().map(|o| o.value).sum();
+        Ok(value.checked_sub(paid).unwrap_or(Amount::ZERO).to_sat())
+    }
+
+    /// The refund of the deposit of `hash` stored, and the one to take its
+    /// place ([`Wallet::speed_up_refund`]).
+    fn refund_remade(
+        &self,
+        hash: &[u8; 32],
+        value: Amount,
+        rate: FeeRate,
+    ) -> Result<(Transaction, Transaction), Error> {
+        let (htlc, secret, _) = self.refund_htlc(hash)?;
+        let old = self.deposit_refund(&hex::encode(hash))?;
+        let old = old.ok_or_else(|| Error::Invalid("no refund was made to speed up".into()))?;
+        let (Some(input), Some(output)) = (old.input.first(), old.output.first()) else {
+            return Err(Error::Invalid("its refund spends or pays nothing".into()));
+        };
+        let (funding, to) = (input.previous_output, output.script_pubkey.clone());
+        let paid: Amount = old.output.iter().map(|o| o.value).sum();
+        let old_fee = value.checked_sub(paid).unwrap_or(Amount::ZERO).to_sat();
+        let past = old_fee
+            .saturating_mul(1_000)
+            .div_ceil(old.weight().to_wu().max(1))
+            + 250;
+        let rate = rate.max(FeeRate::from_sat_per_kwu(past));
+        let build = |rate| htlc.refund_tx(funding, value, to.clone(), rate, &secret);
+        let tx = deadline::remake(Some(&old), value, rate, build).map_err(invalid)?;
+        let tx = tx.ok_or_else(|| Error::Invalid("its refund cannot pay more".into()))?;
+        Ok((old, tx))
+    }
+
+    /// Take as the refund of the deposit of `hash` the one a block holds,
+    /// of those it took the place of ([`Wallet::speed_up_refund`]), while
+    /// its own is in none: its coin, paid to the wallet, found by a scan.
+    /// The refund it takes the place of is kept as one of those, which a
+    /// block may yet hold instead, after a reorganization. Its txid, if
+    /// one is taken.
+    pub fn settle_refund(&self, hash: &str) -> Result<Option<Txid>, Error> {
+        let key = hash_id(hash)?;
+        self.store.write(|t| {
+            if !refund_versions(t, false)? {
+                return Ok(None);
+            }
+            let found = |txid: &[u8; 32]| -> Result<bool, Error> {
+                Ok(t.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM silent_coins WHERE txid = ?1 AND vout = 0)",
+                    [txid],
+                    |r| r.get(0),
+                )?)
+            };
+            let current: Option<Vec<u8>> =
+                t.query_row("SELECT refund FROM deposits WHERE hash = ?1", [key], |r| {
+                    r.get(0)
+                })?;
+            let Some(current) = current else {
+                return Ok(None);
+            };
+            let tx: Transaction = bitcoin::consensus::deserialize(&current).map_err(invalid)?;
+            let current_txid = tx.compute_txid().to_byte_array();
+            if found(&current_txid)? {
+                return Ok(None);
+            }
+            let earlier: Vec<([u8; 32], Vec<u8>)> = {
+                let mut stmt = t.prepare(
+                    "SELECT txid, tx FROM deposit_refunds WHERE hash = ?1
+                     ORDER BY created_at DESC, rowid DESC",
+                )?;
+                let rows = stmt.query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                rows.collect::<Result<_, _>>()?
+            };
+            for (txid, raw) in earlier {
+                if !found(&txid)? {
+                    continue;
+                }
+                t.execute(
+                    "INSERT OR IGNORE INTO deposit_refunds (txid, hash, tx, created_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![current_txid, key, current, now()],
+                )?;
+                t.execute("DELETE FROM deposit_refunds WHERE txid = ?1", [txid])?;
+                t.execute(
+                    "UPDATE deposits SET refund = ?2 WHERE hash = ?1",
+                    params![key, raw],
+                )?;
+                let txid = Txid::from_byte_array(txid);
+                tracing::info!(%hash, %txid, "an earlier deposit refund was mined");
+                return Ok(Some(txid));
+            }
+            Ok(None)
+        })
+    }
+}
+
+/// The component of the refunds of deposits made again faster
+/// ([`Wallet::speed_up_refund`]): those they took the place of, any of
+/// which a block may hold. None before any was: then the refund made is
+/// the only one known.
+const REFUNDS: &str = "deposit_refunds";
+const REFUNDS_SCHEMA: &str = "
+CREATE TABLE deposit_refunds (
+    txid BLOB PRIMARY KEY CHECK (length(txid) = 32),
+    hash BLOB NOT NULL,
+    tx BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;";
+
+/// Whether the wallet's file holds [`REFUNDS`], made if `create` and
+/// absent: not if of a version this build does not read.
+fn refund_versions(c: &rusqlite::Connection, create: bool) -> Result<bool, Error> {
+    let version =
+        licash_store::component_version(c, REFUNDS).map_err(|e| Error::Setup(e.to_string()))?;
+    match version {
+        Some(1) => Ok(c.table_exists(None, REFUNDS)?),
+        None if create && !c.table_exists(None, REFUNDS)? => {
+            licash_store::component_in(c, REFUNDS, 1, REFUNDS_SCHEMA)
+                .map_err(|e| Error::Setup(e.to_string()))?;
+            Ok(true)
+        }
+        Some(_) if create => Err(Error::Setup(format!(
+            "{REFUNDS} of a version this build does not read"
+        ))),
+        _ => Ok(false),
     }
 }
 

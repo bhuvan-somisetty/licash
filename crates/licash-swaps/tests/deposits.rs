@@ -1160,6 +1160,79 @@ async fn a_deposit_never_paid_through_a_provider_is_canceled_and_a_late_payment_
         wallet.deposit_of(&deposit.hash).unwrap().state,
         licash_wallet::DepositState::Refunded(_)
     ));
+
+    // Its owner speeds it up: at the fee quoted, of the same coin to the
+    // same address, recorded in its place.
+    let value = Amount::from_sat(terms.pays);
+    let at = |vb: u32| FeeRate::from_sat_per_vb_u32(vb);
+    let paid = |tx: &bitcoin::Transaction| tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
+    let quoted = wallet
+        .speed_up_refund_fee(&deposit.hash, value, at(5))
+        .unwrap();
+    let faster = wallet.speed_up_refund(&deposit.hash, value, at(5)).unwrap();
+    assert_eq!(terms.pays - paid(&faster), quoted);
+    assert_eq!(quoted, at(5).fee_wu(faster.weight()).unwrap().to_sat());
+    assert_eq!(
+        faster.input[0].previous_output,
+        refund.input[0].previous_output
+    );
+    assert_eq!(
+        faster.output[0].script_pubkey,
+        refund.output[0].script_pubkey
+    );
+    assert_eq!(faster.lock_time, refund.lock_time);
+    assert_eq!(
+        wallet.deposit_refund(&deposit.hash).unwrap(),
+        Some(faster.clone())
+    );
+    assert_eq!(
+        wallet.deposit_of(&deposit.hash).unwrap().state,
+        licash_wallet::DepositState::Refunded(faster.compute_txid())
+    );
+    // At no higher rate: the least that takes its place.
+    let least = wallet.speed_up_refund(&deposit.hash, value, at(1)).unwrap();
+    let least_fee = terms.pays - paid(&least);
+    assert!(
+        least_fee >= quoted + least.vsize() as u64,
+        "{least_fee} {quoted}"
+    );
+    assert!(
+        least_fee <= quoted + least.vsize() as u64 + 1,
+        "{least_fee} {quoted}"
+    );
+    // None found in a block: none settled on but the latest.
+    assert_eq!(wallet.settle_refund(&deposit.hash).unwrap(), None);
+    assert_eq!(wallet.deposit_refund(&deposit.hash).unwrap(), Some(least));
+}
+
+#[tokio::test]
+async fn a_deposit_refund_is_sped_up_only_once_made_and_while_its_coin_can_pay() {
+    let eco = Eco::new(TERMS).await;
+    let wallet = eco.client(0x61).await;
+    let deposit = wallet.deposit_through(PROVIDER, A, 1_000).await.unwrap();
+    let terms = deposit.terms.clone().unwrap();
+    let value = Amount::from_sat(terms.pays);
+    let at = |vb: u32| FeeRate::from_sat_per_vb_u32(vb);
+    // No refund made: nothing to speed up, nothing recorded.
+    let none = wallet.speed_up_refund(&deposit.hash, value, at(5));
+    assert!(
+        matches!(none, Err(licash_wallet::Error::Invalid(_))),
+        "{none:?}"
+    );
+    assert_eq!(wallet.settle_refund(&deposit.hash).unwrap(), None);
+    let to = wallet.fallback_address().unwrap().script_pubkey();
+    let funding = OutPoint::new(bitcoin::Txid::from_byte_array([7; 32]), 0);
+    let refund = wallet
+        .refund_deposit(&deposit.hash, funding, value, to, at(3))
+        .unwrap();
+    // More than the coin can pay, its refund left but dust: refused, the
+    // refund kept.
+    let much = wallet.speed_up_refund(&deposit.hash, value, at(1_000));
+    assert!(
+        matches!(much, Err(licash_wallet::Error::Invalid(_))),
+        "{much:?}"
+    );
+    assert_eq!(wallet.deposit_refund(&deposit.hash).unwrap(), Some(refund));
 }
 
 #[tokio::test]
