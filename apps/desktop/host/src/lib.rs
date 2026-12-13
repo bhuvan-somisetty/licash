@@ -994,7 +994,7 @@ impl Host {
             "move_coin_to_licash" true (coin: String, hub: Option<String>) =>
                 chain().and_then(|c| w.move_coin_to_licash(c, coin, hub));
             "move_coin_fee" false (coin: String, hub: Option<String>) =>
-                w.move_coin_fee(coin, hub);
+                chain().and_then(|c| w.move_coin_fee(c, coin, hub));
             // One coin on Bitcoin sent whole to an address, no hub asked: the
             // coins free to send, what sending one costs, and the send. A
             // send not broadcast answers `sent: false` and goes out again

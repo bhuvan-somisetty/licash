@@ -2179,7 +2179,7 @@ class Engine(context: Context) {
 
     /** What moving `coin` (`txid:vout`) whole into Licash costs, in sat, at `hub` if given: asked of no one to keep. Null where nothing takes it: not to be offered. */
     suspend fun moveCoinFee(coin: String, hub: String? = null): Result<ULong?> =
-        io { local { it.moveCoinFee(coin, hub) } }
+        io { local { it.moveCoinFee(chainSource(), coin, hub) } }
 
     /**
      * Move `coin` (`txid:vout`) on Bitcoin, whole and alone, into Licash now,

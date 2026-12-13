@@ -28,8 +28,9 @@ use crate::{
 /// bounds how long a slice holds the wallet.
 pub const SCAN_BATCH: u32 = 36;
 
-/// The fee rate of a move to notes, in sat/vB: no estimates known, as on
-/// Android.
+/// The least rate a move to notes is paid at, in sat/vB, whatever the
+/// Esplora estimates, as on Android: a payment left unmined past its
+/// deposit's window is canceled, and its coin taken back at a second fee.
 const DEPOSIT_RATE: u64 = 2;
 
 /// The blocks a refund is to confirm within, as the Esplora estimates: a
@@ -452,6 +453,18 @@ async fn deposit_offers<W: Wire>(
     offers
 }
 
+/// The rate to pay a deposit at: what `chain` estimates confirms within
+/// [`licash_mobile::sending::FEE_BLOCKS`], as a send's quote takes it,
+/// [`DEPOSIT_RATE`] at least.
+async fn deposit_rate<W: Wire>(chain: &Esplora<W>) -> Result<FeeRate, Failure> {
+    let estimate = chain
+        .estimate(licash_mobile::sending::FEE_BLOCKS)
+        .await
+        .map_err(|e| Failure::unavailable(format!("The fee rate could not be read: {e}")))?;
+    let least = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
+    Ok(licash_mobile::sending::quoted_rate(estimate)?.max(least))
+}
+
 /// What moving the coin `coin` (`txid:vout`) whole to notes costs, as
 /// [`move_to_licash`] of the same arguments would: the sat that do not
 /// come to the notes, those paying the Bitcoin transaction among them.
@@ -459,6 +472,7 @@ async fn deposit_offers<W: Wire>(
 /// takes the coin there: a move would be refused, so it is not to be offered.
 pub async fn move_fee<W: Wire>(
     wallet: &Wallet<W>,
+    chain: &Esplora<W>,
     providers: &[String],
     now: i64,
     coin: &str,
@@ -466,7 +480,6 @@ pub async fn move_fee<W: Wire>(
 ) -> Result<Option<u64>, Failure> {
     let opening = opening_coins(wallet, now)?;
     let coin = licash_mobile::sending::free_coin(wallet, &opening, coin)?;
-    let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
     let mut hubs = wallet.hubs()?;
     if let Some(only) = hub {
         hubs.retain(|(url, _)| url == only);
@@ -483,6 +496,7 @@ pub async fn move_fee<W: Wire>(
     }
     let notes = match ranked.first() {
         Some((hub, provider, _)) => {
+            let rate = deposit_rate(chain).await?;
             wallet
                 .silent_deposit_quote(provider, hub, coin.outpoint, rate)
                 .await?
@@ -513,14 +527,16 @@ pub async fn move_to_licash<W: Wire>(
         Some(coin) => Some(licash_mobile::sending::free_coin(wallet, &opening, coin)?),
         None => None,
     };
-    let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
     let mut hubs = wallet.hubs()?;
     if let Some(only) = hub {
         hubs.retain(|(url, _)| url == only);
     }
     let offers = deposit_offers(wallet, providers, &hubs).await;
-    let least = match offers.first() {
-        Some((_, _, offer)) => least_deposited_through(&offer.terms, rate),
+    let (least, rate) = match offers.first() {
+        Some((_, _, offer)) => {
+            let rate = deposit_rate(chain).await?;
+            (least_deposited_through(&offer.terms, rate), rate)
+        }
         None => {
             return Err(Failure::invalid(match hub {
                 Some(_) => "Coins can't be moved to that hub now.",

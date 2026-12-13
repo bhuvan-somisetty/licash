@@ -599,7 +599,12 @@ fn a_phone_refuses_what_it_cannot_do_and_retries_an_uncertain_broadcast() {
     assert!(
         invalid(alice.move_to_licash(light.clone())).contains("Coins can't be moved to Licash now")
     );
-    assert_eq!(alice.move_coin_fee("x:0".into(), None).unwrap(), None);
+    assert_eq!(
+        alice
+            .move_coin_fee(light.clone(), "x:0".into(), None)
+            .unwrap(),
+        None
+    );
     assert!(alice.collect().unwrap().is_empty());
 
     // Onion hubs need Tor; hubs down are unavailable.
@@ -3274,9 +3279,13 @@ fn a_phone_moves_the_one_coin_named_to_notes_not_the_largest_and_refuses_what_is
     assert!(net.sent().is_empty(), "{:?}", net.sent());
 
     // What it would cost is told where a provider takes it, none where none does.
-    let fee = alice.move_coin_fee(small.to_string(), Some(net.url.clone()));
+    let fee = alice.move_coin_fee(light.clone(), small.to_string(), Some(net.url.clone()));
     assert!(fee.unwrap().is_some());
-    let elsewhere = alice.move_coin_fee(small.to_string(), Some("http://other.test".into()));
+    let elsewhere = alice.move_coin_fee(
+        light.clone(),
+        small.to_string(),
+        Some("http://other.test".into()),
+    );
     assert_eq!(elsewhere.unwrap(), None);
     let refused = invalid(alice.move_coin_to_licash(
         light.clone(),
@@ -3632,6 +3641,32 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     assert!(invalid(bob.receive(handover, false)).contains("received already"));
     assert_eq!(notes(&bob), 600_000);
     assert_eq!(notes(&alice), moving.amount_msat - 603_000);
+}
+
+/// A move to notes is paid at the rate the chain's last blocks paid, 2
+/// sat/vB at least: its quote, asked within the same block, the same.
+#[test]
+fn a_phone_pays_a_move_at_the_rate_its_last_blocks_paid_as_quoted() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let provider = Depositing::start(&net);
+    provider.announce(&net);
+    let alice = net.wallet("alice", net.height());
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let coin = pay_coin(&net, &alice, 3_000, 1).to_string();
+    net.mine_at_rate(6, 10, &to);
+    assert_eq!(scan(&alice, &light), (1, 3_000));
+    let quoted = alice.move_coin_fee(light.clone(), coin.clone(), None);
+    let quoted = quoted.unwrap().expect("a provider takes it");
+    let moving = alice
+        .move_coin_to_licash(light.clone(), coin, None)
+        .unwrap();
+    assert_eq!(quoted, 3_000 - moving.amount_msat / 1_000);
+    let sent = net.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let fee = 3_000 - sent[0].output.iter().map(|o| o.value.to_sat()).sum::<u64>();
+    let at_six = (6 * sent[0].weight().to_wu()).div_ceil(4);
+    assert!(fee >= at_six && fee <= at_six + 6, "{fee} of {at_six}");
 }
 
 /// A refund made with no one asked pays the least of what the chain's last

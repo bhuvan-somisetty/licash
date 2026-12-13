@@ -34,8 +34,18 @@ use crate::{
     Scanned, State, TorClient,
 };
 
-/// The rate deposits are paid at, in sat/vB: above what nodes relay.
+/// The least rate deposits are paid at, in sat/vB, whatever the chain's
+/// last blocks paid: a payment left unmined past its deposit's window is
+/// canceled, and its coin taken back at a second fee.
 const DEPOSIT_RATE: u64 = 2;
+
+/// The providers taking deposits at a hub, the least a deposit through the
+/// first takes, and the rate it is paid at ([`Wallet::move_ways`]).
+type MoveWays = (
+    Vec<(String, licash_nostr::wallet::DepositProvider)>,
+    u64,
+    FeeRate,
+);
 
 /// The blocks a scan looks in at most, to report progress between.
 const SCAN_BATCH: u32 = 144;
@@ -1784,12 +1794,12 @@ impl Wallet {
     /// to be offered.
     pub fn move_coin_fee(
         &self,
+        chain: Arc<dyn ChainSource>,
         coin: String,
         hub: Option<String>,
     ) -> Result<Option<u64>, LicashError> {
-        let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
         let opening = self.opening_coins()?;
-        let Some((providers, _)) = self.move_ways(hub.as_deref(), rate)? else {
+        let Some((providers, _, rate)) = self.move_ways(chain, hub.as_deref())? else {
             return Ok(None);
         };
         let coin = sending::free_coin(&self.wallet, &opening, &coin)?;
@@ -1874,6 +1884,14 @@ impl Wallet {
                 reason: format!("The fee rate could not be read: {e}"),
             })?;
         sending::quoted_rate(estimate)
+    }
+
+    /// The rate to pay a deposit at: [`Wallet::send_rate`], [`DEPOSIT_RATE`]
+    /// at least. The same for its quote and its payment within a block: the
+    /// chain's last blocks are all it reads.
+    fn deposit_rate(&self, chain: Arc<dyn ChainSource>) -> Result<FeeRate, LicashError> {
+        let least = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
+        Ok(self.send_rate(chain)?.max(least))
     }
 
     /// The ways of paying `code`, trimmed as it was given, as
@@ -2024,17 +2042,16 @@ impl Wallet {
         })
     }
 
-    /// Where a move may go at `rate`, at the hub `at` alone if given:
-    /// through the providers announced, as the market ranks them. And the
-    /// least a coin deposited by the first of them holds. None if no
-    /// provider takes coins there.
-    #[allow(clippy::type_complexity)]
+    /// Where a move may go, at the hub `at` alone if given: through the
+    /// providers announced, as the market ranks them. And the least a coin
+    /// deposited by the first of them holds at the rate `chain` calls for
+    /// ([`Wallet::deposit_rate`]), and that rate. None if no provider takes
+    /// coins there, the chain not asked.
     fn move_ways(
         &self,
+        chain: Arc<dyn ChainSource>,
         at: Option<&str>,
-        rate: FeeRate,
-    ) -> Result<Option<(Vec<(String, licash_nostr::wallet::DepositProvider)>, u64)>, LicashError>
-    {
+    ) -> Result<Option<MoveWays>, LicashError> {
         let mut providers = self.deposit_offers()?;
         if let Some(at) = at {
             providers.retain(|(hub, _)| hub == at);
@@ -2042,8 +2059,9 @@ impl Wallet {
         let Some((_, first)) = providers.first() else {
             return Ok(None);
         };
+        let rate = self.deposit_rate(chain)?;
         let least = licash_wallet::least_deposited_through(&first.offer.terms, rate);
-        Ok(Some((providers, least)))
+        Ok(Some((providers, least, rate)))
     }
 
     /// Move the coin `choose` picks, given the least a deposit takes, whole
@@ -2055,8 +2073,7 @@ impl Wallet {
         at: Option<&str>,
         choose: impl FnOnce(u64) -> Result<SilentCoin, LicashError>,
     ) -> Result<Activity, LicashError> {
-        let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
-        let Some((providers, least)) = self.move_ways(at, rate)? else {
+        let Some((providers, least, rate)) = self.move_ways(chain.clone(), at)? else {
             return Err(LicashError::invalid(match at {
                 Some(_) => "Coins can't be moved to that hub now.",
                 None => "Coins can't be moved to Licash now.",

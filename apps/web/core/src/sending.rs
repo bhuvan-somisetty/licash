@@ -326,8 +326,8 @@ mod tests {
         assert!(refused(elsewhere).contains("Coins can't be moved to that hub now"));
         // What it would cost is asked of the same coins, refused as it is.
         let fee = |coin: String| {
-            let wallet = &wallet;
-            async move { move_fee(wallet, &[], NOW, &coin, None).await }
+            let (wallet, chain) = (&wallet, &chain);
+            async move { move_fee(wallet, chain, &[], NOW, &coin, None).await }
         };
         let unread = fee("x".into()).await.unwrap_err();
         assert_eq!(refused(unread), "That is not a coin of this wallet.");
