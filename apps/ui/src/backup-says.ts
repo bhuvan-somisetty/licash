@@ -60,6 +60,19 @@ export function hubRestoreSays(found: HubRestore, at: (seconds: number) => strin
   return `The backup of ${at(found.made_at)} was read: ${notes}, ${msat(found.balance_msat)} to spend at your hubs.${missed}`;
 }
 
+/** Said of contracts a look for the hub backups brought back and holds: closing one asks to confirm the backup is the only copy in use (`RESTORED_CLOSE_SAYS`). */
+export const CONTRACTS_HELD_SAYS = "They are held: closing one asks you to confirm this is the only copy in use.";
+
+/** What a look for the hub backups did with contracts, a line each: how many came back, that they are held where any came without its recovery, and each record that could not be kept. Nothing where there were none. */
+export function hubRestoreContractLines(found: HubRestore): string[] {
+  const lines: string[] = [];
+  if (found.contracts > 0) {
+    lines.push(`${found.contracts} ${found.contracts === 1 ? "contract" : "contracts"} brought back`);
+    if (found.contracts > found.recoveries) lines.push(CONTRACTS_HELD_SAYS);
+  }
+  return lines.concat(found.contract_problems);
+}
+
 /** Whether `typed` is a wallet birthday: a block number above 0 (Backup.kt `badBirthday`). */
 export const birthdayOk = (typed: string): boolean => /^[1-9]\d*$/.test(typed.trim());
 

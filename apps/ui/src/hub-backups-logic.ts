@@ -8,7 +8,7 @@ import { recommendedHubs } from "./first-hub-logic";
 import type { Hub, HubRestore, HubsFound, Network } from "./types";
 
 /** What a look at no hub found. */
-export const NO_HUBS_TO_ASK: HubRestore = { made_at: null, from: null, hubs: 0, notes: 0, balance_msat: 0, unreachable: [], problems: [] };
+export const NO_HUBS_TO_ASK: HubRestore = { made_at: null, from: null, hubs: 0, notes: 0, balance_msat: 0, unreachable: [], problems: [], contracts: 0, recoveries: 0, contract_problems: [] };
 
 /**
  * Ask the hubs the wallet trusts, those the build recommends for `network` and

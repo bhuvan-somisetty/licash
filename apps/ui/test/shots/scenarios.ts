@@ -177,7 +177,7 @@ const more = {
       last_reason: null,
     },
   ],
-  restore_from_hubs: { made_at: 1_760_000_000, from: wallet.hubs[0]!.url, hubs: 1, notes: 3, balance_msat: 2_800_000, unreachable: [], problems: [] },
+  restore_from_hubs: { made_at: 1_760_000_000, from: wallet.hubs[0]!.url, hubs: 1, notes: 3, balance_msat: 2_800_000, unreachable: [], problems: [], contracts: 1, recoveries: 0, contract_problems: [] },
 };
 
 export const scenarios: Record<string, Scenario> = {

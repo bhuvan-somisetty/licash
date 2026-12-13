@@ -82,6 +82,12 @@ export interface HubRestore {
   /** The hubs of the backup not reached: looking again, once they answer, takes their notes. */
   unreachable: string[];
   problems: string[];
+  /** Contracts taken from the backup's records, held at their close until the owner confirms this is the only copy in use, unless their recovery came too. */
+  contracts: number;
+  /** Recoveries of those contracts taken. */
+  recoveries: number;
+  /** Records refused, or whose body no hub gave. */
+  contract_problems: string[];
 }
 
 /** One of the wallet's connections, as the Connections sheet lists it (after Android's). */

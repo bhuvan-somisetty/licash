@@ -8,7 +8,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { pokeAnswers, useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { HUB_BACKUPS_SAYS, hubBackupLine, hubRestoreSays } from "./backup-says";
+import { HUB_BACKUPS_SAYS, hubBackupLine, hubRestoreContractLines, hubRestoreSays } from "./backup-says";
 import { lookForHubBackups } from "./hub-backups-logic";
 import { Actions, Button, Line, Problem, Say, Sheet, Toggle, TopBar, Waited } from "./parts";
 import type { Failure, HubBackupStatus, HubRestore, Network } from "./types";
@@ -57,6 +57,7 @@ export function HubBackupsSheet(props: { close: () => void }) {
       ) : null}
       {stage ? <Waited stage={stage} /> : null}
       {found ? <Say text={hubRestoreSays(found, when)} /> : null}
+      {found ? hubRestoreContractLines(found).map((line) => <Say key={line} text={line} />) : null}
       {looking.failure ? <Problem title="Couldn't look for backups" failure={looking.failure} /> : null}
       <Button label="Look for hub backups again" kind="quiet" disabled={stage !== null} onClick={look} testid="hub-backups-look" />
     </Sheet>
@@ -93,6 +94,7 @@ export function FindHubBackups(props: { network: Network | null; done: (found: b
       <Say text="Your hubs may keep a sealed copy of your notes, readable only with your 24 words. Looking for it brings back the notes and the hubs you had." />
       {stage ? <Waited stage={stage} /> : null}
       {found ? <Say text={hubRestoreSays(found, when)} /> : null}
+      {found ? hubRestoreContractLines(found).map((line) => <Say key={line} text={line} />) : null}
       {failure ? <Problem title="Couldn't look for backups" failure={failure} /> : null}
       <Actions>
         {found && found.made_at !== null ? (

@@ -4,7 +4,7 @@
 //! turned off, written and read back by the page's rounds, each hub having
 //! a time of day of its own, so a round is cheap whenever it is called.
 
-use licash_wallet::{AuditOutcome, BackupOutcome, Transport, Wallet};
+use licash_wallet::{AuditOutcome, BackupOutcome, RestoredRecord, Transport, Wallet};
 use serde::Serialize;
 
 use crate::views::*;
@@ -49,6 +49,14 @@ pub struct Restored {
     pub balance_msat: u64,
     pub unreachable: Vec<String>,
     pub problems: Vec<String>,
+    /// The contracts taken from the checkpoint's records, held until their
+    /// owner confirms this is the only copy in use unless their recovery
+    /// came too.
+    pub contracts: u32,
+    /// The contracts' recoveries taken.
+    pub recoveries: u32,
+    /// The records of contracts that were refused or whose body no hub gave.
+    pub contract_problems: Vec<String>,
 }
 
 /// Whether the wallet writes backups to its hubs: on unless turned off.
@@ -83,6 +91,103 @@ pub fn status<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<Status>, Failure> 
             })
         })
         .collect())
+}
+
+/// Hand the contracts of `wallet`, as of the chain's height `tip`, to the
+/// backups as the whole current set of records. Nothing is set where the
+/// wallet has no contracts: a restore's records, not yet held again, are
+/// carried by the backups until their objects expire.
+#[cfg(feature = "vaults")]
+pub fn publish_contracts<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<(), Failure> {
+    let failed = |error: &dyn std::fmt::Display| Failure::failed(format!("{error:#}"));
+    let held = licash_contracts::holder::list(wallet.path()).map_err(|e| failed(&e))?;
+    if held.is_empty() {
+        return Ok(());
+    }
+    let records = licash_contracts::holder::backup::backup_records(wallet, tip)
+        .map_err(|e| failed(&e))?
+        .into_iter()
+        .map(|r| licash_wallet::BackupRecord {
+            key: r.key,
+            body: r.body,
+            status: r.status,
+            urgent: r.urgent,
+        })
+        .collect();
+    Ok(wallet.set_backup_records(records)?)
+}
+
+/// A build without vaults has no contracts to hand over.
+#[cfg(not(feature = "vaults"))]
+pub fn publish_contracts<T: Transport>(_: &Wallet<T>, _: u32) -> Result<(), Failure> {
+    Ok(())
+}
+
+/// What importing the records of a restore came to: the contracts and
+/// recoveries kept, and what was not.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Brought {
+    contracts: u32,
+    recoveries: u32,
+    problems: Vec<String>,
+}
+
+fn short(key: &[u8; 32]) -> String {
+    key.iter().take(4).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Keep the contracts the restore's `records` carry. The wallet's contracts
+/// are not opened where no record has a body.
+#[cfg(feature = "vaults")]
+fn bring_back<T: Transport>(wallet: &Wallet<T>, records: &[RestoredRecord]) -> Brought {
+    use licash_contracts::holder::backup::{import_records, ContractRecord, Import};
+
+    let mut brought = Brought::default();
+    let mut found = Vec::new();
+    for record in records {
+        match &record.body {
+            Some(body) => found.push(ContractRecord {
+                key: record.key,
+                body: body.clone(),
+                status: record.status.clone(),
+                urgent: false,
+            }),
+            None => brought.problems.push(format!(
+                "record {}: no hub gave its body",
+                short(&record.key)
+            )),
+        }
+    }
+    if found.is_empty() {
+        return brought;
+    }
+    match import_records(wallet, &found) {
+        Ok(imports) => {
+            for import in imports {
+                match import {
+                    Import::Imported(_) => brought.contracts += 1,
+                    Import::RecoveryImported(_) => brought.recoveries += 1,
+                    Import::AlreadyHeld(_) | Import::RecoveryAlreadyHeld(_) => {}
+                    Import::Refused { key, reason } => brought
+                        .problems
+                        .push(format!("record {}: {reason}", short(&key))),
+                }
+            }
+        }
+        Err(e) => brought.problems.push(format!("contracts not kept: {e:#}")),
+    }
+    brought
+}
+
+#[cfg(not(feature = "vaults"))]
+fn bring_back<T: Transport>(_: &Wallet<T>, records: &[RestoredRecord]) -> Brought {
+    Brought {
+        problems: records
+            .iter()
+            .map(|r| format!("record {}: this build keeps no contracts", short(&r.key)))
+            .collect(),
+        ..Brought::default()
+    }
 }
 
 /// Write a backup at each hub whose time of day, as of `now` in Unix
@@ -125,6 +230,7 @@ pub async fn restore<T: Transport>(
     now: u64,
 ) -> Result<Restored, Failure> {
     let restored = wallet.restore_from_hubs(urls, now).await?;
+    let brought = bring_back(wallet, &restored.records);
     Ok(Restored {
         made_at: restored.made_at,
         from: restored.from,
@@ -133,6 +239,9 @@ pub async fn restore<T: Transport>(
         balance_msat: restored.balance.msat(),
         unreachable: restored.unreachable,
         problems: restored.problems,
+        contracts: brought.contracts,
+        recoveries: brought.recoveries,
+        contract_problems: brought.problems,
     })
 }
 
@@ -179,6 +288,65 @@ mod tests {
             .unwrap();
         assert_eq!(down.made_at, None);
         assert_eq!(down.problems.len(), 1, "{:?}", down.problems);
+    }
+
+    #[cfg(feature = "vaults")]
+    #[test]
+    fn contracts_are_handed_over_only_where_the_wallet_has_some() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&dir, "wallet.sqlite", 7);
+        publish_contracts(&wallet, 100).unwrap();
+        licash_contracts::holder::seed_contract(
+            wallet.path(),
+            "https://hub.example",
+            &Default::default(),
+        )
+        .unwrap();
+        publish_contracts(&wallet, 100).unwrap();
+    }
+
+    #[cfg(feature = "vaults")]
+    #[test]
+    fn records_of_a_restore_are_kept_or_said_why_not_and_none_opens_the_contracts() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&dir, "wallet.sqlite", 7);
+        assert_eq!(bring_back(&wallet, &[]), Brought::default());
+        let lost = RestoredRecord {
+            key: [0xab; 32],
+            status: Vec::new(),
+            body: None,
+        };
+        let brought = bring_back(&wallet, std::slice::from_ref(&lost));
+        assert_eq!(
+            (brought.contracts, brought.recoveries, brought.problems),
+            (
+                0,
+                0,
+                vec!["record abababab: no hub gave its body".to_owned()]
+            )
+        );
+        assert!(licash_contracts::holder::list(wallet.path())
+            .unwrap()
+            .is_empty());
+        let garbage = RestoredRecord {
+            body: Some(vec![9; 40]),
+            ..lost
+        };
+        let brought = bring_back(&wallet, &[garbage]);
+        assert_eq!((brought.contracts, brought.recoveries), (0, 0));
+        assert_eq!(brought.problems.len(), 1, "{:?}", brought.problems);
+        assert!(brought.problems[0].starts_with("record abababab: "));
+    }
+
+    #[tokio::test]
+    async fn a_restore_is_told_with_its_contracts() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&dir, "wallet.sqlite", 7);
+        let none = restore(&wallet, &[], 86_400 * 3).await.unwrap();
+        let shown = serde_json::to_value(none).unwrap();
+        assert_eq!(shown["contracts"], 0);
+        assert_eq!(shown["recoveries"], 0);
+        assert_eq!(shown["contract_problems"], serde_json::json!([]));
     }
 
     #[test]

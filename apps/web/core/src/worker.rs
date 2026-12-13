@@ -563,6 +563,15 @@ async fn hub_backups() {
     }
     let _busy = BUSY.lock().await;
     let Ok(wallet) = current_wallet() else { return };
+    if hubbackups::enabled(wallet.as_ref()).unwrap_or(false) {
+        #[cfg(feature = "vaults")]
+        let tip = crate::vault::vaults().tip(wallet.as_ref());
+        #[cfg(not(feature = "vaults"))]
+        let tip = 0;
+        if let Err(e) = hubbackups::publish_contracts(wallet.as_ref(), tip) {
+            tracing::warn!("the contracts' backup records not updated: {e}");
+        }
+    }
     match hubbackups::round(wallet.as_ref(), now()).await {
         Ok(done) => {
             for why in &done.reasons {

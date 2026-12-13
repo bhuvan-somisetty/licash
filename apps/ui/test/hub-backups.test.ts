@@ -1,14 +1,14 @@
 // Backups at the hubs: how each hub's standing and a look's outcome are worded, which hubs are asked, and the host's calls.
 
 import { describe, expect, test } from "bun:test";
-import { HUB_BACKUPS_SAYS, candidateHubs, hubBackupLine, hubRestoreSays } from "../src/backup-says";
+import { CONTRACTS_HELD_SAYS, HUB_BACKUPS_SAYS, candidateHubs, hubBackupLine, hubRestoreContractLines, hubRestoreSays } from "../src/backup-says";
 import { NO_HUBS_TO_ASK, lookForHubBackups } from "../src/hub-backups-logic";
 import { hubBackupsState } from "../src/hub-backups";
 import type { HubBackupStatus, HubRestore } from "../src/types";
 
 const at = (seconds: number) => `at ${seconds}`;
 const status: HubBackupStatus = { hub: "https://hub.example.org", price_sat: 2, kept_for_days: 90, last_written_at: null, kept_until: null, parts: 0, last_audit_at: null, audit_ok: null, audit_reason: null, last_reason: null };
-const found: HubRestore = { made_at: 1_760_000_000, from: "https://hub.example.org", hubs: 2, notes: 3, balance_msat: 2_800_000, unreachable: [], problems: [] };
+const found: HubRestore = { made_at: 1_760_000_000, from: "https://hub.example.org", hubs: 2, notes: 3, balance_msat: 2_800_000, unreachable: [], problems: [], contracts: 0, recoveries: 0, contract_problems: [] };
 
 describe("what a hub's backups say", () => {
   test("none yet, or why none was kept", () => {
@@ -53,6 +53,24 @@ describe("what a look found", () => {
     expect(hubRestoreSays(none, at)).toBe("No backup of these words was found at the hubs asked.");
     expect(hubRestoreSays({ ...none, problems: ["x"] }, at)).toContain("A hub could not be asked.");
     expect(hubRestoreSays({ ...none, problems: ["x", "y"] }, at)).toContain("2 hubs could not be asked.");
+  });
+});
+
+describe("what a look did with contracts", () => {
+  test("nothing said where none came back", () => {
+    expect(hubRestoreContractLines(found)).toEqual([]);
+  });
+  test("how many came back, and that they are held without their recovery", () => {
+    expect(hubRestoreContractLines({ ...found, contracts: 1 })).toEqual(["1 contract brought back", CONTRACTS_HELD_SAYS]);
+    expect(hubRestoreContractLines({ ...found, contracts: 3, recoveries: 2 })).toEqual(["3 contracts brought back", CONTRACTS_HELD_SAYS]);
+  });
+  test("not held where every one came with its recovery", () => {
+    expect(hubRestoreContractLines({ ...found, contracts: 2, recoveries: 2 })).toEqual(["2 contracts brought back"]);
+  });
+  test("each problem is listed, with or without contracts", () => {
+    const lines = hubRestoreContractLines({ ...found, contracts: 1, recoveries: 1, contract_problems: ["record ab: refused", "record cd: no hub gave its body"] });
+    expect(lines).toEqual(["1 contract brought back", "record ab: refused", "record cd: no hub gave its body"]);
+    expect(hubRestoreContractLines({ ...found, contract_problems: ["x"] })).toEqual(["x"]);
   });
 });
 
