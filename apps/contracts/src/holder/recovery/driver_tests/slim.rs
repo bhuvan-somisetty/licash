@@ -181,6 +181,22 @@ fn commitment_coins_are_the_smallest_that_pay_and_leave_a_challenge_coin() {
     assert_eq!(commit_coins(&[], sat(1), None), None);
 }
 
+#[test]
+fn the_shortfall_leaves_a_separate_challenge_coin() {
+    let short = |values: &[u64]| {
+        let coins: Vec<_> = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (outpoint(i as u8), *v))
+            .collect();
+        close_shortfall(&coins, Amount::from_sat(50_000), Amount::from_sat(64_000))
+    };
+    assert!(short(&[30_000, 30_000]).contains("separate coin of at least 64000"));
+    assert!(short(&[200_000]).contains("add 50000 sat for closing fees"));
+    assert!(short(&[70_000, 20_000]).contains("add 30000 sat for closing fees"));
+    assert!(short(&[20_000]).contains("add 30000 sat for closing fees and a separate coin"));
+}
+
 /// No coin of hers on Bitcoin, no forced close: refused before her recovery
 /// is kept, her notes taken or anything sent, the error naming what she needs.
 #[tokio::test]

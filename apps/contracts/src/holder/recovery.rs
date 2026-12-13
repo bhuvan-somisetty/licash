@@ -115,8 +115,7 @@ pub fn challenge_shortfall<T: Transport>(
     let coins = super::coins(wallet, wallet_file)?;
     // Her publication may need one of her coins too, the smallest that
     // pays its fee: one besides it.
-    let enough = coins.iter().filter(|c| c.value >= need.to_sat()).count();
-    let held = enough >= 2 || (enough == 1 && coins.len() >= 2);
+    let held = coins.len() >= 2 && coins.iter().any(|c| c.value >= need.to_sat());
     Ok((!held).then_some(need))
 }
 
@@ -160,6 +159,27 @@ fn commit_coins(
         }
     }
     None
+}
+
+fn close_shortfall(coins: &[(OutPoint, u64)], need: Amount, challenge: Amount) -> String {
+    let total = coins.iter().map(|c| c.1).sum::<u64>();
+    let reserve = challenge.to_sat();
+    let needed = need.to_sat();
+    let smallest = coins.iter().map(|c| c.1).filter(|v| *v >= reserve).min();
+    let missing = needed.saturating_sub(total);
+    if let Some(kept) = smallest {
+        let extra = needed.saturating_sub(total - kept);
+        if missing > 0 || extra <= reserve {
+            return format!(
+                "add {extra} sat for closing fees, keeping the {kept} sat coin for a challenge"
+            );
+        }
+    }
+    if missing == 0 {
+        format!("add a separate coin of at least {reserve} sat for a challenge")
+    } else {
+        format!("add {missing} sat for closing fees and a separate coin of at least {reserve} sat for a challenge")
+    }
 }
 
 /// What her commitment pays of its own fee in a contract without a
@@ -2073,12 +2093,13 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             "no forced close without coins of hers on Bitcoin: this contract has no reserve of \
              hers to pay it, and it takes about {} sat for its fees and a coin of {} sat \
              besides, set aside for a challenge, at {} sat/vB, where she holds {} sat in {} \
-             coin(s): nothing was started",
+             coin(s): {}; nothing was started",
             need.to_sat(),
             challenge.to_sat(),
             self.rate.to_sat_per_vb_ceil(),
             coins.iter().map(|c| c.value).sum::<u64>(),
-            coins.len()
+            coins.len(),
+            close_shortfall(&held, need, challenge)
         )
     }
 
