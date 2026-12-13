@@ -1482,6 +1482,16 @@ struct Notes<T: licash_wallet::Transport> {
 }
 
 async fn with_notes<T: licash_wallet::Transport>(seed: [u8; 32], transport: T) -> Result<Notes<T>> {
+    with_notes_on(seed, transport, &SLIM_COINS).await
+}
+
+/// As [`with_notes`], her wallet's coins on Bitcoin `coins`: the first
+/// opens her contract, the others pay her forced close.
+async fn with_notes_on<T: licash_wallet::Transport>(
+    seed: [u8; 32],
+    transport: T,
+    coins: &[u64],
+) -> Result<Notes<T>> {
     let rt = Regtest::start_standard()?;
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
@@ -1500,7 +1510,7 @@ async fn with_notes<T: licash_wallet::Transport>(seed: [u8; 32], transport: T) -
         &dir.path().join("wallet"),
         &url,
         seed,
-        &SLIM_COINS,
+        coins,
         transport,
     )
     .await?;
@@ -1747,6 +1757,79 @@ async fn a_fold_the_hub_never_signs_gives_way_to_her_request_on_the_same_claim()
         now.stage == Stage::Done && now.claimed == 131_071 && now.fold.is_none(),
         "{now:?}"
     );
+    swept_net(rt, &now, rate)?;
+    Ok(())
+}
+
+/// [`SLIM_COINS`] at five times the rate they pay a forced close for (2
+/// sat/vB): [`COIN`] to open on, then the coins of her close's fees and of a
+/// challenge's.
+const SPIKE_COINS: [u64; 3] = [COIN, 5 * SLIM_SPARE[0], 5 * SLIM_SPARE[1]];
+
+/// An onchain fee spike holds a cooperative fold out of every block: the
+/// hub signed it and retired her notes, her wallet and the hub broadcast
+/// it, and the node's miner prices it out. Her recovery waits for it as
+/// long as the room her request has, then files the same claim at a rate
+/// far above the fold's, which replaces the fold in the mempool, and she is
+/// paid as a forced close is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_fold_held_out_of_blocks_by_a_fee_spike_gives_way_to_her_request_at_a_higher_rate(
+) -> Result<()> {
+    use bitcoin::FeeRate;
+    use licash_contracts::holder::recovery::{self, Stage};
+    use serde_json::{json, Value};
+
+    let n = with_notes_on([36; 32], Http::new(None)?, &SPIKE_COINS).await?;
+    let (rt, wallet, chain, mine) = (&n.rt, &n.wallet, &n.chain, &n.mine);
+    let db = mine.join("wallet.sqlite");
+    let id = n.contract.id;
+    let rate = FeeRate::from_sat_per_vb(10).context("a rate")?;
+
+    let fold = holder::close(wallet, chain, &db, &id).await?;
+    ensure!(holder::list(&db)?[0].folded == Some(fold));
+    ensure!(available(wallet)? == 65_536 + n.contract.funded);
+    ensure!(
+        rt.mempool()?.contains(&fold),
+        "the fold is not in the mempool"
+    );
+    let _: Value = rpc_of(rt, None)?
+        .rpc(
+            "prioritisetransaction",
+            json!([fold.to_string(), 0, -100_000_000]),
+        )
+        .await?;
+
+    let mut now = recovery::recoveries(&db)?[0].clone();
+    ensure!(
+        now.stage == Stage::Folding && now.irrevocable && now.claimed == 131_071,
+        "{now:?}"
+    );
+    let mut forced = false;
+    for _ in 0..600 {
+        if now.stage == Stage::Done {
+            break;
+        }
+        rt.mine(1)?;
+        let round = n.openings.answer_requests().await?;
+        ensure!(round.failed == 0, "{round:?}");
+        now = recovery::advance(wallet, chain, &db, rate).await?[0].clone();
+        ensure!(now.stage != Stage::Lost, "{now:?}");
+        if now.stage == Stage::Folding {
+            ensure!(
+                rt.mempool()?.contains(&fold) && rt.get_tx(&fold).is_ok(),
+                "the fold left the mempool before her request"
+            );
+            ensure!(rt.confirmations(&fold)?.is_none(), "the fold was mined");
+        }
+        forced |= now.stage != Stage::Folding;
+    }
+    ensure!(forced, "never forced closed: {now:?}");
+    ensure!(
+        now.stage == Stage::Done && now.claimed == 131_071 && now.request.is_some(),
+        "{now:?}"
+    );
+    ensure!(rt.get_tx(&fold).is_err(), "the fold was mined after all");
     swept_net(rt, &now, rate)?;
     Ok(())
 }
