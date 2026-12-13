@@ -107,8 +107,11 @@ fun share(fee: ULong, of: ULong): String? {
     val at = { scale: Long -> Math.round(fee.toDouble() * scale / of.toDouble()) }
     val millionths = at(1_000_000)
     if (millionths < PPM_PERCENT) return if (millionths == 0L) "<1 ppm" else "$millionths ppm"
-    val hundredths = at(10_000)
-    if (hundredths < 100) return String.format(Locale.US, "0.%02d%%", hundredths)
+    if (at(10_000) < 100) {
+        val rounded = java.math.BigDecimal(fee.toString()).movePointRight(2)
+            .divide(java.math.BigDecimal(of.toString()), java.math.MathContext(2, java.math.RoundingMode.HALF_UP))
+        return rounded.stripTrailingZeros().toPlainString() + "%"
+    }
     val tenths = at(1_000)
     return when {
         tenths < 100 && tenths % 10 != 0L -> "${tenths / 10}.${tenths % 10}%"
