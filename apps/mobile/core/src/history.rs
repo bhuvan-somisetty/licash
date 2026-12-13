@@ -1094,7 +1094,7 @@ mod tests {
             state: PayoutState::Done,
             created_at: 1,
         };
-        let activity = |p| payout_activity(p, Msat::from_msat(1_100));
+        let activity = |p: &licash_wallet::Payout| payout_activity(p, Msat::from_msat(1_100));
         let quoted = activity(&payout);
         assert_eq!(quoted.amount_msat, 10_000_000);
         payout.settlement = Some(licash_wallet::PayoutSettlement {
