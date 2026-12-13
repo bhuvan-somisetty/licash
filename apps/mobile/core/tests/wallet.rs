@@ -2739,6 +2739,33 @@ fn a_phone_with_no_contract_forces_none_closed_and_keeps_no_file_for_it() {
 }
 
 #[test]
+fn closing_a_restored_contract_is_held_until_the_backup_is_confirmed_unused() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let dir = net.dir("alice");
+    contract_under(&dir, &net.url, "{}");
+    let db = rusqlite::Connection::open(std::path::Path::new(&dir).join("wallet.sqlite")).unwrap();
+    licash_contracts::holder::recovery::guard_restored(&db).unwrap();
+    let id = "01".repeat(32);
+    let held = alice
+        .close_contract(light.clone(), id.clone(), false)
+        .unwrap_err()
+        .to_string();
+    assert!(held.contains("Restored backup"), "{held}");
+    let past = alice
+        .close_contract(light.clone(), id.clone(), true)
+        .unwrap_err()
+        .to_string();
+    assert!(!past.contains("Restored backup"), "{past}");
+    let again = alice
+        .close_contract(light.clone(), id, false)
+        .unwrap_err()
+        .to_string();
+    assert!(!again.contains("Restored backup"), "{again}");
+}
+
+#[test]
 fn an_amount_paid_to_its_own_code_is_a_payment_to_itself_not_notes_kept_in_shape() {
     let net = Net::new(false);
     let light = Light::new(&net);

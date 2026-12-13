@@ -655,13 +655,19 @@ fn shown_with(
 }
 
 /// Contract `id` (in hex) closed early with its hub, cooperatively, through
-/// `chain`: the fold's txid. Over the SDK's wallet on any transport.
+/// `chain`: the fold's txid. Over the SDK's wallet on any transport. A
+/// contract restored from a backup is held until she confirms the backup
+/// is the only copy in use: `confirm_unused` does, as a forced close does.
 pub async fn close<T: Transport, C: holder::Chain>(
     wallet: &licash_wallet::Wallet<T>,
     chain: &C,
     id: &str,
+    confirm_unused: bool,
 ) -> Result<String, LicashError> {
     let id = contract_id(id)?;
+    if confirm_unused {
+        recovery::confirm_unused(wallet.path(), &id).map_err(failed)?;
+    }
     let txid = holder::close(wallet, chain, wallet.path(), &id)
         .await
         .map_err(failed)?;
@@ -759,18 +765,21 @@ impl Wallet {
     /// on Bitcoin should the hub not fold. Refused for a contract not
     /// protecting yet, forced closed, or past its close, when its reserve
     /// comes back anyway; and for one too near its end to leave time for
-    /// that, or whose lock owed to her only a forced close claims.
+    /// that, or whose lock owed to her only a forced close claims. Refused
+    /// for one restored from a backup, until `confirm_unused` says it is
+    /// the only copy in use.
     pub fn close_contract(
         &self,
         chain: Arc<dyn ChainSource>,
         id: String,
+        confirm_unused: bool,
     ) -> Result<String, LicashError> {
         let _contracting = self
             .contracting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let chain = Chain(chain, self.wallet.network());
-        deep(|| self.operation(close(&self.wallet, &chain, &id)))
+        deep(|| self.operation(close(&self.wallet, &chain, &id, confirm_unused)))
     }
 
     /// The contracts forced closed, the oldest first, as last seen.

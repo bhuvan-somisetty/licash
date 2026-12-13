@@ -485,15 +485,18 @@ impl Vaults {
         Ok(contracts::paid(wallet.path())?)
     }
 
-    /// Close contract `id` early with its hub, cooperatively: the fold's txid.
+    /// Close contract `id` early with its hub, cooperatively: the fold's
+    /// txid. One restored from a backup is refused until `confirm_unused`
+    /// says the backup is the only copy in use.
     pub async fn close<T: Transport, C: holder::Chain>(
         &self,
         wallet: &Wallet<T>,
         chain: &C,
         id: &str,
+        confirm_unused: bool,
     ) -> Result<String, Failure> {
         let _driving = self.hold().await?;
-        Ok(stages::close(wallet, chain, id).await?)
+        Ok(stages::close(wallet, chain, id, confirm_unused).await?)
     }
 
     /// Force contract `id` closed, its hub silent. Irrevocable once its

@@ -2629,9 +2629,10 @@ class Engine(context: Context) {
      * holds at the hub, up to its cap, and its reserve, back on Bitcoin
      * in the hub's transaction. Told only if it fails: a signed close
      * shows on its card. The result is for whoever waits on it, as
-     * [forceClose]'s.
+     * [forceClose]'s. A contract restored from a backup is closed only
+     * with `confirmUnused`: her word that the backup is the only copy in use.
      */
-    fun closeContract(id: String): Deferred<Result<Unit>> {
+    fun closeContract(id: String, confirmUnused: Boolean = false): Deferred<Result<Unit>> {
         val light = light
         if (light == null) {
             notices.tryEmit(Event("Not connected to Bitcoin yet: try again in a moment."))
@@ -2640,7 +2641,7 @@ class Engine(context: Context) {
         AppLog.info("closing contract $id early")
         return scope.async {
             try {
-                val fold = local { it.closeContract(GoChain(light), id) }
+                val fold = local { it.closeContract(GoChain(light), id, confirmUnused) }
                 AppLog.info("contract $id closed early by $fold")
                 Result.success(Unit)
             } catch (e: Exception) {

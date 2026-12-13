@@ -1116,9 +1116,13 @@ waits and its coin returns to her on Bitcoin.
   client's blocks are left out. Payments after it are not in it. Restore a
   backup on one phone only: two live copies can reuse one-time recovery
   keys and lose money. A restored contract therefore waits for its Force
-  close confirmation before signing a new recovery request. The phone's
+  close confirmation before signing a new recovery request, and for the
+  user's word on its Close ("Close and receive" fails with the hold, which
+  the sheet says in plain words and offers "Backup is the only copy: close",
+  asked again with the confirmation; a stale copy asks a fold of notes it does
+  not know of, and the hub retires those received since). The phone's
   light client cannot see requests pending at another node: continue only
-  when no other copy started closing it, or resume from that copy or a newer
+  when no other copy closed or started closing it, or resume from that copy or a newer
   backup.
 - **Automatic backup to a folder**: off until the user chooses a folder (through the
   system folder picker), meant for one a sync app such as Syncthing or

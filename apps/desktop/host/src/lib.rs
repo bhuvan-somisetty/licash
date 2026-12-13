@@ -1129,8 +1129,10 @@ impl Host {
             "open_paid_contract" false (quote: Value) =>
                 self.settled(read(quote).and_then(|q| w.open_paid_contract(q)));
             "paid_contracts" false () => w.paid_contracts();
-            "close_contract" false (id: String) =>
-                self.settled(chain().and_then(|c| w.close_contract(c, id)));
+            "close_contract" false (id: String, confirm_unused: Option<bool>) =>
+                self.settled(chain().and_then(|c| {
+                    w.close_contract(c, id, confirm_unused == Some(true))
+                }));
             "force_close_fees" false (id: String, explorer: Option<String>) =>
                 chain().and_then(|c| w.force_close_fees(c, id, explorer));
             "force_close_contract" false (id: String, trial: DisputeTrial) =>

@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Contract } from "../src/types";
-import { CLOSE_TOO_LATE, NOTES_UNRECEIVED, closeFailure, endedSays, notesPending } from "../src/vault-logic";
+import { CLOSE_TOO_LATE, NOTES_UNRECEIVED, RESTORED_CLOSE_SAYS, closeFailure, endedSays, notesPending } from "../src/vault-logic";
 
 const REFUSAL = "the notes she funded it with are not received yet: closed early, they would be lost";
 const vault = (over: Partial<Contract>): Contract => ({ funded: 0, funded_received: false, ...over }) as Contract;
@@ -19,6 +19,21 @@ describe("the core's refusal to close", () => {
     expect(closeFailure("its F is not buried in the chain yet")).toBe("its F is not buried in the chain yet");
     expect(closeFailure("")).toBe("");
     expect(closeFailure("the notes are lost")).toBe("the notes are lost");
+  });
+});
+
+describe("the core's refusal to close a contract restored from a backup", () => {
+  const refusal = "Restored backup: check that no other copy closed this contract with the hub or started its recovery before confirming the backup unused (CLI: --confirm-unused).";
+  test("is said in plain words, however it is worded around", () => {
+    for (const reason of [refusal, `Couldn't close it: ${refusal}`]) expect(closeFailure(reason)).toBe(RESTORED_CLOSE_SAYS);
+    expect(RESTORED_CLOSE_SAYS).toContain("no other copy");
+    expect(closeFailure("past its close: the hub's default pays her reserve")).toBe("past its close: the hub's default pays her reserve");
+  });
+  test("is Android's words, and the view asks again confirming it, never before", async () => {
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/Format.kt").text();
+    expect(kotlin).toContain(RESTORED_CLOSE_SAYS);
+    const view = await Bun.file("src/vaults.tsx").text();
+    expect(view).toContain("{ id: c.id, confirm_unused: true } : { id: c.id }");
   });
 });
 

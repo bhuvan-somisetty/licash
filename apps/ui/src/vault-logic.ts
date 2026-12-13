@@ -528,7 +528,15 @@ export const NOTES_UNRECEIVED = "Still receiving what you funded this contract w
 const UNRECEIVED = /the notes she funded it with are not received yet/i;
 
 /** Why a vault was not closed, `reason` as the wallet says it: that refusal said as to wait, what to do about it; any other as it was (Format.kt `closeFailure`). */
-export const closeFailure = (reason: string): string => (UNRECEIVED.test(reason) ? NOTES_UNRECEIVED : TOO_NEAR_THE_END.test(reason) ? CLOSE_TOO_LATE : reason);
+export const closeFailure = (reason: string): string =>
+  UNRECEIVED.test(reason) ? NOTES_UNRECEIVED : TOO_NEAR_THE_END.test(reason) ? CLOSE_TOO_LATE : RESTORED_BACKUP.test(reason) ? RESTORED_CLOSE_SAYS : reason;
+
+/** Said of a contract restored from a backup, which its close holds until the backup is confirmed the only copy in use (Format.kt `RESTORED_CLOSE_SAYS`). */
+export const RESTORED_CLOSE_SAYS =
+  "This contract was restored from a backup. Close it only if no other copy closed it with the hub or started closing it. Otherwise use that copy or a newer backup: closing a stale copy can retire notes you received since the backup.";
+
+/** The core's refusal to close a contract restored from a backup not confirmed unused: holder/recovery.rs. */
+const RESTORED_BACKUP = /Restored backup:/;
 
 /** Said of a contract too near its end to close with its hub (Format.kt `CLOSE_TOO_LATE`). */
 export const CLOSE_TOO_LATE = "This contract is too close to its end to close with the hub. Cash out what you hold there instead.";

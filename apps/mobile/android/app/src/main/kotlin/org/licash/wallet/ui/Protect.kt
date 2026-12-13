@@ -61,6 +61,7 @@ import org.licash.core.RecoveryStage
 import org.licash.core.blockSeconds
 import org.licash.wallet.HUB_UNREACHABLE
 import org.licash.wallet.NOTES_UNRECEIVED
+import org.licash.wallet.RESTORED_CLOSE_SAYS
 import kotlinx.coroutines.launch
 import org.licash.wallet.digits
 import org.licash.wallet.sat
@@ -908,10 +909,11 @@ internal fun EndSheet(
     busy: Boolean,
     error: String?,
     wait: Wait,
-    close: () -> Unit,
+    close: (confirmUnused: Boolean) -> Unit,
     silent: () -> Unit,
     dismiss: () -> Unit,
 ) {
+    val restored = error == RESTORED_CLOSE_SAYS
     val cover = cover(c, height, LocalBlockSeconds.current)
     val claimed = if (held < c.cap) held else c.cap
     Sheet("Close contract with ${name(c.hub)}", dismiss) {
@@ -934,12 +936,13 @@ internal fun EndSheet(
         Say("Closing ends this contract's protection.")
         val waiting = notesPending(c)
         if (waiting) Say(NOTES_UNRECEIVED)
+        if (restored) Say(RESTORED_CLOSE_SAYS)
         BigButton(
-            if (busy) "Closing…" else "Close and receive",
-            Modifier.fillMaxWidth().testTag("end-close"),
+            if (busy) "Closing…" else if (restored) "Backup is the only copy: close" else "Close and receive",
+            Modifier.fillMaxWidth().testTag(if (restored) "end-close-confirm" else "end-close"),
             busy = busy,
             enabled = !waiting,
-        ) { close() }
+        ) { close(restored) }
         TextButton(onClick = dismiss, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("end-back")) { Text("Back") }
         if (cover.on && offersForce(error)) {
             TextButton(onClick = silent, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("end-hub-silent")) {
@@ -947,6 +950,6 @@ internal fun EndSheet(
             }
         }
         Waited(wait, leave = true)
-        error?.let { Problem(it) }
+        error?.takeIf { !restored }?.let { Problem(it) }
     }
 }

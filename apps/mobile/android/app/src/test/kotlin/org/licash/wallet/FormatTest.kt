@@ -52,6 +52,16 @@ class FormatTest {
     }
 
     @Test
+    fun a_close_held_for_a_restored_backup_is_said_as_asking_to_confirm_it_unused() {
+        val refusal = "Restored backup: check that no other copy closed this contract with the hub or started its recovery before confirming the backup unused (CLI: --confirm-unused)."
+        for (reason in listOf(refusal, "Couldn't close it: $refusal")) {
+            assertEquals(reason, RESTORED_CLOSE_SAYS, closeFailure(reason))
+        }
+        assertTrue(RESTORED_CLOSE_SAYS.contains("no other copy"))
+        assertEquals("its F is not buried in the chain yet", closeFailure("its F is not buried in the chain yet"))
+    }
+
+    @Test
     fun a_close_too_near_the_end_is_said_plainly_with_what_to_do() {
         for (refusal in listOf(
             "too near the end of this contract to close it with the hub",

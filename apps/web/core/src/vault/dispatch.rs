@@ -220,9 +220,14 @@ where
             opened(ctx, hub, asked).await
         }
         "close_contract" => {
-            let id = args!(id: String);
+            let (id, confirm_unused) = args!(id: String, confirm_unused: Option<bool>);
             let chain = (ctx.chain)()?;
-            answer(vaults.close(wallet, &chain, &id).await?, true)
+            answer(
+                vaults
+                    .close(wallet, &chain, &id, confirm_unused == Some(true))
+                    .await?,
+                true,
+            )
         }
         "force_close_contract" => {
             let (id, trial) = args!(id: String, trial: DisputeTrial);
@@ -499,6 +504,35 @@ mod tests {
             .await
             .unwrap()
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn closing_a_restored_contract_is_held_until_the_backup_is_confirmed_unused() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(&dir);
+        let file = ctx.wallet.path().to_owned();
+        holder::seed_contract(&file, "https://hub.test", &Default::default()).unwrap();
+        let db = rusqlite::Connection::open(&file).unwrap();
+        holder::recovery::guard_restored(&db).unwrap();
+        let id = "01".repeat(32);
+        let says = |args: Value| {
+            let ctx = &ctx;
+            async move {
+                let error = dispatch(ctx, "close_contract", args).await.unwrap();
+                error.unwrap_err().to_string()
+            }
+        };
+        for args in [
+            json!({"id": id}),
+            json!({"id": id, "confirm_unused": false}),
+        ] {
+            let held = says(args).await;
+            assert!(held.contains("Restored backup"), "{held}");
+        }
+        let past = says(json!({"id": id, "confirm_unused": true})).await;
+        assert!(!past.contains("Restored backup"), "{past}");
+        let again = says(json!({"id": id})).await;
+        assert!(!again.contains("Restored backup"), "{again}");
     }
 
     #[tokio::test]

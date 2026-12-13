@@ -188,8 +188,18 @@ internal fun openFailure(reason: String): String =
 internal fun closeFailure(reason: String): String = when {
     UNRECEIVED.containsMatchIn(reason) -> NOTES_UNRECEIVED
     TOO_NEAR_THE_END.containsMatchIn(reason) -> CLOSE_TOO_LATE
+    RESTORED_BACKUP.containsMatchIn(reason) -> RESTORED_CLOSE_SAYS
     else -> reason
 }
+
+/**
+ * Said of a contract restored from a backup, which its close holds until she
+ * confirms that backup is the only copy in use (the sheet then offers it).
+ */
+internal const val RESTORED_CLOSE_SAYS = "This contract was restored from a backup. Close it only if no other copy closed it with the hub or started closing it. Otherwise use that copy or a newer backup: closing a stale copy can retire notes you received since the backup."
+
+/** The core's refusal to close a contract restored from a backup not confirmed unused (holder/recovery.rs). */
+private val RESTORED_BACKUP = Regex("Restored backup:")
 
 /** Said of a contract too near its end to close with its hub (the hub could not be left time to fold). */
 internal const val CLOSE_TOO_LATE = "This contract is too close to its end to close with the hub. Cash out what you hold there instead."

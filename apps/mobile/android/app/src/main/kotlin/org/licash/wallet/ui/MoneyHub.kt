@@ -394,11 +394,11 @@ internal fun HubPage(
                 closeError = null
                 forcing = c
             },
-            close = {
+            close = { confirmUnused ->
                 closing = true
                 closeError = null
                 scope.launch {
-                    engine.closeContract(c.id).await()
+                    engine.closeContract(c.id, confirmUnused).await()
                         .onSuccess {
                             ending = null
                             feel.confirm()

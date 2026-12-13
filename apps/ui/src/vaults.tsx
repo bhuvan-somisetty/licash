@@ -45,6 +45,7 @@ import {
   CASH_OUT_WHEN,
   checkInHours,
   CLOSE_WHEN,
+  RESTORED_CLOSE_SAYS,
   closeFailure,
   endedSays,
   closeGets,
@@ -692,6 +693,8 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
   const { failure, run } = useAction();
   // The close goes on without this sheet (the call is the core's), so it may be left (Protect.kt `EndSheet`).
   const [closing, setClosing] = useState(false);
+  const message = failure ? closeFailure(failure.message) : null;
+  const restored = message === RESTORED_CLOSE_SAYS;
   const held = Math.floor(((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000));
   const claimed = Math.min(held, c.cap);
   const ends = cover(c, props.height, props.secs).ends;
@@ -704,19 +707,20 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
       </div>
       {held > claimed ? <Say text={`${sat(held - claimed)} of what you hold there is beyond what it covers: it stays at ${name}, unprotected. Cash out first to take it too.`} /> : null}
       {notesPending(c) ? <Say text={NOTES_UNRECEIVED} /> : null}
-      {failure ? <Problem title="Couldn't close it" failure={{ ...failure, message: closeFailure(failure.message) }} /> : null}
+      {restored ? <Say text={RESTORED_CLOSE_SAYS} /> : failure ? <Problem title="Couldn't close it" failure={{ ...failure, message: message ?? failure.message }} /> : null}
       <Button
-        label="Close and receive"
+        label={restored ? "Backup is the only copy: close" : "Close and receive"}
         disabled={notesPending(c)}
         onClick={async () => {
           setClosing(true);
           try {
-            if ((await run(() => core.call("close_contract", { id: c.id }))) !== undefined) props.close();
+            const args = restored ? { id: c.id, confirm_unused: true } : { id: c.id };
+            if ((await run(() => core.call("close_contract", args))) !== undefined) props.close();
           } finally {
             setClosing(false);
           }
         }}
-        testid="end-close"
+        testid={restored ? "end-close-confirm" : "end-close"}
       />
       {closing ? <Waited leave /> : null}
       <p class="hint">{CLOSE_WHEN}</p>
