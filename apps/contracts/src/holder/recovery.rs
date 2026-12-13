@@ -826,11 +826,13 @@ pub fn guard_restored(c: &rusqlite::Connection) -> Result<()> {
 }
 
 /// Confirm for this contract alone that no other copy started its recovery.
-/// This never lifts a hold based on an observed signed request.
+/// This never lifts a hold based on an observed signed request. Without
+/// contracts there is no hold to lift, and nothing is done.
 pub fn confirm_unused(wallet_file: &std::path::Path, id: &[u8; 32]) -> Result<()> {
-    Store::existing(wallet_file)?
-        .context("no contracts")?
-        .confirm_unused(id)
+    match Store::existing(wallet_file)? {
+        Some(store) => store.confirm_unused(id),
+        None => Ok(()),
+    }
 }
 
 const RESTORED: &str = "Restored backup: check that no other copy started recovery for this contract before confirming Force close (CLI: --confirm-unused). Otherwise resume on the original wallet or a newer backup. A different claim can lose the entire payout.";
