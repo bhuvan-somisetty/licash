@@ -200,7 +200,7 @@ class StatsFiguresTest {
         assertEquals(Tally(1, 100_000uL), s.covered)
         assertEquals(500uL, s.protecting!!.usualFee)
         assertEquals(5_000L, s.protecting.usualPpm)
-        assertEquals("0.50%", ppmShare(s.protecting.usualPpm))
+        assertEquals("0.5%", ppmShare(s.protecting.usualPpm))
     }
 
     @Test
