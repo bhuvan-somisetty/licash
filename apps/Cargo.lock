@@ -4237,6 +4237,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
+ "bip39",
  "bitcoin",
  "clap",
  "futures-util",

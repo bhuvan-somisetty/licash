@@ -4385,3 +4385,123 @@ fn backup_hub_status_says_a_hub_keeps_no_backups() {
     assert_eq!(now["hubs"], serde_json::json!([]));
     assert_eq!(available(&alice), (5_000, 0));
 }
+
+/// The words of a wallet restore it, from the backup its hub keeps: the
+/// same balance, the hub trusted again, and the same again changes nothing.
+#[test]
+fn a_wallet_is_restored_from_its_words_and_the_backup_its_hub_keeps() {
+    let hub = Server::with_backups(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 5_000);
+    let words = json(&alice, &["backup", "words"])["words"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(words.split(' ').count(), 24);
+    json(&alice, &["backup", "hub", "now"]);
+    let (balance, _) = available_msat(&alice);
+
+    let copy = dir.path().join("copy").join("wallet.sqlite");
+    let restored = json_in(
+        &copy,
+        &["init", "--restore", "--hub", &hub.url()],
+        &format!("{words}\n"),
+    );
+    assert_eq!(
+        restored["address"],
+        json(&alice, &["receive", "--address"])["address"]
+    );
+    let said = &restored["restored"];
+    assert_eq!(said["hubs"], 1, "{restored}");
+    assert_eq!(said["from"], hub.url());
+    assert!(said["made_at"].is_u64(), "{restored}");
+    assert_eq!(said["unreachable"], serde_json::json!([]));
+    assert_eq!(said["problems"], serde_json::json!([]));
+    assert_eq!(said["balance"].as_f64().unwrap() * 1_000.0, balance as f64);
+    assert!(said["notes"].as_u64().unwrap() >= 1);
+    assert_eq!(available_msat(&copy), (balance, 0));
+    assert_eq!(json(&copy, &["hub", "list"])[0]["url"], hub.url());
+
+    let again = json(&copy, &["backup", "hub", "restore", "--hub", &hub.url()]);
+    assert_eq!(again["notes"], 0, "{again}");
+    assert_eq!(again["hubs"], 1);
+    assert_eq!(again["problems"], serde_json::json!([]));
+    assert_eq!(available_msat(&copy), (balance, 0));
+    assert_eq!(json(&copy, &["hub", "list"]).as_array().unwrap().len(), 1);
+    let text = ok(wallet(
+        &copy,
+        &["backup", "hub", "restore", "--hub", &hub.url()],
+        None,
+    ));
+    assert!(text.contains("restored from the backup of"), "{text}");
+}
+
+/// Words that are not 24 words, or a hub keeping nothing of the wallet,
+/// restore nothing and say so; the words are never an argument.
+#[test]
+fn a_restore_refuses_bad_words_and_says_when_no_hub_keeps_a_backup() {
+    let hub = Server::with_backups(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 5_000);
+    let words = json(&alice, &["backup", "words"])["words"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let bad = dir.path().join("bad").join("wallet.sqlite");
+    let args = ["--json", "init", "--restore", "--hub", &hub.url()];
+    failed(
+        wallet(&bad, &args, Some("not recovery words\n")),
+        1,
+        "not recovery words",
+    );
+    assert!(!bad.exists());
+    failed(
+        wallet(&bad, &["init", "--restore"], Some(&words)),
+        1,
+        "no hub to ask",
+    );
+    assert!(!bad.exists());
+
+    // Written nowhere yet: nothing to take, the wallet made all the same.
+    let empty = dir.path().join("empty").join("wallet.sqlite");
+    let said = json_in(&empty, &["init", "--restore", "--hub", &hub.url()], &words);
+    assert!(said["restored"]["made_at"].is_null(), "{said}");
+    let text = ok(wallet(
+        &empty,
+        &["backup", "hub", "restore", "--hub", &hub.url()],
+        None,
+    ));
+    assert!(text.contains("nothing restored"), "{text}");
+    failed(
+        wallet(
+            &empty,
+            &["init", "--restore", "--hub", &hub.url()],
+            Some(&words),
+        ),
+        1,
+        "",
+    );
+}
+
+/// A terminal is asked for the words, which are not an argument.
+#[cfg(unix)]
+#[test]
+fn a_restore_asks_a_terminal_for_its_words() {
+    let hub = Server::with_backups(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 5_000);
+    let words = json(&alice, &["backup", "words"])["words"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    json(&alice, &["backup", "hub", "now"]);
+    let (balance, _) = available_msat(&alice);
+
+    let copy = dir.path().join("copy").join("wallet.sqlite");
+    let args = ["init", "--restore", "--hub", &hub.url()];
+    let (output, shown) = support::answered(&copy, &args, &format!("{words}\n"));
+    assert!(output.status.success(), "{shown}");
+    assert!(shown.contains("Recovery words"), "{shown}");
+    assert_eq!(available_msat(&copy), (balance, 0));
+}

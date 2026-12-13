@@ -2,16 +2,22 @@
 //! hubs it trusts, which keep them, and the audits that read them back.
 
 use clap::Subcommand;
+use licash_nostr::Route;
 use licash_transport::Http;
 use licash_wallet::{AuditOutcome, BackupOutcome, HubBackup, Wallet};
 use serde_json::{json, Value};
 
-use crate::{background::Collection, say, show};
+use crate::{background::Collection, restore, say, show};
 
 const DAY: u64 = 86_400;
 
 #[derive(Subcommand)]
 pub enum BackupCommand {
+    /// Show the 24 recovery words of this wallet's seed.
+    ///
+    /// Sensitive: whoever has them can restore this wallet and spend what
+    /// it holds at its hubs. `init --restore` takes them back on stdin.
+    Words,
     /// Backups kept at hubs: status, write now, turn on or off.
     ///
     /// The wallet seals what it needs to restore from its words (its notes
@@ -33,6 +39,20 @@ pub enum HubCommand {
     /// Without waiting for the hub's own time of the day: a hub written to
     /// today, whose backup has not changed, is left alone.
     Now,
+    /// Restore again from the backups hubs keep of this wallet's seed.
+    ///
+    /// Merges what the hubs hold into this wallet, as `init --restore` did:
+    /// nothing it holds is changed, so it is safe to repeat, as for a hub
+    /// that was unreachable the first time. The hubs asked are those of
+    /// --hub, else the recommended ones, and the wallet's own.
+    Restore {
+        /// A hub to ask for backups. Repeat it for more.
+        #[arg(long = "hub", value_name = "URL")]
+        hubs: Vec<String>,
+        /// Also ask the hubs announced on Nostr.
+        #[arg(long)]
+        discover: bool,
+    },
     /// Write backups to hubs (the default).
     On,
     /// Write no backups, and audit none. What hubs keep stays until they
@@ -43,10 +63,17 @@ pub enum HubCommand {
 pub async fn run(
     wallet: &Wallet<Http>,
     command: &BackupCommand,
-    background: &Collection,
+    (background, route): (&Collection, &Route),
     json: bool,
 ) -> anyhow::Result<()> {
-    let BackupCommand::Hub { command } = command;
+    let command = match command {
+        BackupCommand::Hub { command } => command,
+        BackupCommand::Words => {
+            let words = restore::words_of(&wallet.backup_seed()?)?;
+            show(json, json!({ "words": words }), words);
+            return Ok(());
+        }
+    };
     match command {
         HubCommand::Status => status(wallet, json)?,
         HubCommand::Now => {
@@ -59,9 +86,9 @@ pub async fn run(
                 return Ok(());
             }
             let _turn = background.wait_for_turn().await;
-            let end_of_day = (now() / DAY + 1) * DAY - 1;
-            let round = wallet.backup_round(end_of_day).await?;
-            let audits = wallet.backup_audit(end_of_day).await?;
+            let now = now();
+            let round = wallet.backup_round_now(now).await?;
+            let audits = wallet.backup_audit_now(now).await?;
             let (mut rows, mut lines) = (Vec::new(), Vec::new());
             for (url, outcome) in &round.hubs {
                 let audit = audits.iter().find(|(u, _)| u == url).map(|(_, a)| a);
@@ -80,6 +107,13 @@ pub async fn run(
                 json!({ "enabled": true, "hubs": rows, "warnings": round.warnings }),
                 lines.join("\n"),
             );
+        }
+        HubCommand::Restore { hubs, discover } => {
+            let _turn = background.wait_for_turn().await;
+            let urls = restore::sources(hubs, *discover, wallet, route).await?;
+            let restored = wallet.restore_from_hubs(&urls, now()).await?;
+            let (told, said) = restore::told(&restored);
+            show(json, told, said);
         }
         HubCommand::On | HubCommand::Off => {
             let on = matches!(command, HubCommand::On);
@@ -257,7 +291,7 @@ fn audited(outcome: &AuditOutcome) -> (Value, Option<String>) {
     (value, said)
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())

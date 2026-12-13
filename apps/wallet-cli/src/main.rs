@@ -38,6 +38,7 @@ mod pay;
 mod payout;
 mod qr;
 mod receive;
+mod restore;
 mod say;
 mod setup;
 mod upgrade;
@@ -229,6 +230,19 @@ enum Command {
         /// first block its hubs serve tweaks of.
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
+        /// Restore from recovery words (`backup words` shows them) instead
+        /// of making a new seed: read from stdin, not shown on a terminal,
+        /// never an argument. The hubs asked for backups are those of
+        /// --hub, else the recommended ones; its coins on Bitcoin are
+        /// looked for from the first block its hubs serve tweaks of.
+        #[arg(long)]
+        restore: bool,
+        /// A hub to ask for backups when restoring. Repeat it for more.
+        #[arg(long = "hub", value_name = "URL", requires = "restore")]
+        hubs: Vec<String>,
+        /// Also ask the hubs announced on Nostr when restoring.
+        #[arg(long, requires = "restore")]
+        discover: bool,
     },
     /// Hubs: trust one, list them, agree to their fees.
     Hub {
@@ -931,13 +945,19 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
     let (transport, tor) = transport_at(&path, cli.tor, cli.proxy.as_deref())?;
     let json = cli.json;
     match cli.command {
-        Command::Init { network, chain } => {
-            let given = match std::env::var(RECOMMENDED_HUBS) {
-                Ok(text) => Some(text),
-                Err(std::env::VarError::NotPresent) => None,
-                Err(e) => bail!("{RECOMMENDED_HUBS}: {e}"),
-            };
-            let hubs = recommended_hubs(given.as_deref(), network)?;
+        Command::Init {
+            network,
+            chain,
+            restore,
+            hubs: asked,
+            discover,
+        } => {
+            if restore {
+                let route = route(tor, cli.proxy.as_deref())?;
+                return restore::init(&path, network, transport, (route, asked, discover), json)
+                    .await;
+            }
+            let hubs = recommended_hubs_env(network)?;
             let route = match hubs.is_empty() {
                 true => None,
                 false => Some(route(tor, cli.proxy.as_deref())?),
@@ -1585,7 +1605,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         }
         Command::Backup { ref command } => {
             let background = background::Collection::new(path.clone(), &cli);
-            return backup::run(&wallet, command, &background, json).await;
+            let route = route(tor, cli.proxy.as_deref())?;
+            return backup::run(&wallet, command, (&background, &route), json).await;
         }
         Command::Contract {
             command: ContractCommand::Setup { command },
@@ -1857,6 +1878,30 @@ async fn trust_hub(
 
 /// The env var naming the hubs `init` trusts at once, as JSON by network.
 const RECOMMENDED_HUBS: &str = "LICASH_RECOMMENDED_HUBS";
+
+/// The hubs [`RECOMMENDED_HUBS`] recommends for `network`.
+fn recommended_hubs_env(network: ChainProfile) -> anyhow::Result<Vec<Recommended>> {
+    let given = match std::env::var(RECOMMENDED_HUBS) {
+        Ok(text) => Some(text),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(e) => bail!("{RECOMMENDED_HUBS}: {e}"),
+    };
+    recommended_hubs(given.as_deref(), network)
+}
+
+/// Make the directory of the wallet's file, private to its owner.
+fn private_parent(path: &Path) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        let mut create = std::fs::DirBuilder::new();
+        create.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut create, 0o700);
+        create
+            .create(dir)
+            .with_context(|| format!("creating {}", dir.display()))?;
+    }
+    Ok(())
+}
 
 /// A hub recommended to start with: its address and the name shown.
 #[derive(Debug, PartialEq, Eq)]
@@ -2218,15 +2263,7 @@ async fn init(
     (recommended, route): (&[Recommended], Option<Route>),
     json: bool,
 ) -> anyhow::Result<()> {
-    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        let mut create = std::fs::DirBuilder::new();
-        create.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut create, 0o700);
-        create
-            .create(dir)
-            .with_context(|| format!("creating {}", dir.display()))?;
-    }
+    private_parent(path)?;
     let mut seed = [0; 32];
     OsRng.fill_bytes(&mut seed);
     let source = chain.map(payout::source).transpose()?;
