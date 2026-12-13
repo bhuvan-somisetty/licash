@@ -1,7 +1,7 @@
 //! A Groth16 setup of her own (docs/sp1.md, "A setup of her own"): made
-//! with `licash-setup make`, paid for to a hub (the hub's fee for it, a
-//! payment of the wallet's notes), uploaded to it, then named at `contract
-//! open --setup`.
+//! with `licash-setup make`, paid for to a hub (the hub's fee for it, the
+//! public fee of a spend of the wallet's notes), uploaded to it, then named
+//! at `contract open --setup`.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -24,8 +24,9 @@ pub enum SetupCommand {
     /// Upload the setup at DIR (`licash-setup make`'s output) to HUB, a
     /// hub that opens contracts under a setup of hers (its info's
     /// `own_setup_fee`), after paying it that fee from the wallet's notes
-    /// at HUB, besides the hub's fee for the payment: it buys one check of
-    /// the setup, which a transcript that does not verify uses up. Gigabytes:
+    /// at HUB, as the public fee of a spend of them to the wallet itself,
+    /// besides the hub's fee for the spend: it buys one check of the setup,
+    /// which a transcript that does not verify uses up. Gigabytes:
     /// the parts the hub holds already are not sent again. The hub then
     /// checks it (hours) and tests it: `contract setup status` says how far
     /// it got.
@@ -153,10 +154,20 @@ async fn post(
     }
 }
 
-/// Pay `hub` for the check of setup `digest`, its fee for it from the
-/// wallet's notes there. A payment made and not posted before (a stop
-/// between) is posted first, not paid again: the hub refuses it if it paid
-/// for another setup, or its check is had.
+/// The payments tried for one setup: one more only if the hub gave the
+/// last up for its fee, or refused it when posted after a stop.
+const ATTEMPTS: u8 = 2;
+
+/// The key a payment for setup `digest` is made under, `attempt` of them.
+fn payment_key(digest: &[u8; 32], attempt: u8) -> [u8; 32] {
+    licash::crypto::tagged_hash("licash/setup/payment", &[digest, &[attempt]])
+}
+
+/// Pay `hub` for the check of setup `digest`: its fee for it as the public
+/// fee of a spend of the wallet's notes there ([`Wallet::pay_hub`]), then
+/// the spend posted to it. A payment made and not posted before (a stop
+/// between) is finished and posted first, not paid again: the hub refuses
+/// it if it paid for another setup, or its check is had.
 async fn pay(
     wallet: &Wallet<Http>,
     hub: &str,
@@ -167,28 +178,42 @@ async fn pay(
     let info = wallet.hub_info(hub).await?;
     let fee = (info.contracts.as_ref()).and_then(|c| c.range.own_setup_fee);
     let fee = fee.with_context(|| format!("{hub} opens no contract under a setup of hers"))?;
-    let amount = Msat::sats(fee);
-    let at = hub.trim_end_matches('/');
-    let last = wallet.sends()?.into_iter().find(|s| {
-        s.hub.trim_end_matches('/') == at && s.payee == info.address && s.amount == amount
-    });
-    if let Some(sent) = last.filter(|s| s.state == State::Done) {
-        let release = wallet.payment_release(&sent.id)?;
-        if let Ok(status) = post(hub, digest, &release, proxy).await? {
-            return Ok(status);
+    let price = Msat::sats(fee);
+    for attempt in 0..ATTEMPTS {
+        let key = payment_key(digest, attempt);
+        let (id, before) = match wallet.sent_by_key(&key)? {
+            Some(sent) => match sent.state {
+                State::Abandoned(_) => continue,
+                State::Done => (sent.id, true),
+                _ => (wallet.finish_send(&sent.id).await?.id, true),
+            },
+            None => {
+                if !json {
+                    eprintln!("paying {hub} {} for the check", crate::say::sat(price));
+                }
+                match wallet.pay_hub(hub, price, key).await {
+                    Ok(paid) => (paid.id, false),
+                    Err(licash_wallet::Error::Refused { problem, .. })
+                        if problem.code == licash_api::Code::Fee =>
+                    {
+                        continue
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        };
+        if !before {
+            crate::refresh(wallet).await;
+        }
+        let release = wallet.payment_release(&id)?;
+        let posted = post(hub, digest, &release, proxy).await;
+        match posted.with_context(|| format!("payment {id} made, not posted: upload again"))? {
+            Ok(status) => return Ok(status),
+            Err(_) if before => continue,
+            Err(why) => bail!("{hub}: payment {id} refused ({why})"),
         }
     }
-    if !json {
-        eprintln!("paying {hub} {} for the check", crate::say::sat(amount));
-    }
-    let paid = wallet.send(hub, &info.address, amount).await?;
-    crate::refresh(wallet).await;
-    let release = wallet.payment_release(&paid.id)?;
-    let posted = post(hub, digest, &release, proxy).await;
-    match posted.with_context(|| format!("payment {} made, not posted: upload again", paid.id))? {
-        Ok(status) => Ok(status),
-        Err(why) => bail!("{hub}: payment {} refused ({why})", paid.id),
-    }
+    bail!("{hub}: no payment for the check was accepted")
 }
 
 fn said(status: &Status) -> String {
