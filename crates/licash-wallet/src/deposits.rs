@@ -425,7 +425,7 @@ impl<T: Transport> Wallet<T> {
 
     /// [`Wallet::refund_deposit`] made with no one asked, at the chain's
     /// `estimate` (the least relayed without one), its fee a
-    /// [`REFUND_SHARE`]th of `value` at most: a spike, or an estimate gone
+    /// `REFUND_SHARE`th of `value` at most: a spike, or an estimate gone
     /// wrong, takes no more of the coin, whose refund then waits for fees
     /// to fall, or for its owner to pay more. At the least relayed even
     /// should that pay more, or no refund would ever be taken.
