@@ -17,7 +17,7 @@ data class ActionStage(val label: String, val at: Long, val ended: Long? = null)
  * order. One per screen, a new action starting it afresh ([begin]). Fed from
  * any thread, read by the composition.
  */
-class ActionProgress {
+class ActionProgress(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     var stages: List<ActionStage> by mutableStateOf(emptyList())
         private set
 
@@ -29,7 +29,7 @@ class ActionProgress {
     fun begin(): Observing {
         stages = emptyList()
         val mine = ++action
-        return Observing { label -> stage(mine, label, SystemClock.elapsedRealtime()) }
+        return Observing { label -> stage(mine, label, clock()) }
     }
 
     /** The action under way reached `label` at `now`; the same one again, or none, says nothing new. */

@@ -31,9 +31,9 @@ class ActionProgressTest {
 
     @Test
     fun aNewActionStartsAfreshAndIgnoresALateWordFromTheLast() {
-        val progress = ActionProgress()
+        val progress = ActionProgress { 1_000L }
         val first = progress.begin()
-        first.say("Contacting the hub")
+        first.listener.stage("Contacting the hub")
         assertEquals(listOf("Contacting the hub"), progress.stages.map { it.label })
         val second = progress.begin()
         assertEquals(emptyList<ActionStage>(), progress.stages)
