@@ -396,6 +396,43 @@ fn a_lock_is_certified_once_and_paid_on_its_preimage() {
 }
 
 #[test]
+fn whoever_holds_the_preimage_settles_a_lock_and_it_pays_only_its_payee() {
+    let (files, hub, mut chain) = setup(policy());
+    let keyset = issuer(&files).keyset().clone();
+    let l = standard(&files, terms(&hub, chain.height() + 5, 1));
+    let late = standard(&files, terms(&hub, chain.height() + 5, 1));
+    hub.lock(&l.signed, &l.witness).unwrap();
+    hub.lock(&late.signed, &late.witness).unwrap();
+
+    let paid = hub.settle(&l.id(), &SECRET).unwrap();
+    let paid_to = |who: u8| -> Msat {
+        owner(who)
+            .scan_key()
+            .receive(&keyset, l.signed.proposal())
+            .unwrap()
+            .iter()
+            .filter(|r| r.branch == Branch::Pay)
+            .map(|r| r.derivation.amount())
+            .sum()
+    };
+    assert_eq!(paid.len(), l.pay.len());
+    assert_eq!(paid_to(2), sats(3));
+    assert_eq!(paid_to(3), Msat::ZERO);
+    assert_eq!(
+        bytes(&hub.settle(&l.id(), &SECRET).unwrap()),
+        bytes(&paid),
+        "asked again, the same issuances"
+    );
+
+    chain.mine(&hub, 5);
+    chain.sync(&hub);
+    assert_eq!(
+        refused(hub.settle(&late.id(), &SECRET)),
+        Refusal::LockExpired
+    );
+}
+
+#[test]
 fn each_branch_owes_its_flat_fee_and_is_counted_when_issued() {
     let (files, hub, chain) = setup(policy());
     let (bob, payer) = (owner(2).address(), owner(1).address());

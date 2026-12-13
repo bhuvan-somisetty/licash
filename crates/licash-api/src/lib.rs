@@ -914,7 +914,9 @@ pub struct LockView {
     pub checkpoint: Option<Checkpoint>,
 }
 
-/// Issue the pay branch of `lock` for `preimage`.
+/// Issue the pay branch of `lock` for `preimage`. Anyone holding the
+/// preimage may ask it, with no signature: the outputs were fixed when the
+/// lock was made, so issuing them pays only its payee.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settle {
     pub lock: Hex,

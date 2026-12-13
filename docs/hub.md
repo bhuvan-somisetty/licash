@@ -80,6 +80,11 @@ amounts whole sats: a contract's cap and price, payouts, and a
 claim, which pays the notes it names to the sat below. A wallet pays the
 notes the hub knows the amount of to itself (`refresh`) to hide them.
 
+`POST /v1/settle` carries no signature: whoever holds a hash lock's preimage
+may ask it. The pay outputs were fixed when the lock was made, so the
+issuances it returns pay only the lock's payee, and asking again returns the
+same ones.
+
 A lock is refunded once it expired at depth unactivated, or at once if the
 owners of all its pay outputs give them up: each signs her notes' identities
 over a release (`licash::release`), and whoever holds them all asks
