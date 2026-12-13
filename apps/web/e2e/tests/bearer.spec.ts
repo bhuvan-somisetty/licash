@@ -123,7 +123,7 @@ async function openPending(page: Page) {
 async function expectClaimed(page: Page, sats: number) {
   await openActivity(page);
   const amount = `${sats.toLocaleString("en-US")} sat`;
-  const row = page.getByTestId("activity").filter({ hasText: "Bearer note" }).filter({ hasText: `−${amount}` });
+  const row = page.getByTestId("activity").filter({ hasText: "Bearer note" }).filter({ hasText: `−${sats.toLocaleString("en-US")}.000 sat` });
   // Opening a waiting note checks the hubs. A background check may already have marked it taken.
   await row.click();
   const claimed = page.getByTestId("bearer-gone");
@@ -250,7 +250,7 @@ test("4. the second wallet pastes the text, is shown the note and its fee, and t
   // Its line in the history: the note as it is, and its details the fee.
   const line = b.getByTestId("activity").first();
   await expect(line).toContainText("Bearer note");
-  await expect(line).toContainText("+5,000 sat");
+  await expect(line).toContainText("+5,000.000 sat");
   await line.click();
   await expect(b.getByTestId("amount")).toContainText("5,000");
   await expect(b.getByTestId("fee")).toBeVisible();
