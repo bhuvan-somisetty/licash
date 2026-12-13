@@ -11,6 +11,7 @@ import org.licash.core.Kind
 import org.licash.core.Holding
 import org.licash.core.LnurlPay
 import org.licash.core.PayQuote
+import org.licash.core.PayoutQuote
 import org.licash.core.State
 
 class SendTest {
@@ -126,5 +127,17 @@ class SendTest {
         assertTrue(takes(tiny, 1))
         assertFalse(takes(pay, 0))
         assertFalse(takes(pay, null))
+    }
+
+    private fun payout(amount: ULong, least: ULong) = PayoutQuote(
+        address = "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", amount = amount, feeMsat = 0uL, providerFeeMsat = 0uL,
+        claimFee = 0uL, lockFeeMsat = 0uL, leastAmount = least, hub = "hub", provider = "provider",
+        providerName = null, depth = 0u,
+    )
+
+    @Test
+    fun a_payout_says_the_least_the_address_gets_only_when_fees_may_eat_into_it() {
+        assertEquals("At least 7,600 sat arrives", spikeLeast(payout(8_000uL, 7_600uL)))
+        assertNull(spikeLeast(payout(8_000uL, 8_000uL)))
     }
 }

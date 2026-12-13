@@ -1369,12 +1369,19 @@ private fun Payout(quote: PayoutQuote, own: Boolean, several: Boolean, pay: () -
                 arrives(quote.depth, LocalBlockSeconds.current).replaceFirstChar { it.uppercase() },
                 payoutFee(amount, quote.feeMsat, quote.lockFeeMsat, quote.providerFeeMsat, satToMsat(quote.claimFee), quoted = true),
             ) +
-            listOfNotNull(if (several) Fact("From", name(quote.hub), "from") else null),
+            listOfNotNull(
+                if (several) Fact("From", name(quote.hub), "from") else null,
+                spikeLeast(quote)?.let { Fact("If fees spike", it, "spike-least") },
+            ),
         "Send",
         pay,
         more = more,
     )
 }
+
+/** What the address gets should fees spike before the claim confirms, when less than the quote, else nothing. */
+internal fun spikeLeast(quote: PayoutQuote): String? =
+    if (quote.leastAmount < quote.amount) "At least ${sat(quote.leastAmount)} arrives" else null
 
 /** A long address, its ends shown. */
 internal fun shortAddress(address: String): String =
