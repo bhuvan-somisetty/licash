@@ -767,6 +767,38 @@ async fn a_coin_left_out_of_the_blocks_is_canceled_before_it_times_out() {
     ));
 }
 
+#[tokio::test]
+async fn fee_spike_while_canceling_an_unconfirmed_payout() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.pay_out(1_000).await;
+    let funding = eco.pool.waiting().remove(0);
+    eco.mine_to(timeout(&eco) - 12);
+    let mut previous = funding;
+    for vb in [10, 50, 200] {
+        eco.pool.estimate(Some(rate(vb)));
+        eco.follow().await;
+        let waiting = eco.pool.waiting();
+        assert_eq!(waiting.len(), 1);
+        let cancel = &waiting[0];
+        assert_eq!(
+            cancel.input[0].previous_output,
+            previous.input[0].previous_output
+        );
+        let fee = STOCK - pays(cancel);
+        assert!(fee >= rate(vb).fee_wu(cancel.weight()).unwrap().to_sat());
+        assert!(fee >= STOCK - pays(&previous) + cancel.vsize() as u64);
+        previous = cancel.clone();
+    }
+    eco.restart();
+    eco.pool.estimate(None);
+    eco.follow().await;
+    assert_eq!(eco.pool.waiting(), std::slice::from_ref(&previous));
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Failed);
+    assert_eq!(eco.provider_coins(), pays(&previous));
+}
+
 /// A cancel the provider's wallet found in a block a chain source behind it
 /// does not reach yet: not counted buried, so the payout waits, and fails
 /// once the source catches up.
@@ -856,6 +888,61 @@ async fn a_refund_left_out_of_the_blocks_is_made_again_at_a_rising_rate() {
     eco.pool.mine();
     eco.follow().await;
     assert_eq!(eco.stage(), Stage::Refunded);
+}
+
+#[tokio::test]
+async fn fee_spike_across_outstanding_refunds_survives_a_restart() {
+    const COUNT: u32 = 6;
+    let eco = Eco::new(STOCK, TERMS).await;
+    let mut coins = Vec::new();
+    for _ in 0..COUNT {
+        eco.client
+            .receive(&eco.net.pay(A, &eco.client.address(), HELD))
+            .unwrap();
+        eco.pay_out(2_000).await;
+        let funded = eco.pool.mine();
+        assert_eq!(funded.len(), 1);
+        coins.push(funded[0].compute_txid());
+        eco.follow().await;
+    }
+    let records = eco.provider().records(COUNT).unwrap();
+    eco.mine_to(records.iter().map(|r| r.expiry).max().unwrap());
+    eco.follow().await;
+    let first = eco.pool.waiting();
+    assert_eq!(first.len(), coins.len());
+    eco.pool.estimate(Some(rate(500)));
+    eco.follow().await;
+    let refunds = eco.pool.waiting();
+    assert_eq!(refunds.len(), coins.len());
+    for coin in &coins {
+        let spends = |tx: &&Transaction| tx.input[0].previous_output.txid == *coin;
+        let old = first.iter().find(spends).unwrap();
+        let new = refunds.iter().find(spends).unwrap();
+        assert_eq!(new.input[0].previous_output, old.input[0].previous_output);
+        assert_eq!(new.output[0].script_pubkey, old.output[0].script_pubkey);
+        assert!(pays(new) < pays(old));
+        assert_eq!(
+            new.output[0].value,
+            new.output[0].script_pubkey.minimal_non_dust()
+        );
+    }
+    eco.restart();
+    for estimate in [None, Some(ONE_SAT)] {
+        eco.pool.estimate(estimate);
+        eco.follow().await;
+        assert_eq!(eco.pool.waiting(), refunds);
+    }
+    let balance = eco.provider_coins();
+    eco.pool.mine();
+    eco.follow().await;
+    let settled = eco.provider().records(COUNT).unwrap();
+    assert_eq!(settled.len(), coins.len());
+    assert!(settled.iter().all(|r| r.stage == Stage::Refunded));
+    assert_eq!(
+        eco.provider_coins(),
+        balance + refunds.iter().map(pays).sum::<u64>()
+    );
+    assert!(eco.pool.waiting().is_empty());
 }
 
 /// A payout's coin looked through to three blocks past its own, which

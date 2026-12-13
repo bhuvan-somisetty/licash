@@ -62,6 +62,8 @@ struct Pool {
     net: Arc<Net>,
     view: View,
     txs: Arc<Mutex<Vec<Transaction>>>,
+    estimate: Arc<Mutex<Result<Option<FeeRate>, String>>>,
+    asked: Arc<Mutex<Vec<u16>>>,
 }
 
 impl Pool {
@@ -123,9 +125,10 @@ impl Chain for Pool {
 
     fn fee_rate(
         &self,
-        _blocks: u16,
+        blocks: u16,
     ) -> impl std::future::Future<Output = Result<Option<FeeRate>, String>> + Send {
-        std::future::ready(Ok(Some(FeeRate::from_sat_per_vb_u32(1))))
+        self.asked.lock().unwrap().push(blocks);
+        std::future::ready(self.estimate.lock().unwrap().clone())
     }
 }
 
@@ -198,6 +201,8 @@ impl Eco {
             net: net.clone(),
             view: net.view(A),
             txs: Arc::default(),
+            estimate: Arc::new(Mutex::new(Ok(Some(FeeRate::from_sat_per_vb_u32(1))))),
+            asked: Arc::default(),
         };
         Self {
             net,
@@ -1386,4 +1391,366 @@ async fn a_deposit_paid_on_waits_a_little_for_its_claim_by_the_key_path() {
     eco.hand_back(&hash, &signed).await.unwrap();
     eco.follow().await;
     assert_eq!(eco.pool.waiting(), vec![signed]);
+}
+
+/// Claims of deposits' coins while the chain's fee estimate moves: the
+/// provider claims before the coin times out whatever the estimate does,
+/// each claim replacing the last only by paying more.
+const SPIKED: u64 = 2_000;
+
+/// A rate of `sat_per_vb` sat/vB in sat/kwu.
+fn per_vb(sat_per_vb: u64) -> u64 {
+    sat_per_vb * 250
+}
+
+/// What `kwu` sat/kwu pays a transaction of `tx`'s weight.
+fn fee_at(tx: &Transaction, kwu: u64) -> u64 {
+    FeeRate::from_sat_per_kwu(kwu)
+        .fee_wu(tx.weight())
+        .unwrap()
+        .to_sat()
+}
+
+/// The blocks asked of the estimate `left` blocks before the deadline.
+fn target(left: u32) -> u16 {
+    (left / 2).clamp(1, 144) as u16
+}
+
+impl Eco {
+    fn estimate_is(&self, estimate: Result<Option<FeeRate>, String>) {
+        *self.pool.estimate.lock().unwrap() = estimate;
+    }
+
+    fn estimate_kwu(&self, kwu: u64) {
+        self.estimate_is(Ok(Some(FeeRate::from_sat_per_kwu(kwu))));
+    }
+
+    fn pays(&self, hash: &[u8; 32]) -> u64 {
+        self.provider.deposit_record(hash).unwrap().unwrap().pays
+    }
+
+    fn fee_of(&self, hash: &[u8; 32], tx: &Transaction) -> u64 {
+        let paid: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
+        self.pays(hash) - paid
+    }
+
+    fn dust(&self, tx: &Transaction) -> u64 {
+        tx.output[0].script_pubkey.minimal_non_dust().to_sat()
+    }
+
+    /// A deposit of [`SPIKED`] told of, its notes claimed by its wallet,
+    /// the provider not yet following.
+    async fn claimed(&self, seed: u8) -> [u8; 32] {
+        let hash = self.funded(SPIKED, seed).await;
+        let lock = self.lock(&hash);
+        self.payee.claim(A, &lock, &[seed; 32]).await.unwrap();
+        hash
+    }
+
+    /// Blocks mined until `left` remain before the deposit's coin times
+    /// out.
+    async fn until_left(&self, hash: &[u8; 32], left: u32) {
+        let timeout = self.provider.deposit_record(hash).unwrap().unwrap().timeout;
+        self.mine(timeout - left - self.height()).await;
+    }
+
+    fn left(&self, hash: &[u8; 32]) -> u32 {
+        let timeout = self.provider.deposit_record(hash).unwrap().unwrap().timeout;
+        timeout - self.height()
+    }
+
+    /// The one claim waiting in the mempool, the one the provider keeps.
+    fn only_claim(&self, hash: &[u8; 32]) -> Transaction {
+        let waiting = self.pool.waiting();
+        assert_eq!(waiting.len(), 1, "{waiting:?}");
+        let record = self.provider.deposit_record(hash).unwrap().unwrap();
+        assert_eq!(record.sweep.as_ref(), Some(&waiting[0]));
+        waiting[0].clone()
+    }
+
+    /// `new` takes the place of `old` in a node's mempool: the same coin
+    /// and payee, the fee higher by the relay's increment and the rate
+    /// higher.
+    fn assert_replaces(&self, hash: &[u8; 32], old: &Transaction, new: &Transaction) {
+        assert_eq!(new.input[0].previous_output, old.input[0].previous_output);
+        assert_eq!(new.output.len(), 1);
+        assert_eq!(new.output[0].script_pubkey, old.output[0].script_pubkey);
+        assert_ne!(new.compute_txid(), old.compute_txid());
+        let (new_fee, old_fee) = (self.fee_of(hash, new), self.fee_of(hash, old));
+        assert!(
+            new_fee >= old_fee + new.vsize() as u64,
+            "{new_fee} for {old_fee}"
+        );
+        assert!(
+            u128::from(new_fee) * u128::from(old.weight().to_wu())
+                > u128::from(old_fee) * u128::from(new.weight().to_wu())
+        );
+        assert!(new.output[0].value.to_sat() >= self.dust(new));
+    }
+
+    /// The claim mined, the deposit swept once deep enough, nothing lost.
+    async fn settles(&self, hash: &[u8; 32], claim: &Transaction) {
+        assert_eq!(self.pool.mine(), vec![claim.clone()]);
+        self.follow().await;
+        assert_eq!(self.state(hash), DepositState::Paid);
+        self.mine(1).await;
+        self.follow().await;
+        assert_eq!(self.state(hash), DepositState::Swept);
+        assert_eq!(self.provider.open_deposits().unwrap(), 0);
+        let fallback = self.provider.wallet().fallback_address().unwrap();
+        assert_eq!(claim.output[0].script_pubkey, fallback.script_pubkey());
+    }
+}
+
+/// The estimate rising: each claim is replaced by one at the new rate, a
+/// rise too small to replace it by one paying the relay's increment more,
+/// and a falling estimate leaves the last claim be.
+#[tokio::test]
+async fn fee_spike_a_deposits_claim_is_replaced_as_the_estimate_rises_and_settles() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.claimed(5).await;
+    let left = eco.left(&hash);
+    assert!(left > 100, "{left}");
+    eco.estimate_kwu(per_vb(2));
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Paid);
+    assert_eq!(eco.pool.asked.lock().unwrap().last(), Some(&target(left)));
+    let first = eco.only_claim(&hash);
+    assert_eq!(eco.fee_of(&hash, &first), fee_at(&first, per_vb(2)));
+    // The same estimate: nothing replaced.
+    eco.mine(1).await;
+    eco.follow().await;
+    assert_eq!(eco.only_claim(&hash), first);
+
+    let mut last = first;
+    for rate in [4, 8] {
+        eco.mine(1).await;
+        eco.estimate_kwu(per_vb(rate));
+        eco.follow().await;
+        let claim = eco.only_claim(&hash);
+        eco.assert_replaces(&hash, &last, &claim);
+        assert_eq!(eco.fee_of(&hash, &claim), fee_at(&claim, per_vb(rate)));
+        last = claim;
+    }
+
+    // Too small a rise to replace it by the rate: by the relay's increment.
+    eco.estimate_kwu(per_vb(8) + 10);
+    eco.follow().await;
+    let bumped = eco.only_claim(&hash);
+    eco.assert_replaces(&hash, &last, &bumped);
+    let fee = eco.fee_of(&hash, &bumped);
+    assert!(fee <= eco.fee_of(&hash, &last) + bumped.vsize() as u64 + 3);
+    last = bumped;
+
+    // Falling, missing, failing: the claim out stays.
+    for estimate in [
+        Ok(Some(FeeRate::from_sat_per_vb_u32(3))),
+        Ok(None),
+        Err("estimator down".to_owned()),
+    ] {
+        eco.mine(1).await;
+        eco.estimate_is(estimate);
+        eco.follow().await;
+        assert_eq!(eco.only_claim(&hash), last);
+    }
+    assert!(eco.alerts().is_empty());
+    eco.settles(&hash, &last).await;
+    assert!(eco.alerts().is_empty());
+}
+
+async fn claim_without_an_estimate(estimate: Result<Option<FeeRate>, String>) {
+    let eco = Eco::new(TERMS).await;
+    eco.estimate_is(estimate);
+    let hash = eco.claimed(5).await;
+    eco.follow().await;
+    // The operator's floor of 1 sat/vB while the deadline is far.
+    let mut last = eco.only_claim(&hash);
+    assert_eq!(eco.fee_of(&hash, &last), fee_at(&last, per_vb(1)));
+    let cap = eco.pays(&hash) - eco.dust(&last);
+    // The rate doubles for each 3 blocks fewer than 12 left.
+    for (left, factor) in [(12, 1), (9, 2), (6, 4), (3, 8), (1, 16)] {
+        eco.until_left(&hash, left).await;
+        eco.follow().await;
+        let claim = eco.only_claim(&hash);
+        if factor == 1 {
+            assert_eq!(claim, last);
+            continue;
+        }
+        eco.assert_replaces(&hash, &last, &claim);
+        let expected = fee_at(&claim, per_vb(factor)).min(cap);
+        // At the rate, or by the relay's increment where that is more.
+        let paid = eco.fee_of(&hash, &claim);
+        let most = (expected + 3).min(cap);
+        assert!(
+            (expected..=most).contains(&paid),
+            "{left} blocks left: {paid}"
+        );
+        // Alerted once, when the payer's refund is near.
+        assert_eq!(eco.alerts().len(), usize::from(left <= TERMS.sweep / 2));
+        last = claim;
+    }
+    // Paying all but dust at the end: the most the coin affords.
+    assert_eq!(last.output[0].value.to_sat(), eco.dust(&last));
+    eco.follow().await;
+    assert_eq!(eco.only_claim(&hash), last);
+    assert_eq!(eco.alerts().len(), 1);
+    assert!(
+        eco.alerts()[0].contains("unconfirmed"),
+        "{:?}",
+        eco.alerts()
+    );
+    eco.settles(&hash, &last).await;
+}
+
+/// Without an estimate the claim rises on the deadline alone, to all of
+/// the coin but dust.
+#[tokio::test]
+async fn fee_spike_a_deposits_claim_without_an_estimate_rises_to_the_deadline() {
+    claim_without_an_estimate(Ok(None)).await;
+}
+
+#[tokio::test]
+async fn fee_spike_a_deposits_claim_with_a_failing_estimator_rises_to_the_deadline() {
+    claim_without_an_estimate(Err("estimator down".to_owned())).await;
+}
+
+/// An estimate past what the coin can pay claims it for all but dust, and
+/// no later one, however high, makes the provider claim again.
+#[tokio::test]
+async fn fee_spike_an_extreme_estimate_claims_all_of_the_coin_but_dust_once() {
+    for estimate in [per_vb(1_000), FeeRate::MAX.to_sat_per_kwu()] {
+        let eco = Eco::new(TERMS).await;
+        let hash = eco.claimed(5).await;
+        eco.estimate_kwu(estimate);
+        eco.follow().await;
+        let claim = eco.only_claim(&hash);
+        assert_eq!(claim.output[0].value.to_sat(), eco.dust(&claim));
+        assert_eq!(
+            eco.fee_of(&hash, &claim),
+            eco.pays(&hash) - eco.dust(&claim)
+        );
+        eco.estimate_kwu(FeeRate::MAX.to_sat_per_kwu());
+        eco.follow().await;
+        assert_eq!(eco.only_claim(&hash), claim);
+        eco.until_left(&hash, 1).await;
+        eco.follow().await;
+        assert_eq!(eco.only_claim(&hash), claim);
+        eco.settles(&hash, &claim).await;
+    }
+}
+
+/// A spike after a claim went out at the old estimate, then a fall: the
+/// claim stands through the fall, and the deadline raises it past the
+/// fallen estimate only once its rate does.
+#[tokio::test]
+async fn fee_spike_a_fall_after_the_spike_leaves_the_claim_until_the_deadline_outbids_it() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.claimed(5).await;
+    eco.estimate_kwu(per_vb(10));
+    eco.follow().await;
+    let spiked = eco.only_claim(&hash);
+    assert_eq!(eco.fee_of(&hash, &spiked), fee_at(&spiked, per_vb(10)));
+    for fallen in [5, 1] {
+        eco.mine(1).await;
+        eco.estimate_kwu(per_vb(fallen));
+        eco.follow().await;
+        assert_eq!(eco.only_claim(&hash), spiked);
+    }
+    // 8 times the fallen estimate is below the spiked claim's rate still.
+    eco.until_left(&hash, 3).await;
+    eco.follow().await;
+    assert_eq!(eco.only_claim(&hash), spiked);
+    // 16 times it is above.
+    eco.until_left(&hash, 1).await;
+    eco.follow().await;
+    let late = eco.only_claim(&hash);
+    eco.assert_replaces(&hash, &spiked, &late);
+    eco.settles(&hash, &late).await;
+}
+
+/// A claim by the key path and one by the script replace one another as
+/// the estimate rises, whichever is out first, and a stale claim signed
+/// at a lower rate cannot take the place of the higher one out.
+#[tokio::test]
+async fn fee_spike_claims_by_the_key_path_and_by_the_script_replace_each_other() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.funded(SPIKED, 5).await;
+    eco.estimate_kwu(per_vb(2));
+    let stale = eco.cosigned(&hash, |_| {}).await;
+    assert!(by_key(&stale));
+    assert_eq!(eco.fee_of(&hash, &stale), fee_at(&stale, per_vb(2)));
+    eco.hand_back(&hash, &stale).await.unwrap();
+    assert_eq!(eco.only_claim(&hash), stale);
+    // Spiked: offered again at the new rate, and it takes the place.
+    eco.estimate_kwu(per_vb(8));
+    let high = eco.cosigned(&hash, |_| {}).await;
+    assert!(by_key(&high));
+    assert_eq!(eco.fee_of(&hash, &high), fee_at(&high, per_vb(8)));
+    eco.hand_back(&hash, &high).await.unwrap();
+    eco.assert_replaces(&hash, &stale, &high);
+    assert_eq!(eco.only_claim(&hash), high);
+    // The stale one handed back late, and no new offer at the same rate.
+    let late = eco.hand_back(&hash, &stale).await.unwrap_err();
+    assert_eq!(late.code, Code::Declined);
+    assert_eq!(eco.only_claim(&hash), high);
+    let secret = SecretKey::from_slice(&REFUND).unwrap();
+    let htlc = eco
+        .provider
+        .deposit_record(&hash)
+        .unwrap()
+        .unwrap()
+        .htlc()
+        .unwrap();
+    let ask = |nonce| licash_api::CosignStart::new(nonce);
+    let (_, nonce) = licash_onchain::cosign::start(&htlc, &secret).unwrap();
+    let same = eco
+        .provider
+        .cosign_deposit(&hash, &ask(nonce), &eco.pool)
+        .await;
+    assert_eq!(same.unwrap_err().code, Code::Declined);
+    // Spiked again once its notes are claimed: the provider's own claim
+    // by the script, heavier, takes the place of the one by the key path.
+    let lock = eco.lock(&hash);
+    eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+    eco.estimate_kwu(per_vb(12));
+    eco.follow().await;
+    let script = eco.only_claim(&hash);
+    assert!(!by_key(&script));
+    assert_eq!(eco.fee_of(&hash, &script), fee_at(&script, per_vb(12)));
+    eco.assert_replaces(&hash, &high, &script);
+    // A fall: no claim by the key path is offered at a lower rate.
+    eco.estimate_kwu(per_vb(3));
+    let (_, nonce) = licash_onchain::cosign::start(&htlc, &secret).unwrap();
+    let fallen = eco
+        .provider
+        .cosign_deposit(&hash, &ask(nonce), &eco.pool)
+        .await;
+    assert_eq!(fallen.unwrap_err().code, Code::Declined);
+    eco.follow().await;
+    assert_eq!(eco.only_claim(&hash), script);
+    assert!(eco.alerts().is_empty());
+    eco.settles(&hash, &script).await;
+}
+
+/// A claim by the script out, a spike makes the provider's offer of one by
+/// the key path at the new rate: lighter, and replacing it.
+#[tokio::test]
+async fn fee_spike_a_claim_by_the_script_is_replaced_by_one_by_the_key_path() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.claimed(5).await;
+    eco.estimate_kwu(per_vb(4));
+    eco.follow().await;
+    let script = eco.only_claim(&hash);
+    assert!(!by_key(&script));
+    eco.estimate_kwu(per_vb(10));
+    let key = eco.cosigned(&hash, |_| {}).await;
+    assert!(by_key(&key));
+    eco.hand_back(&hash, &key).await.unwrap();
+    eco.assert_replaces(&hash, &script, &key);
+    assert_eq!(eco.only_claim(&hash), key);
+    assert!(key.vsize() < script.vsize());
+    // Following does not undo it.
+    eco.follow().await;
+    assert_eq!(eco.only_claim(&hash), key);
+    eco.settles(&hash, &key).await;
 }
