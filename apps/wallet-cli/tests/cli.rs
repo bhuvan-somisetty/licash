@@ -3268,6 +3268,196 @@ fn coins_paid_on_bitcoin_are_found_spent_and_moved_to_notes() {
     );
 }
 
+/// A send of the wallet's in no block yet is sped up at the fee shown: a
+/// whole coin's pays its payee less, one with change takes it from the
+/// change; a spend in a block, or not the wallet's, is refused.
+#[test]
+fn a_pending_send_is_sped_up_at_the_fee_shown_and_one_in_a_block_is_refused() {
+    let hub = Server::with_tweaks(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", Some(&hub));
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let chain = hub.esplora().to_owned();
+    let onchain = |args: &[&str]| {
+        let mut all = vec!["--json", "onchain", "--chain", &chain];
+        all.extend(args);
+        serde_json::from_str::<Value>(&ok(wallet(&alice, &all, None))).unwrap()
+    };
+    let (_, sp, _) = on_bitcoin(&alice);
+    let (_, _, code) = on_bitcoin(&bob);
+    let (confirmed, whole, with_change) = (
+        hub.pay_silent(&sp, 2_000, 1),
+        hub.pay_silent(&sp, 3_000, 2),
+        hub.pay_silent(&sp, 4_000, 3),
+    );
+    hub.round();
+    onchain(&["scan"]);
+    let rate = |sat| bitcoin::FeeRate::from_sat_per_vb_u32(sat);
+    let spent = |tx: &bitcoin::Transaction| -> Vec<bitcoin::OutPoint> {
+        tx.input.iter().map(|i| i.previous_output).collect()
+    };
+    let sent = |txid: &Value| {
+        let txid = txid.as_str().unwrap();
+        let found = hub
+            .sent()
+            .into_iter()
+            .find(|t| t.compute_txid().to_string() == txid);
+        found.unwrap_or_else(|| panic!("{txid} not sent"))
+    };
+
+    // Unknown, then in a block: nothing to speed up.
+    let unknown = "11".repeat(32);
+    let by = |txid: &str, extra: &[&str]| {
+        let mut all = vec!["onchain", "--chain", &chain, "bump", txid];
+        all.extend(extra);
+        wallet(&alice, &all, None)
+    };
+    failed(by(&unknown, &[]), 1, "is not a spend of the wallet's");
+    let first = onchain(&["send", &code, "--coin", &confirmed.to_string(), "--all"]);
+    let first = first["txid"].as_str().unwrap().to_owned();
+    hub.confirm_sent();
+    hub.round();
+    onchain(&["scan"]);
+    failed(by(&first, &[]), 1, "nothing to speed up");
+
+    // A whole coin's send: the payee gets what the higher fee leaves.
+    let args = ["send", &code, "--coin", &whole.to_string(), "--all"];
+    let slow = onchain(&[&args[..], &["--fee-rate", "1"]].concat());
+    let old = sent(&slow["txid"]);
+    let old_fee = 3_000 - old.output[0].value.to_sat();
+    assert_eq!(old.output.len(), 1);
+    #[cfg(unix)]
+    {
+        let asking = [
+            "onchain",
+            "--chain",
+            &chain,
+            "bump",
+            slow["txid"].as_str().unwrap(),
+        ];
+        let asking = [&asking[..], &["--fee-rate", "4", "--ask"]].concat();
+        let (refused, shown) = support::answered(&alice, &asking, "n\n");
+        assert_eq!(refused.status.code(), Some(1), "{shown}");
+        let fee = rate(4).fee_wu(old.weight()).unwrap().to_sat();
+        assert!(
+            shown.contains(&format!(
+                "its fee from {old_fee} sat to {fee} sat, the payee getting {} sat instead of {} sat",
+                3_000 - fee,
+                3_000 - old_fee
+            )),
+            "{shown}"
+        );
+    }
+    let before = hub.sent().len();
+    let bumped = onchain(&["bump", slow["txid"].as_str().unwrap(), "--fee-rate", "4"]);
+    assert_eq!(hub.sent().len(), before + 1);
+    let new = sent(&bumped["txid"]);
+    let fee = rate(4).fee_wu(new.weight()).unwrap().to_sat();
+    assert_eq!(bumped["replaced"], slow["txid"]);
+    assert_eq!(bumped["fee"], fee);
+    assert_eq!(spent(&new), spent(&old));
+    assert_eq!(new.output[0].value.to_sat(), 3_000 - fee);
+    assert_eq!(new.output[0].script_pubkey, old.output[0].script_pubkey);
+
+    // A send with change: the change pays the rise, the payee's is kept.
+    let paying = ["send", &code, "1000", "--coin", &with_change.to_string()];
+    let slow = onchain(&[&paying[..], &["--fee-rate", "1"]].concat());
+    let old = sent(&slow["txid"]);
+    assert_eq!(old.output.len(), 2);
+    let held: u64 = old.output.iter().map(|o| o.value.to_sat()).sum();
+    let old_fee = 4_000 - held;
+    #[cfg(unix)]
+    let fee = rate(3).fee_wu(old.weight()).unwrap().to_sat();
+    #[cfg(unix)]
+    {
+        let asking = [
+            "onchain",
+            "--chain",
+            &chain,
+            "bump",
+            slow["txid"].as_str().unwrap(),
+        ];
+        let asking = [&asking[..], &["--fee-rate", "3", "--ask"]].concat();
+        let (done, shown) = support::answered(&alice, &asking, "y\n");
+        assert_eq!(done.status.code(), Some(0), "{shown}");
+        assert!(
+            shown.contains(&format!(
+                "its fee from {old_fee} sat to {fee} sat, taken from its change"
+            )),
+            "{shown}"
+        );
+    }
+    #[cfg(not(unix))]
+    onchain(&["bump", slow["txid"].as_str().unwrap(), "--fee-rate", "3"]);
+    let new = hub.sent().pop().unwrap();
+    assert_eq!(spent(&new), spent(&old));
+    assert_ne!(new.compute_txid(), old.compute_txid());
+    let kept = old.output.iter().zip(&new.output);
+    let moved: Vec<u64> = kept
+        .filter(|(was, now)| was.value != now.value)
+        .map(|(was, now)| was.value.to_sat() - now.value.to_sat())
+        .collect();
+    let new_fee = 4_000 - new.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
+    assert_eq!(moved, [new_fee - old_fee]);
+    assert_eq!(new_fee, rate(3).fee_wu(new.weight()).unwrap().to_sat());
+}
+
+/// A deposit refunded again while its refund is in no block is a
+/// replacement of the same coin to the same address at a higher rate, not
+/// a new refund to the address named.
+#[test]
+fn a_deposit_refunded_again_replaces_its_refund_where_it_paid() {
+    let hub = Server::with_tweaks(FEE);
+    let swaps = Swaps::depositing(&[&hub], 3_000, hub.esplora());
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", Some(&hub));
+    let provider = swaps.url();
+    let asked = wallet(
+        &alice,
+        &["receive", "140", "--deposit", "--via", &provider],
+        None,
+    );
+    let pay = 3_000;
+    let uri = ok(asked).trim().to_owned();
+    let (address, _) = uri
+        .strip_prefix("bitcoin:")
+        .and_then(|rest| rest.split_once("?amount="))
+        .unwrap();
+    let deposits = json(&alice, &["history", "--kind", "deposits"]);
+    let hash = deposits[0]["hash"].as_str().unwrap().to_owned();
+    let paid = hub.pay_onchain(address, pay, 1);
+    hub.mine(80, None);
+    let (first, elsewhere) = (
+        on_bitcoin(&alice).0,
+        "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080",
+    );
+    let chain = hub.esplora().to_owned();
+    let refund = |to: &str, rate: &str| {
+        let all = ["onchain", "--chain", &chain, "refund", &hash, "--to", to];
+        wallet(&alice, &[&all[..], &["--fee-rate", rate]].concat(), None)
+    };
+    let slow = ok(refund(&first, "1")).trim().to_owned();
+    let sent = hub.sent();
+    let old = sent.iter().find(|t| t.compute_txid().to_string() == slow);
+    let old = old.expect("the refund sent");
+    assert_eq!(old.input[0].previous_output, paid);
+
+    let again = refund(elsewhere, "5");
+    let said = String::from_utf8_lossy(&again.stderr).into_owned();
+    let fast = ok(again).trim().to_owned();
+    assert!(said.contains("--to is not used"), "{said}");
+    let sent = hub.sent();
+    let new = sent.iter().find(|t| t.compute_txid().to_string() == fast);
+    let new = new.expect("the replacement sent");
+    assert_ne!(fast, slow);
+    assert_eq!(new.input[0].previous_output, paid);
+    assert_eq!(new.output[0].script_pubkey, old.output[0].script_pubkey);
+    let fee = pay - new.output[0].value.to_sat();
+    let rate = bitcoin::FeeRate::from_sat_per_vb_u32(5);
+    assert!(fee >= rate.fee_wu(new.weight()).unwrap().to_sat(), "{fee}");
+    assert!(new.output[0].value < old.output[0].value);
+}
+
 /// Cold storage set by a tpub of segwit addresses: shown with its next
 /// address, looked for in the chain's blocks from its birthday, cleared.
 #[test]

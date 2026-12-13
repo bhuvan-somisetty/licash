@@ -3223,8 +3223,33 @@ async fn refund(
         }
     }
     let found = source.unspent(&address).await?;
+    let earlier = wallet.deposit_refund(hash)?;
+    let earlier_coin = (earlier.as_ref())
+        .and_then(|tx| tx.input.first())
+        .map(|input| input.previous_output);
+    // The refund made before takes the coin found: made again in its place.
+    let again = match (earlier_coin, found.first()) {
+        (Some(coin), Some(paid)) if paid.outpoint == coin => Some(paid.value),
+        _ => None,
+    };
+    let rate = onchain::rate(&source, fee_rate).await?;
+    if let (Some(value), Some(earlier)) = (again, &earlier) {
+        let paid = earlier.output.first().map(|o| &o.script_pubkey);
+        if paid != Some(&to.script_pubkey()) {
+            eprintln!("--to is not used: the refund keeps paying where its first one paid");
+        }
+        let tx = wallet.speed_up_refund(hash, value, rate)?;
+        return source.broadcast(&tx).await;
+    }
     let Some(paid) = found.first() else {
-        bail!("nothing unspent pays {address}: claimed or refunded already, or never paid");
+        let hidden = match earlier_coin {
+            Some(_) => {
+                "; or the refund made before spends it in the source's mempool, which an \
+                 Esplora does not list: refund again through Bitcoin Core"
+            }
+            None => "",
+        };
+        bail!("nothing unspent pays {address}: claimed or refunded already, or never paid{hidden}");
     };
     if found.len() > 1 {
         tracing::warn!(
@@ -3232,7 +3257,6 @@ async fn refund(
             "several payments to the deposit: refunding the oldest, again for the others"
         );
     }
-    let rate = onchain::rate(&source, fee_rate).await?;
     let tx = wallet.refund_deposit(hash, paid.outpoint, paid.value, to.script_pubkey(), rate)?;
     source.broadcast(&tx).await
 }

@@ -78,10 +78,28 @@ pub enum Onchain {
               value_parser = clap::builder::BoolishValueParser::new())]
         ask: bool,
     },
+    /// Speed up the wallet's spend TXID, in no block yet: a transaction
+    /// taking its place at --fee-rate, whose fee comes from its change, or,
+    /// of a send of one whole coin with no change, from what the payee
+    /// gets: its transaction id.
+    Bump {
+        txid: bitcoin::Txid,
+        /// In sat/vB [default: the chain's estimate within 6 blocks, at
+        /// least 1]: the fee is at least 1 sat/vB of the spend's size more
+        /// than it pays now.
+        #[arg(long)]
+        fee_rate: Option<u64>,
+        /// Show what it does and costs, and ask first.
+        #[arg(long, env = "LICASH_WALLET_ASK",
+              value_parser = clap::builder::BoolishValueParser::new())]
+        ask: bool,
+    },
     /// Take back the coins paid to a deposit whose timeout passed.
     ///
     /// The coins paid to deposit HASH, its notes never received, paid to
-    /// --to: found on and broadcast to --chain.
+    /// --to: found on and broadcast to --chain. Run again while the refund
+    /// is in no block, it replaces it at a higher rate, paying where the
+    /// first paid.
     Refund {
         hash: String,
         /// Pay the coins to this address.
@@ -149,6 +167,22 @@ pub async fn run(
                 json,
                 json!({ "hash": hash, "txid": txid.to_string() }),
                 txid.to_string(),
+            );
+            Ok(())
+        }
+        Onchain::Bump {
+            txid,
+            fee_rate,
+            ask,
+        } => {
+            let source = source()?;
+            let rate = rate(&source, fee_rate).await?;
+            let (tx, replaced, fee) = bump(wallet, &txid, rate, ask)?;
+            let new = broadcast(&source, &tx).await?;
+            show(
+                json,
+                json!({ "txid": new.to_string(), "replaced": replaced.to_string(), "fee": fee }),
+                new.to_string(),
             );
             Ok(())
         }
@@ -266,6 +300,58 @@ pub async fn run(
             Ok(())
         }
     }
+}
+
+/// The transaction taking the place of the wallet's spend `txid` at `rate`,
+/// recorded as its spend, with `txid` and its fee: of a send of one whole
+/// coin the payee is paid less ([`Wallet::bump_silent_send`]), else the
+/// fee comes from the change ([`Wallet::bump_silent`]). With `ask`, what it
+/// costs is shown and confirmed first, as the wallet prices it.
+fn bump(
+    wallet: &Wallet<Http>,
+    txid: &bitcoin::Txid,
+    rate: FeeRate,
+    ask: bool,
+) -> anyhow::Result<(bitcoin::Transaction, bitcoin::Txid, u64)> {
+    let spend = wallet
+        .silent_spend(txid)?
+        .with_context(|| format!("{txid} is not a spend of the wallet's"))?;
+    if let Some(height) = spend.height {
+        bail!("{txid} is in block {height} already: nothing to speed up");
+    }
+    let old = spend.fee.context("its fee is unknown")?;
+    let paid = |tx: &bitcoin::Transaction| tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
+    let whole = match spend.tx.output.len() {
+        1 => wallet.bump_silent_send_fee(txid, rate),
+        _ => Err(licash_wallet::Error::Invalid("pays change".into())),
+    };
+    let tx = match whole {
+        Ok((fee, _)) => {
+            let gets = paid(&spend.tx).saturating_sub(fee - old);
+            let what = format!(
+                "Speeding up {txid}: its fee from {old} sat to {fee} sat, the payee getting {gets} sat instead of {} sat",
+                paid(&spend.tx)
+            );
+            crate::pay::confirm(&what, ask)?;
+            wallet.bump_silent_send(txid, rate)?
+        }
+        Err(as_send) => {
+            let (fee, _) = match wallet.bump_silent_fee(txid, rate) {
+                Ok(priced) => priced,
+                Err(e) if spend.tx.output.len() == 1 => {
+                    bail!("{e}; as a send of its whole coin: {as_send}")
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let what = format!(
+                "Speeding up {txid}: its fee from {old} sat to {fee} sat, taken from its change"
+            );
+            crate::pay::confirm(&what, ask)?;
+            wallet.bump_silent(txid, rate)?
+        }
+    };
+    let fee = old + paid(&spend.tx) - paid(&tx);
+    Ok((tx, *txid, fee))
 }
 
 /// Scan from the next block to the chain's height, as [`catch_up`], and

@@ -45,8 +45,8 @@ fees are within `--max-fee` is made at once: by default 1% and 100 sat, or
 a terminal (`Go ahead? [y/N]`), and refused otherwise, naming the
 `--max-fee` that pays it. `--ask` (or `LICASH_WALLET_ASK=true`) shows each
 payment, with what it costs, and asks first; `swap`, `onchain send` (with
-the miners' fee) and `onchain move` (with the notes the coin gets) take it
-too.
+the miners' fee), `onchain bump` (with the fee now and after) and `onchain
+move` (with the notes the coin gets) take it too.
 
 A wallet trusts hubs of one network, `bitcoin` unless `init --network`
 names `regtest`, `signet` or `mutinynet`.
@@ -452,6 +452,27 @@ it), and a move deposits one coin whole, leaving no change (`--coin`, by
 default the largest), refused if the provider takes less than all of it;
 `resume --chain` then finds the payment and claims the notes, as for
 `receive --deposit`.
+
+`onchain --chain <url> bump <txid> [--fee-rate N] [--ask]` speeds up one of
+the wallet's spends in no block yet (refused if it is in a block, or not the
+wallet's): a transaction of the same coins taking its place at `--fee-rate`
+(by default the chain's 6-block estimate), at least 1 sat/vB of its size more
+in fees than it pays now. The rise comes from its change, which must stay
+above dust; a send of one whole coin with no change pays its payee less
+instead. With `--ask` it shows the fee now and the new one (and what the
+payee gets then) and asks first; a fee shown is the fee paid. It prints the
+new id (`--json`: `txid`, `replaced`, `fee`). Run `bump` again to speed up
+the new one.
+
+`onchain --chain <url> refund <hash> --to <address>` run again while the
+earlier refund is in no block replaces it, as a bump: the same coin, paying
+where the first paid (`--to` is not used, and a different one is said on
+stderr), at `--fee-rate` or the least rate that takes its place, 1 sat/vB
+more than its own at least; the earlier is kept, and a block may hold either.
+It needs a `--chain` that still lists the coin an earlier refund in its
+mempool spends, as Bitcoin Core does; an Esplora does not, and the refund is
+refused as nothing unspent pays the address. A refund of a different payment
+to the same deposit address replaces the stored refund as before.
 
 A broadcast error can follow successful relay. The signed transaction and
 its inputs stay reserved, and `onchain scan` rebroadcasts that same spend.
