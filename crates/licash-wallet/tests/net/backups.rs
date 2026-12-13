@@ -30,6 +30,9 @@ pub struct Backups {
     pub writes: usize,
     /// The next write is lost: before the hub sees it, or after it is kept.
     pub lose: Option<Lost>,
+    /// Ids whose writes are refused as invalid, nothing released.
+    #[allow(dead_code)]
+    pub refuse: HashSet<[u8; 32]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +57,9 @@ impl Backups {
         let terms = self
             .terms
             .ok_or_else(|| Problem::invalid("no such route"))?;
+        if self.refuse.contains(id) {
+            return Err(Problem::invalid("this id is not written here"));
+        }
         let put: Put = serde_json::from_slice(body).map_err(|e| Problem::invalid(e.to_string()))?;
         let object = put.object()?.to_vec();
         let Payment::Spend(release) = &put.payment;

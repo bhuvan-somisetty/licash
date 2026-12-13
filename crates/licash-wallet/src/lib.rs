@@ -109,8 +109,8 @@ pub use bridges::{
     MOST_CANDIDATES,
 };
 pub use checkpoint::{
-    open_backup, AuditOutcome, BackupOutcome, BackupRound, BackupView, HubAudit, HubBackup,
-    Restored,
+    open_backup, AuditOutcome, BackupOutcome, BackupRecord, BackupRound, BackupView, HubAudit,
+    HubBackup, Restored, RestoredRecord, MOST_RECORD_PARTS, MOST_STATUS,
 };
 pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
 pub use code::{

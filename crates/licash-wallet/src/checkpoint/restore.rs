@@ -18,7 +18,8 @@ use licash_api::{
 use rusqlite::params;
 
 use super::{
-    day_of, open, reassemble, writable, Checkpoint, HubState, Keys, Opened, DAY, MOST_PARTS,
+    day_of, digest_of, joined, open, reassemble, writable, writable_records, Checkpoint, HubState,
+    Keys, Kind, LocationState, Opened, RecordState, DAY, MOST_PARTS,
 };
 use crate::{
     code::HubId, codes, in_lane, insert_note, receive_owners, Error, Lane, Transport, Wallet,
@@ -56,6 +57,19 @@ pub struct Restored {
     /// What else went wrong: a hub asked that failed, notes not taken, the
     /// notes not brought up to date.
     pub problems: Vec<String>,
+    /// The records of the checkpoint, each with the body read from a
+    /// location that holds it. The wallet lists every one in its own
+    /// checkpoints until its objects expire, unless the app sets it.
+    pub records: Vec<RestoredRecord>,
+}
+
+/// A record a restore found ([`Wallet::set_backup_records`] made it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoredRecord {
+    pub key: [u8; 32],
+    pub status: Vec<u8>,
+    /// None if no location listed holds a body that matches its digest.
+    pub body: Option<Vec<u8>>,
 }
 
 /// What one hub kept.
@@ -69,6 +83,7 @@ struct Scan {
 
 /// The objects of one hub asked for, within what one hub is asked.
 struct Reader<'a> {
+    kind: Kind,
     keys: &'a Keys,
     url: &'a str,
     hub: HubId,
@@ -125,6 +140,7 @@ impl<T: Transport> Wallet<T> {
             };
             let mut scan = Scan::default();
             let mut reader = Reader {
+                kind: Kind::Checkpoint,
                 keys: &keys,
                 url: &url,
                 hub,
@@ -150,6 +166,8 @@ impl<T: Transport> Wallet<T> {
         restored.made_at = Some(checkpoint.made_at);
         restored.from = Some(from);
         self.take_checkpoint(&checkpoint, &reached, &mut restored)
+            .await?;
+        self.take_records(&keys, &checkpoint, (&reached, now), &mut restored)
             .await?;
         self.bring_up_to_date(&mut restored).await;
         restored.balance = self
@@ -310,6 +328,13 @@ impl<T: Transport> Wallet<T> {
                 ) {
                     Ok(inserted) => {
                         taken += usize::from(inserted);
+                        if let (true, Some(by)) = (inserted, note.claim) {
+                            tx.execute(
+                                "UPDATE notes SET spent_by = ?1, spent_kind = ?3
+                                 WHERE id = ?2 AND spent_by IS NULL",
+                                params![by, note.id, crate::Spender::Recovery.name()],
+                            )?;
+                        }
                         if note.owner.is_some() {
                             receive_owners::ensure(tx)?;
                         }
@@ -345,6 +370,197 @@ impl<T: Transport> Wallet<T> {
                 .push(format!("{skipped} notes of the checkpoint not taken"));
         }
         Ok(())
+    }
+
+    /// Keep the records of `checkpoint` as carried entries, with the places
+    /// their bodies are kept, and read each body from the first place that
+    /// holds it, whole and matching its digest.
+    async fn take_records(
+        &self,
+        keys: &Keys,
+        checkpoint: &Checkpoint,
+        (reached, now): (&[(HubId, String)], u64),
+        restored: &mut Restored,
+    ) -> Result<(), Error> {
+        if checkpoint.records.is_empty() {
+            return Ok(());
+        }
+        let mut bodies = Vec::new();
+        let mut verified = Vec::new();
+        for record in &checkpoint.records {
+            let (body, seen) = in_lane(
+                Lane::Fresh,
+                self.read_body(keys, checkpoint, reached, record),
+            )
+            .await;
+            if body.is_none() {
+                restored
+                    .problems
+                    .push("a record of the checkpoint whose body no hub it lists holds".into());
+            }
+            bodies.push(body);
+            verified.push(seen);
+        }
+        self.store.write(|tx| {
+            writable_records(tx)?;
+            for ((record, body), seen) in checkpoint.records.iter().zip(&bodies).zip(&verified) {
+                tx.execute(
+                    "INSERT INTO records (key, digest, len, parts, status, body, carried)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
+                     ON CONFLICT (key) DO UPDATE SET digest = excluded.digest,
+                        len = excluded.len, parts = excluded.parts, status = excluded.status,
+                        body = COALESCE(excluded.body,
+                            CASE WHEN records.digest = excluded.digest THEN records.body END)
+                     WHERE records.carried = 1",
+                    params![
+                        record.key,
+                        record.digest,
+                        record.len as i64,
+                        record.parts,
+                        record.status,
+                        body
+                    ],
+                )?;
+                for (at, seen) in record.locations.iter().zip(seen) {
+                    self.keep_location(tx, keys, (record, at), (*seen, now))?;
+                }
+            }
+            Ok(())
+        })?;
+        restored.records = (checkpoint.records.iter().zip(bodies))
+            .map(|(record, body)| RestoredRecord {
+                key: record.key,
+                status: record.status.clone(),
+                body,
+            })
+            .collect();
+        Ok(())
+    }
+
+    /// Record the objects of a body at `at` as written and kept, so that
+    /// the wallet lists them: and writes none of them again if `seen` says
+    /// a read found the body there, else (it is not known to hold it) it
+    /// writes the body there when it has it.
+    fn keep_location(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        keys: &Keys,
+        (record, at): (&RecordState, &LocationState),
+        (seen, now): (bool, u64),
+    ) -> Result<(), Error> {
+        let Ok(address) = Address::from_bytes(&at.address) else {
+            return Ok(());
+        };
+        if at.kept_until <= super::secs(now) {
+            return Ok(());
+        }
+        let hub = HubId::of(&address);
+        tx.execute(
+            "INSERT INTO record_hubs (hub, address) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+            params![hub.0, at.address],
+        )?;
+        for part in 0..record.parts {
+            let object = keys.record(&hub, at.day, at.slot, part);
+            tx.execute(
+                "INSERT INTO record_writes (object, hub, day, slot, part, parts, pay_key,
+                    created_at, content, kept_until, done_at, unverified)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?8, 1) ON CONFLICT DO NOTHING",
+                params![
+                    object,
+                    hub.0,
+                    at.day,
+                    at.slot,
+                    part,
+                    record.parts,
+                    super::pay_key(&object),
+                    super::secs(now),
+                    record.digest,
+                    at.kept_until
+                ],
+            )?;
+            if seen {
+                tx.execute(
+                    "UPDATE record_writes SET unverified = 0 WHERE object = ?1",
+                    [object],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The body of `record`, read from its places at hubs whose URLs are
+    /// known, each whole and as its digest says, and which of the places
+    /// (in order) held it. Each is read, for the wallet to trust only those.
+    async fn read_body(
+        &self,
+        keys: &Keys,
+        checkpoint: &Checkpoint,
+        reached: &[(HubId, String)],
+        record: &RecordState,
+    ) -> (Option<Vec<u8>>, Vec<bool>) {
+        let mut found = None;
+        let mut seen = Vec::new();
+        for at in &record.locations {
+            let mut held = false;
+            if let Ok(address) = Address::from_bytes(&at.address) {
+                let hub = HubId::of(&address);
+                let mut urls: Vec<String> = (reached.iter())
+                    .filter(|(id, _)| *id == hub)
+                    .map(|(_, url)| url.clone())
+                    .collect();
+                for state in checkpoint.hubs.iter().filter(|s| s.address == at.address) {
+                    for url in state.urls.iter().filter_map(|u| self.new_hub_url(u).ok()) {
+                        if !urls.contains(&url) {
+                            urls.push(url);
+                        }
+                    }
+                }
+                for url in &urls {
+                    let mut reader = Reader {
+                        kind: Kind::Record,
+                        keys,
+                        url,
+                        hub,
+                        reads: 0,
+                    };
+                    if let Ok(Some(body)) = self.read_parts(&mut reader, record, at).await {
+                        found.get_or_insert(body);
+                        held = true;
+                        break;
+                    }
+                }
+            }
+            seen.push(held);
+        }
+        (found, seen)
+    }
+
+    /// The body of `record` the objects at `at` hold, if they are all there
+    /// and make the body its digest says.
+    async fn read_parts(
+        &self,
+        reader: &mut Reader<'_>,
+        record: &RecordState,
+        at: &LocationState,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let Some(Some(first)) = reader.read(self, at.day, at.slot, 0).await? else {
+            return Ok(None);
+        };
+        if first.parts != record.parts {
+            return Ok(None);
+        }
+        let mut opened = vec![first];
+        for part in 1..record.parts {
+            match reader.read(self, at.day, at.slot, part).await? {
+                Some(Some(next)) => opened.push(next),
+                _ => return Ok(None),
+            }
+        }
+        let Ok(body) = joined(opened) else {
+            return Ok(None);
+        };
+        let whole = body.len() as u64 == record.len && digest_of(&body) == record.digest;
+        Ok(whole.then_some(body))
     }
 
     /// The hub `state` names, added (or only visited, if the checkpoint
@@ -463,7 +679,7 @@ impl Reader<'_> {
             )));
         }
         self.reads += 1;
-        let id = self.keys.object(&self.hub, day, slot, part);
+        let id = self.kind.id(self.keys, &self.hub, day, slot, part);
         let stored: Result<Stored, Error> = wallet.get(self.url, &backups::path(&id)).await;
         match stored {
             Ok(stored) => Ok(Some(open(self.keys, &id, &stored.object.0).ok())),
