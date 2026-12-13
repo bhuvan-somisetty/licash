@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use licash::spend::ChainProfile;
 use licash_api::{inbox, SpendFee};
-use licash_wallet::{Error, LicashCode, PaymentNote, Wallet};
+use licash_wallet::{Error, LicashCode, PaymentCode, PaymentNote, Wallet};
 use net::{Conduct, Link, Net, HUB};
 
 const REGTEST: ChainProfile = ChainProfile::Core30DefaultRegtest;
@@ -96,6 +96,33 @@ async fn a_note_kept_at_the_hub_tells_the_payee_who_paid() {
         Err(Error::AlreadyReceived)
     ));
     assert_eq!(bob.payment_notes().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_payment_to_a_code_with_a_reference_reaches_the_payee_with_it_as_its_note() {
+    let Pair {
+        alice, bob, bobs, ..
+    } = pair(Conduct::Keeps).await;
+    let text = format!("licash:{bobs}?amount=8&ref=order-8f3a&memo=two+pizzas%2C+no+olives");
+    let code: PaymentCode = text.parse().unwrap();
+    assert_eq!(code.memo.as_deref(), Some("two pizzas, no olives"));
+    let note = code.note(&PaymentNote::default()).unwrap();
+    let paid = alice
+        .pay_code_saying(
+            HUB,
+            code.licash.as_ref().unwrap(),
+            code.amount.unwrap(),
+            &note,
+        )
+        .await
+        .unwrap();
+    assert!(paid.kept);
+
+    let collected = bob.collect_inbox().await.unwrap();
+    assert_eq!(collected.received.len(), 1);
+    let said = bob.payment_note(&paid.id).unwrap().unwrap();
+    assert_eq!(said.text.as_deref(), Some("order-8f3a"));
+    assert_eq!(said.from, None);
 }
 
 #[tokio::test]

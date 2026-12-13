@@ -109,8 +109,8 @@ pub use bridges::{
 };
 pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
 pub use code::{
-    donation_name, ContractSecrets, DonationAddress, HubId, LicashCode, PaymentCode, CODE_HUBS,
-    MAX_HUBS,
+    donation_name, payment_memo, payment_reference, ContractSecrets, DonationAddress, HubId,
+    LicashCode, PaymentCode, CODE_HUBS, MAX_HUBS, MAX_REFERENCE,
 };
 pub use codes::{CodeActivity, CodesCollected, ExtraCode, MAX_LABEL};
 pub use cold::{

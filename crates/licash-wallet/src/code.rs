@@ -1,8 +1,13 @@
 //! Payment codes: one text, or QR code, a payer scans to pay a wallet, in
 //! notes or on Bitcoin, one or the other.
 //!
-//! A code to pay in notes is `licash:<code>[?amount=<sat>]`, its amount in
-//! satoshis with up to three decimals, to the millisatoshi. A code to pay on Bitcoin is a BIP321 URI,
+//! A code to pay in notes is `licash:<code>[?amount=<sat>][&ref=<reference>]
+//! [&memo=<memo>]`, its amount in satoshis with up to three decimals, to the
+//! millisatoshi. Its reference ([`payment_reference`]) is what the payee
+//! matches the payment by: the payer sends it as the note's text
+//! ([`PaymentCode::note`]), read as lower case. Its memo ([`payment_memo`])
+//! is what the payment is for, percent-encoded: shown to the payer, never
+//! sent. Neither is on a code to pay on Bitcoin, which is a BIP321 URI,
 //! `bitcoin:<address>?sp=<silent payment address>`, which any wallet pays:
 //! at the silent payment address if it pays them, else at the address, the
 //! wallet's fallback address. A Licash code is bech32m (BIP350), at most
@@ -94,6 +99,12 @@ pub struct PaymentCode {
     /// The wallet to pay in notes: a code with it is written as a
     /// `licash:` URI, without `address` or `silent`.
     pub licash: Option<LicashCode>,
+    /// Of a `licash:` code only: what the payee matches the payment by,
+    /// sent as the note's text ([`PaymentCode::note`]).
+    pub reference: Option<String>,
+    /// Of a `licash:` code only: what the payment is for, as the payee says
+    /// it. Shown to the payer, never sent.
+    pub memo: Option<String>,
 }
 
 /// The Licash part of a payment code: the wallet to pay in notes, where.
@@ -173,6 +184,35 @@ fn bitcoins(amount: Msat) -> Result<Msat, Error> {
 
 fn invalid(why: impl fmt::Display) -> Error {
     Error::Invalid(format!("not a payment code: {why}"))
+}
+
+/// The most bytes of a payment code's reference.
+pub const MAX_REFERENCE: usize = 64;
+
+/// `text` as a payment code's reference: lower case, of 1 to
+/// [`MAX_REFERENCE`] bytes of `a-z`, `0-9`, `-`, `.` and `_`. Refused,
+/// never cut.
+pub fn payment_reference(text: &str) -> Result<String, Error> {
+    let reference = text.to_ascii_lowercase();
+    let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-._".contains(&b);
+    if reference.is_empty() || reference.len() > MAX_REFERENCE || !reference.bytes().all(allowed) {
+        return Err(Error::Invalid(format!(
+            "a reference of 1 to {MAX_REFERENCE} bytes of a-z, 0-9, -, . and _"
+        )));
+    }
+    Ok(reference)
+}
+
+/// `text` as a payment code's memo: a Lightning memo
+/// ([`licash_api::memo`]) without characters reordering text.
+pub fn payment_memo(text: &str) -> Result<String, Error> {
+    let memo = licash_api::memo(text).map_err(|p| Error::Invalid(p.message))?;
+    if memo.chars().any(crate::payment_note::reorders) {
+        return Err(Error::Invalid(
+            "a memo of no control characters, nor any reordering text".into(),
+        ));
+    }
+    Ok(memo)
 }
 
 impl LicashCode {
@@ -391,7 +431,20 @@ impl FromStr for LicashCode {
 impl PaymentCode {
     /// The code to show as a QR code: in upper case, which QR codes hold
     /// in fewer modules, unless its address is not bech32.
+    ///
+    /// A `licash:` code's memo is written last and as it is, so that its
+    /// case survives.
     pub fn qr(&self) -> String {
+        if let (Some(_), Some(memo)) = (&self.licash, &self.memo) {
+            let without = Self {
+                memo: None,
+                ..self.clone()
+            };
+            let text = without.to_string().to_uppercase();
+            let separator = if text.contains('?') { '&' } else { '?' };
+            let memo: String = url::form_urlencoded::byte_serialize(memo.as_bytes()).collect();
+            return format!("{text}{separator}MEMO={memo}");
+        }
         let text = self.to_string();
         let bech32 = self.address.as_ref().is_none_or(|a| {
             let a = a.assume_checked_ref().to_string();
@@ -401,6 +454,25 @@ impl PaymentCode {
             true => text.to_uppercase(),
             false => text,
         }
+    }
+
+    /// The note to pay with: `typed` as it is, unless the code has a
+    /// reference, which is then the note's text. Refused if `typed` says
+    /// something else; its `from` is kept. The memo is never in it.
+    pub fn note(&self, typed: &PaymentNote) -> Result<PaymentNote, Error> {
+        let Some(reference) = &self.reference else {
+            return Ok(typed.clone());
+        };
+        let says = typed.text.as_deref().map(str::trim).unwrap_or_default();
+        if !says.is_empty() && says != reference {
+            return Err(Error::Invalid(
+                "this payment code sets the note to its reference".into(),
+            ));
+        }
+        Ok(PaymentNote {
+            text: Some(reference.clone()),
+            from: typed.from.clone(),
+        })
     }
 
     /// Refused unless all of it is of `network`: a payment on another
@@ -432,10 +504,20 @@ impl fmt::Display for PaymentCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(licash) = &self.licash {
             write!(f, "licash:{licash}")?;
+            let mut separator = '?';
             if let Some(amount) = self.amount {
                 // In satoshis, without the unit: `1.5` for 1,500 msat.
                 let sat = amount.to_string();
-                write!(f, "?amount={}", sat.trim_end_matches(" sat"))?;
+                write!(f, "{separator}amount={}", sat.trim_end_matches(" sat"))?;
+                separator = '&';
+            }
+            if let Some(reference) = &self.reference {
+                write!(f, "{separator}ref={reference}")?;
+                separator = '&';
+            }
+            if let Some(memo) = &self.memo {
+                let memo: String = url::form_urlencoded::byte_serialize(memo.as_bytes()).collect();
+                write!(f, "{separator}memo={memo}")?;
             }
             return Ok(());
         }
@@ -475,6 +557,8 @@ impl FromStr for PaymentCode {
             amount: None,
             silent: None,
             licash: None,
+            reference: None,
+            memo: None,
         };
         let scheme = |name: &str| {
             s.get(..name.len())
@@ -483,14 +567,19 @@ impl FromStr for PaymentCode {
         if scheme("licash:") {
             let (path, query) = s[7..].split_once('?').unwrap_or((&s[7..], ""));
             code.licash = Some(path.parse()?);
-            for pair in query.split('&').filter(|p| !p.is_empty()) {
-                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
                 let key = key.to_lowercase();
                 match key.as_str() {
                     "amount" if code.amount.is_some() => {
                         return Err(invalid(format!("{key} twice")))
                     }
-                    "amount" => code.amount = Some(satoshis(value)?),
+                    "amount" => code.amount = Some(satoshis(&value)?),
+                    "ref" if code.reference.is_some() => {
+                        return Err(invalid(format!("{key} twice")))
+                    }
+                    "ref" => code.reference = Some(payment_reference(&value)?),
+                    "memo" if code.memo.is_some() => return Err(invalid(format!("{key} twice"))),
+                    "memo" => code.memo = Some(payment_memo(&value)?),
                     _ if key.starts_with("req-") => {
                         return Err(invalid(format!("it requires {key}")));
                     }
@@ -657,6 +746,8 @@ impl<T: Transport> Wallet<T> {
                 hubs: ids,
                 locations,
             }),
+            reference: None,
+            memo: None,
         })
     }
 
@@ -670,6 +761,8 @@ impl<T: Transport> Wallet<T> {
             amount: None,
             silent: silent.then(|| self.keys.silent.address()),
             licash: None,
+            reference: None,
+            memo: None,
         })
     }
 

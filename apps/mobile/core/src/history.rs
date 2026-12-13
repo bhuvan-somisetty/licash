@@ -875,6 +875,8 @@ pub fn received_activity(
         amount: None,
         silent: None,
         licash: Some(licash),
+        reference: None,
+        memo: None,
     });
     Activity {
         id: received.id.clone(),
@@ -1065,6 +1067,8 @@ fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: 
             amount: None,
             silent: None,
             licash: Some(licash),
+            reference: None,
+            memo: None,
         }
         .to_string()
     });

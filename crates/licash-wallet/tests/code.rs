@@ -17,7 +17,10 @@ use bitcoin::{
 use licash::{address::OwnerKeys, spend::ChainProfile};
 use licash_api::SpendFee;
 use licash_onchain::silent::Keys;
-use licash_wallet::{Error, HubId, LicashCode, PaymentCode, Wallet, CODE_HUBS, MAX_HUBS};
+use licash_wallet::{
+    payment_memo, payment_reference, Error, HubId, LicashCode, PaymentCode, PaymentNote, Wallet,
+    CODE_HUBS, MAX_HUBS, MAX_REFERENCE,
+};
 use net::{Link, Net, HUB};
 
 const REGTEST: ChainProfile = ChainProfile::Core30DefaultRegtest;
@@ -78,6 +81,8 @@ fn codes_read_back_as_written_in_text_and_for_qr_codes() {
             amount: Some(Msat::sats(500)),
             silent: None,
             licash: Some(licash(network, 2)),
+            reference: None,
+            memo: None,
         };
         let text = code.to_string();
         let prefix = match kind {
@@ -385,6 +390,163 @@ fn locations_not_understood_are_skipped_and_the_rest_read() {
     );
 }
 
+fn with_reference_and_memo(reference: Option<&str>, memo: Option<&str>) -> PaymentCode {
+    PaymentCode {
+        address: None,
+        amount: Some(Msat::sats(500)),
+        silent: None,
+        licash: Some(licash(REGTEST, 2)),
+        reference: reference.map(Into::into),
+        memo: memo.map(Into::into),
+    }
+}
+
+#[test]
+fn a_reference_and_a_memo_read_back_as_written_in_text_and_for_qr_codes() {
+    for memo in [
+        "two pizzas",
+        "a & b = c + d % e # f",
+        "caf\u{e9} au lait",
+        "Mixed CASE",
+    ] {
+        let code = with_reference_and_memo(Some("order-8f3a"), Some(memo));
+        let text = code.to_string();
+        assert!(text.contains("?amount=500&ref=order-8f3a&memo="), "{text}");
+        assert!(!text.contains(' '), "{text}");
+        assert_eq!(text.parse::<PaymentCode>().unwrap(), code, "{text}");
+        let qr = code.qr();
+        assert!(qr.starts_with("LICASH:"), "{qr}");
+        assert!(qr.contains("&REF=ORDER-8F3A&MEMO="), "{qr}");
+        assert_eq!(qr.parse::<PaymentCode>().unwrap(), code, "{qr}");
+    }
+    let only = with_reference_and_memo(None, Some("Mixed Case"));
+    assert!(only.to_string().contains("?amount=500&memo=Mixed+Case"));
+    assert_eq!(only.qr().parse::<PaymentCode>().unwrap(), only);
+    let mut bare = with_reference_and_memo(Some("a"), Some("b"));
+    bare.amount = None;
+    assert!(bare.to_string().contains("?ref=a&memo=b"));
+    assert!(bare.qr().contains("?REF=A&MEMO=b"));
+    assert_eq!(bare.qr().parse::<PaymentCode>().unwrap(), bare);
+    let plain = with_reference_and_memo(None, None);
+    assert_eq!(plain.qr(), plain.to_string().to_uppercase());
+}
+
+#[test]
+fn parameters_are_read_in_any_order_and_case_and_a_reference_in_lower_case() {
+    let code = licash(REGTEST, 2);
+    let text = format!("licash:{code}?MEMO=Two%20Pizzas&Ref=ORDER-8F3A.x_y&Amount=500");
+    let read: PaymentCode = text.parse().unwrap();
+    assert_eq!(read.reference.as_deref(), Some("order-8f3a.x_y"));
+    assert_eq!(read.memo.as_deref(), Some("Two Pizzas"));
+    assert_eq!(read.amount, Some(Msat::sats(500)));
+    let text = format!("licash:{code}?foo=bar&ref=a&other");
+    let read: PaymentCode = text.parse().unwrap();
+    assert_eq!(read.reference.as_deref(), Some("a"));
+    assert_eq!(read.memo, None);
+}
+
+#[test]
+fn a_reference_or_a_memo_that_is_not_one_refuses_the_code() {
+    let code = licash(REGTEST, 1);
+    let longest = "a".repeat(MAX_REFERENCE);
+    format!("licash:{code}?ref={longest}")
+        .parse::<PaymentCode>()
+        .unwrap();
+    let too_long = "a".repeat(MAX_REFERENCE + 1);
+    let long_memo = "x".repeat(101);
+    let longest_memo = "x".repeat(100);
+    format!("licash:{code}?memo={longest_memo}")
+        .parse::<PaymentCode>()
+        .unwrap();
+    for query in [
+        "ref=a&ref=b".to_string(),
+        "memo=a&memo=b".to_string(),
+        "ref=".to_string(),
+        "ref".to_string(),
+        format!("ref={too_long}"),
+        "ref=order%208".to_string(),
+        "ref=order+8".to_string(),
+        "ref=a%2Fb".to_string(),
+        "ref=a/b".to_string(),
+        "ref=caf%C3%A9".to_string(),
+        format!("memo={long_memo}"),
+        "memo=".to_string(),
+        "memo=%20%20".to_string(),
+        "memo=a%07b".to_string(),
+        "memo=a%E2%80%AEb".to_string(),
+    ] {
+        match format!("licash:{code}?{query}").parse::<PaymentCode>() {
+            Err(Error::Invalid(_)) => {}
+            other => panic!("{query}: {other:?}"),
+        }
+    }
+    refused(&format!("licash:{code}?ref=a&REF=b"), "twice");
+    refused(&format!("licash:{code}?memo=a&Memo=b"), "twice");
+    refused(&format!("licash:{code}?req-ref=a"), "requires");
+}
+
+#[test]
+fn a_reference_and_a_memo_are_read_as_the_rules_say() {
+    assert_eq!(payment_reference("Order-8F3a._").unwrap(), "order-8f3a._");
+    assert!(payment_reference(" a").is_err());
+    assert!(payment_reference("").is_err());
+    assert!(payment_reference(&"a".repeat(MAX_REFERENCE + 1)).is_err());
+    assert_eq!(payment_memo("  two   pizzas ").unwrap(), "two pizzas");
+    assert_eq!(payment_memo("caf\u{e9}").unwrap(), "caf\u{e9}");
+    assert!(payment_memo("a\u{202e}b").is_err());
+    assert!(payment_memo("a\u{7}b").is_err());
+    assert!(payment_memo(" ").is_err());
+}
+
+#[test]
+fn a_bitcoin_uri_ignores_a_reference_and_a_memo() {
+    let address = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
+    let text = format!("bitcoin:{address}?amount=0.000005&ref=order-8f3a&memo=pizza");
+    let read: PaymentCode = text.parse().unwrap();
+    assert!(read.address.is_some());
+    assert_eq!((read.reference, read.memo), (None, None));
+    let bare: PaymentCode = licash(REGTEST, 1).to_string().parse().unwrap();
+    assert_eq!((bare.reference, bare.memo), (None, None));
+    let written = PaymentCode {
+        address: read.address,
+        amount: read.amount,
+        silent: None,
+        licash: None,
+        reference: Some("a".into()),
+        memo: Some("b".into()),
+    }
+    .to_string();
+    assert!(
+        !written.contains("ref") && !written.contains("memo"),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_reference_is_the_notes_text_and_the_memo_is_never_in_it() {
+    let from = licash(REGTEST, 1);
+    let typed = |text: Option<&str>| PaymentNote {
+        text: text.map(Into::into),
+        from: Some(from.clone()),
+    };
+    let code = with_reference_and_memo(Some("order-8f3a"), Some("two pizzas"));
+    let note = code.note(&typed(None)).unwrap();
+    assert_eq!(note, typed(Some("order-8f3a")));
+    assert_eq!(code.note(&typed(Some("  "))).unwrap(), note);
+    assert_eq!(code.note(&typed(Some("order-8f3a"))).unwrap(), note);
+    match code.note(&typed(Some("for the pizza"))) {
+        Err(Error::Invalid(why)) => assert!(why.contains("reference"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    let memo_only = with_reference_and_memo(None, Some("two pizzas"));
+    let said = typed(Some("thanks"));
+    assert_eq!(memo_only.note(&said).unwrap(), said);
+    assert_eq!(
+        memo_only.note(&PaymentNote::default()).unwrap(),
+        PaymentNote::default()
+    );
+}
+
 #[test]
 fn codes_of_another_network_are_refused_whole() {
     let test = silent(NetworkKind::Test);
@@ -393,6 +555,8 @@ fn codes_of_another_network_are_refused_whole() {
         amount: None,
         silent: Some(test),
         licash: Some(licash(ChainProfile::Core30Signet, 1)),
+        reference: None,
+        memo: None,
     };
     signet.check(ChainProfile::Core30Signet).unwrap();
     // Mutinynet shares signet's prefixes: only the code tells them apart,
@@ -760,6 +924,8 @@ async fn what_a_payer_scanned_is_told_apart_as_the_app_and_the_cli_read_it() {
         amount: Some(Msat::sats(5)),
         silent: None,
         licash: Some(licash(REGTEST, 1)),
+        reference: None,
+        memo: None,
     };
     match bob.target(&bare.to_string()).unwrap() {
         Target::Code { code, notes: false } => assert_eq!(code.amount, Some(Msat::sats(5))),

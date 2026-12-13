@@ -92,6 +92,8 @@ pub fn kept_code(text: &str, network: ChainProfile) -> Result<PaymentCode, Licas
         amount: None,
         silent: None,
         licash: Some(licash),
+        reference: None,
+        memo: None,
     })
 }
 
