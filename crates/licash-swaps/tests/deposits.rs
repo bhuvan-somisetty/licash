@@ -1754,3 +1754,186 @@ async fn fee_spike_a_claim_by_the_script_is_replaced_by_one_by_the_key_path() {
     assert_eq!(eco.only_claim(&hash), key);
     eco.settles(&hash, &key).await;
 }
+
+/// The claim by the key path of the deposit `hash`, as its wallet signs it,
+/// offered then handed back, with no other part of the fixture: an offer
+/// refused, or a deposit busy, is the provider keeping the claim it has.
+async fn cosign_and_hand_back(
+    provider: Arc<Provider<Link>>,
+    pool: Pool,
+    hash: [u8; 32],
+) -> Result<(), Problem> {
+    let deposit = provider.deposit_record(&hash).unwrap().unwrap();
+    let htlc = deposit.htlc().unwrap();
+    let (outpoint, _) = deposit.funding.unwrap();
+    let secret = SecretKey::from_slice(&REFUND).unwrap();
+    let (started, nonce) = licash_onchain::cosign::start(&htlc, &secret).unwrap();
+    let ask = licash_api::CosignStart::new(nonce);
+    let offer = provider.cosign_deposit(&hash, &ask, &pool).await?;
+    let tx: Transaction = bitcoin::consensus::deserialize(&offer.tx.0).unwrap();
+    let (nonce, partial) = (offer.part.nonce().unwrap(), offer.part.partial().unwrap());
+    let signed = started
+        .finish(
+            &tx,
+            outpoint,
+            Amount::from_sat(deposit.pays),
+            &nonce,
+            &partial,
+        )
+        .unwrap();
+    assert!(by_key(&signed));
+    let handed = licash_api::Cosigned {
+        tx: Hex(bitcoin::consensus::serialize(&signed)),
+    };
+    provider.deposit_swept(&hash, &handed, &pool).await
+}
+
+/// `work` run to its end on a thread of its own, with its own runtime:
+/// really at once with the others.
+fn on_thread<F, T>(work: impl FnOnce() -> F + Send + 'static) -> std::thread::JoinHandle<T>
+where
+    F: std::future::Future<Output = T>,
+    T: Send + 'static,
+{
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(work())
+    })
+}
+
+/// Many deposits' coins claimed at once while the estimate spikes, and
+/// falls, from well before their timeouts: the provider's rounds run
+/// together, as do their wallets' claims by the key path. Each coin is
+/// claimed by one claim at a time, its fee never falling, paying the
+/// provider, and all are mined in time and swept, none lost.
+#[tokio::test]
+async fn fee_spike_many_deposits_claimed_concurrently_all_confirm_before_their_timeouts() {
+    const DEPOSITS: u8 = 8;
+    let eco = Eco::new(DepositTerms {
+        max_open: 20,
+        ..TERMS
+    })
+    .await;
+    let own = eco.provider.wallet();
+    own.receive(&eco.net.pay(A, &own.address(), 20_000))
+        .unwrap();
+    let mut hashes = Vec::new();
+    for seed in 1..=DEPOSITS {
+        hashes.push(eco.claimed(seed).await);
+    }
+    let timeouts: Vec<u32> = hashes
+        .iter()
+        .map(|h| eco.provider.deposit_record(h).unwrap().unwrap().timeout)
+        .collect();
+    let first = timeouts.iter().copied().min().unwrap();
+    let fallback = own.fallback_address().unwrap().script_pubkey();
+
+    // 30 blocks before the first coin times out.
+    eco.mine(first - 30 - eco.height()).await;
+    eco.estimate_kwu(per_vb(1));
+    let mut fees = vec![0u64; hashes.len()];
+
+    let spikes = [(30, 2), (26, 4), (22, 8), (18, 3), (14, 12), (10, 2)];
+    let mut rate = 1;
+    // One handed back alone, then racing the provider's rounds.
+    cosign_and_hand_back(eco.provider.clone(), eco.pool.clone(), hashes[0])
+        .await
+        .unwrap();
+    for left in (2..30).rev() {
+        eco.mine(1).await;
+        if let Some((_, spiked)) = spikes.iter().find(|(at, _)| *at == left) {
+            rate = *spiked;
+            eco.estimate_kwu(per_vb(rate));
+        }
+        let rounds: Vec<_> = (0..2)
+            .map(|_| {
+                let (provider, pool) = (eco.provider.clone(), eco.pool.clone());
+                on_thread(move || async move { provider.follow_deposits(&pool).await })
+            })
+            .collect();
+        let keys: Vec<_> = hashes
+            .iter()
+            .step_by(2)
+            .map(|hash| {
+                let (provider, pool, hash) = (eco.provider.clone(), eco.pool.clone(), *hash);
+                on_thread(move || cosign_and_hand_back(provider, pool, hash))
+            })
+            .collect();
+        for round in rounds {
+            let pending = round.join().unwrap().unwrap();
+            assert!(pending.is_empty(), "{pending:?}");
+        }
+        for key in keys {
+            if let Err(p) = key.join().unwrap() {
+                assert!(
+                    matches!(p.code, Code::Declined | Code::Unavailable),
+                    "{p:?}"
+                );
+            }
+        }
+
+        let waiting = eco.pool.waiting();
+        assert_eq!(waiting.len(), hashes.len(), "{left} left: {waiting:?}");
+        for (i, hash) in hashes.iter().enumerate() {
+            let record = eco.provider.deposit_record(hash).unwrap().unwrap();
+            let (outpoint, _) = record.funding.unwrap();
+            let claims: Vec<_> = waiting
+                .iter()
+                .filter(|t| t.input[0].previous_output == outpoint)
+                .collect();
+            assert_eq!(claims.len(), 1, "{left} left: {claims:?}");
+            let claim = claims[0];
+            // A claim by the key path handed back while its deposit was
+            // busy leaves it for the next round to take as paid on.
+            match record.state {
+                DepositState::Paid => {}
+                DepositState::Locked => assert!(by_key(claim) && i % 2 == 0),
+                other => panic!("{left} left: {other:?}"),
+            }
+            assert_eq!(record.sweep.as_ref(), Some(claim));
+            assert_eq!(claim.input.len(), 1);
+            assert_eq!(claim.output.len(), 1);
+            assert_eq!(claim.output[0].script_pubkey, fallback);
+            assert!(claim.output[0].value.to_sat() >= eco.dust(claim));
+            let fee = eco.fee_of(hash, claim);
+            assert!(fee >= fees[i], "{left} left: {fee} after {}", fees[i]);
+            fees[i] = fee;
+        }
+    }
+
+    // One last round, alone: every claim pays the rate the estimate asks,
+    // or all of the coin but dust.
+    eco.follow().await;
+    let waiting = eco.pool.waiting();
+    assert_eq!(waiting.len(), hashes.len());
+    for hash in &hashes {
+        assert_eq!(eco.state(hash), DepositState::Paid);
+        let record = eco.provider.deposit_record(hash).unwrap().unwrap();
+        let claim = record.sweep.unwrap();
+        assert!(waiting.contains(&claim));
+        let cap = eco.pays(hash) - eco.dust(&claim);
+        let wanted = fee_at(&claim, per_vb(rate)).min(cap);
+        assert!(eco.fee_of(hash, &claim) >= wanted);
+    }
+
+    // All mined together, before the first coin times out.
+    assert!(eco.height() + 1 < first);
+    let mined = eco.pool.mine();
+    assert_eq!(mined.len(), hashes.len());
+    assert!(timeouts.iter().all(|t| eco.height() < *t));
+    eco.follow().await;
+    for hash in &hashes {
+        assert_eq!(eco.state(hash), DepositState::Paid);
+    }
+    eco.mine(1).await;
+    eco.follow().await;
+    for hash in &hashes {
+        assert_eq!(eco.state(hash), DepositState::Swept);
+    }
+    assert_eq!(eco.provider.open_deposits().unwrap(), 0);
+    assert!(eco.pool.waiting().is_empty());
+    let alerts = eco.alerts();
+    assert!(alerts.iter().all(|a| !a.contains("lost")), "{alerts:?}");
+}
