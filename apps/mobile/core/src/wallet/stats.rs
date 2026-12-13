@@ -595,6 +595,7 @@ mod tests {
             memo: None,
             from: None,
             code: None,
+            to: None,
         }
     }
 

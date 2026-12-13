@@ -1254,6 +1254,7 @@ fn activity(c: &holder::Contract, reserve: Option<u64>) -> Activity {
         memo: None,
         from: None,
         code: None,
+        to: None,
     }
 }
 
@@ -2010,6 +2011,7 @@ mod tests {
             memo: None,
             from: None,
             code: None,
+            to: None,
         };
         let receipts = vec![
             receipt("later", 700),

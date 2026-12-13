@@ -462,8 +462,37 @@ impl<T: Transport> Wallet<T> {
         max_fee: Msat,
         costs: Option<Msat>,
     ) -> Result<Lock, Error> {
+        self.pay_invoice_via_address(provider, url, request, max_fee, costs, None)
+            .await
+    }
+
+    /// [`Wallet::pay_invoice_via_within`] for an invoice fetched for
+    /// `lightning_address`, which the lock records in this wallet alone,
+    /// when it makes the lock, if it is an address ([`Via::lightning_address`])
+    /// and the file keeps them: else the payment is made without it. A lock
+    /// made before for the same invoice keeps what it was made with.
+    pub async fn pay_invoice_via_address(
+        &self,
+        provider: &str,
+        url: &str,
+        request: &str,
+        max_fee: Msat,
+        costs: Option<Msat>,
+        lightning_address: Option<&str>,
+    ) -> Result<Lock, Error> {
+        let address = lightning_address
+            .and_then(|text| crate::locks::lightning_address(text, self.network()));
         // Boxed: a lock's future is deep, and nested in its callers'.
-        Box::pin(self.paying_via(provider, url, request, max_fee, (costs, None), false)).await
+        Box::pin(self.paying_via(
+            provider,
+            url,
+            request,
+            max_fee,
+            (costs, None),
+            address.as_deref(),
+            false,
+        ))
+        .await
     }
 
     /// [`Wallet::pay_invoice_via`], for the provider's fee and the hub's on
@@ -486,6 +515,7 @@ impl<T: Transport> Wallet<T> {
             request,
             costs,
             (Some(costs), Some(latest)),
+            None,
             true,
         ))
         .await
@@ -538,6 +568,7 @@ impl<T: Transport> Wallet<T> {
         Ok(quote)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn paying_via(
         &self,
         provider: &str,
@@ -545,6 +576,7 @@ impl<T: Transport> Wallet<T> {
         request: &str,
         max_fee: Msat,
         (costs, latest): (Option<Msat>, Option<u32>),
+        lightning_address: Option<&str>,
         absorbing: bool,
     ) -> Result<Lock, Error> {
         let provider = hub_url(provider)?;
@@ -593,6 +625,7 @@ impl<T: Transport> Wallet<T> {
             msat,
             max_fee,
             (costs, latest),
+            lightning_address,
             absorbing,
             at,
             offer,
@@ -643,6 +676,7 @@ impl<T: Transport> Wallet<T> {
         msat: u64,
         max_fee: Msat,
         (costs, latest): (Option<Msat>, Option<u32>),
+        lightning_address: Option<&str>,
         absorbing: bool,
         (hub, info): (i64, licash_api::Info),
         offer: swaps::Info,
@@ -673,6 +707,7 @@ impl<T: Transport> Wallet<T> {
                 let pays = Pays::Via {
                     provider,
                     invoice: &request,
+                    lightning_address,
                 };
                 // A provider's split of its own stock is its overhead, not
                 // charged against what it agreed with its client.
@@ -738,7 +773,7 @@ impl<T: Transport> Wallet<T> {
         if let Some(url) = self.routed_hub(&hash, &provider)? {
             let first = (None, None);
             return self
-                .paying_via(&provider, &url, request, max_fee, first, false)
+                .paying_via(&provider, &url, request, max_fee, first, None, false)
                 .await;
         }
         let offer = self.fresh_terms(&provider).await?;
@@ -762,6 +797,7 @@ impl<T: Transport> Wallet<T> {
                 msat,
                 max_fee,
                 (None, None),
+                None,
                 false,
                 (only.hub, only.info),
                 offer,
@@ -788,6 +824,7 @@ impl<T: Transport> Wallet<T> {
                 0 => Pays::Via {
                     provider: &provider,
                     invoice: &request,
+                    lightning_address: None,
                 },
                 _ => Pays::Nothing,
             };

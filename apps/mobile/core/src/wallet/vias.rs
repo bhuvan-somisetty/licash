@@ -78,6 +78,20 @@ impl Wallet {
         max_fee_msat: u64,
         lock_fee_msat: u64,
     ) -> Result<Activity, LicashError> {
+        self.pay_invoice_via_address(text, hub, provider, max_fee_msat, lock_fee_msat, None)
+    }
+
+    /// Like [`Wallet::pay_invoice_via`], retaining the Lightning Address
+    /// used to request the invoice in this wallet's history.
+    pub fn pay_invoice_via_address(
+        &self,
+        text: String,
+        hub: String,
+        provider: String,
+        max_fee_msat: u64,
+        lock_fee_msat: u64,
+        lightning_address: Option<String>,
+    ) -> Result<Activity, LicashError> {
         let _timed = crate::log::timed("pay_invoice_via");
         let invoice = self.wallet.read_invoice(&text)?;
         let max_fee = crate::msat(max_fee_msat);
@@ -88,8 +102,14 @@ impl Wallet {
         let before = locked()?;
         let pay = |provider: &str, hub: &str, max_fee| {
             let request = &invoice.request;
-            let pay =
-                (self.wallet).pay_invoice_via_within(provider, hub, request, max_fee, Some(most));
+            let pay = self.wallet.pay_invoice_via_address(
+                provider,
+                hub,
+                request,
+                max_fee,
+                Some(most),
+                lightning_address.as_deref(),
+            );
             self.operation(pay)
         };
         let e = match pay(&provider, &hub, max_fee) {

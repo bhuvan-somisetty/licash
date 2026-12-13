@@ -1233,12 +1233,13 @@ fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
         &chosen.provider,
         (chosen.provider.fee_msat, chosen.provider.lock_fee_msat),
     );
-    let paying = phone.pay_invoice_via(
+    let paying = phone.pay_invoice_via_address(
         request.clone(),
         chosen.hub.clone(),
         provider.url.clone(),
         fees.0,
         fees.1,
+        Some("Alice@Example.com".into()),
     );
     let paying = paying.unwrap();
     match phone.details(Kind::Lightning, paying.id.clone()).unwrap() {
@@ -1246,10 +1247,10 @@ fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
         other => panic!("{other:?}"),
     }
     let locks = phone.history().unwrap();
-    assert_eq!(
-        locks.iter().filter(|a| a.kind == Kind::Lightning).count(),
-        1
-    );
+    let paid: Vec<_> = locks.iter().filter(|a| a.kind == Kind::Lightning).collect();
+    assert_eq!(paid.len(), 1);
+    // The address it was asked of is kept through the next provider.
+    assert_eq!(paid[0].to.as_deref(), Some("alice@example.com"));
     // The market was told the first declined before anything was locked,
     // and not the one that paid.
     let declined = |url: &str| -> i64 {

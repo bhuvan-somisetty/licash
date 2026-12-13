@@ -1987,7 +1987,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let wallet = w()?;
             ops::invoice_offers(wallet.as_ref(), &providers(), &wallet.read_invoice(&text)?).await?
         };
-        "pay_invoice_via" true (text: String, hub: String, provider: String, max_fee_msat: u64, lock_fee_msat: u64) => {
+        "pay_invoice_via" true (text: String, hub: String, provider: String, max_fee_msat: u64, lock_fee_msat: u64, lightning_address: Option<String>) => {
             let wallet = w()?;
             let providers = providers();
             let provider = http_url(&provider)?;
@@ -1995,7 +1995,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
                 return Err(Failure::invalid("provider is not configured in the web wallet"));
             }
             ops::pay_invoice(wallet.as_ref(), &providers, &wallet.read_invoice(&text)?, &hub,
-                &provider, Msat::from_msat(max_fee_msat), Msat::from_msat(lock_fee_msat)).await?
+                &provider, (Msat::from_msat(max_fee_msat), Msat::from_msat(lock_fee_msat)), lightning_address.as_deref()).await?
         };
         "provider_takes_lightning" false () => ops::takes_lightning(w()?.as_ref(), &providers()).await?;
         "ask_invoice" true (amount_msat: u64, memo: Option<String>) =>

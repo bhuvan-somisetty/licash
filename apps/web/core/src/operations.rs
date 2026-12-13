@@ -394,8 +394,8 @@ pub async fn pay_invoice(
     invoice: &Payable,
     hub: &str,
     provider: &str,
-    max_fee: Msat,
-    lock_fee: Msat,
+    (max_fee, lock_fee): (Msat, Msat),
+    lightning_address: Option<&str>,
 ) -> Result<Activity, Failure> {
     let most = max_fee.saturating_add(lock_fee);
     let locked = || -> Result<Vec<String>, Failure> {
@@ -403,7 +403,14 @@ pub async fn pay_invoice(
     };
     let before = locked()?;
     let error = match wallet
-        .pay_invoice_via_within(provider, hub, &invoice.request, max_fee, Some(most))
+        .pay_invoice_via_address(
+            provider,
+            hub,
+            &invoice.request,
+            max_fee,
+            Some(most),
+            lightning_address,
+        )
         .await
     {
         Ok(lock) => return Ok(lightning_activity(&lock, &invoice.request)),
@@ -423,12 +430,13 @@ pub async fn pay_invoice(
         }
         let maximum = Msat::from_msat(other.provider.fee_msat);
         match wallet
-            .pay_invoice_via_within(
+            .pay_invoice_via_address(
                 &other.provider.url,
                 &other.hub,
                 &invoice.request,
                 maximum,
                 Some(most),
+                lightning_address,
             )
             .await
         {

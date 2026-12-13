@@ -1722,6 +1722,7 @@ impl Wallet {
                 memo: None,
                 from: None,
                 code: None,
+                to: None,
             })
             .collect())
     }

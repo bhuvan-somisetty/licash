@@ -25,6 +25,7 @@ fn activity() -> Activity {
         memo: Some("coffee".into()),
         from: None,
         code: None,
+        to: None,
     }
 }
 

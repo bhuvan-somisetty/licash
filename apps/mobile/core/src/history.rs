@@ -131,6 +131,7 @@ pub fn history<T: Transport>(
             memo,
             from: None,
             code: None,
+            to: None,
         });
     }
     history.extend(wallet.bridge_dust()?.into_iter().map(bridge_dust_activity));
@@ -196,6 +197,7 @@ pub fn history<T: Transport>(
             memo: refunded.then(|| MOVE_REFUND_MEMO.to_string()),
             from: None,
             code: None,
+            to: None,
         }
     };
     // What the wallet sent is told by what it wrote down when it sent: of
@@ -232,6 +234,7 @@ pub fn history<T: Transport>(
             memo: None,
             from: None,
             code: None,
+            to: None,
         });
     }
     // The coin that paid a contract's funding: the wallet lists it no more
@@ -274,6 +277,7 @@ fn bridge_dust_activity(d: BridgeDust) -> Activity {
         memo: None,
         from: None,
         code: None,
+        to: None,
     }
 }
 
@@ -724,6 +728,7 @@ pub fn payout_activity(payout: &licash_wallet::Payout, lock_fee: Msat) -> Activi
         memo: None,
         from: None,
         code: None,
+        to: None,
     }
 }
 
@@ -798,6 +803,7 @@ pub fn swap_activity(swap: &Swap, lock_fee: Msat) -> Activity {
         memo: None,
         from: None,
         code: None,
+        to: None,
     }
 }
 
@@ -881,6 +887,7 @@ pub fn received_activity(
         memo: note.and_then(|n| n.text.clone()),
         from: from.map(|code| code.to_string()),
         code: None,
+        to: None,
     }
 }
 
@@ -929,6 +936,7 @@ pub fn lightning_activity(lock: &licash_wallet::Lock, invoice: &str) -> Activity
         memo: payable.and_then(|p| p.description),
         from: None,
         code: None,
+        to: lock.via.as_ref().and_then(|v| v.lightning_address.clone()),
     }
 }
 
@@ -972,6 +980,7 @@ pub fn invoice_activity(invoice: &licash_wallet::Invoice) -> Activity {
         memo: invoice.memo.clone(),
         from: None,
         code: None,
+        to: None,
     }
 }
 
@@ -1008,6 +1017,7 @@ pub fn moved_activity(deposit: &licash_wallet::Deposit) -> Activity {
         memo: None,
         from: None,
         code: None,
+        to: None,
     }
 }
 
@@ -1069,6 +1079,7 @@ fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: 
         memo: note.and_then(|n| n.text.clone()),
         from,
         code: Some(at.code.label.clone()),
+        to: None,
     }
 }
 

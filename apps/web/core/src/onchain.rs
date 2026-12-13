@@ -175,6 +175,7 @@ pub async fn incoming<W: Wire>(
             memo: None,
             from: None,
             code: None,
+            to: None,
         })
         .collect())
 }

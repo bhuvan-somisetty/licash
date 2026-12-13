@@ -3482,6 +3482,7 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
         memo: None,
         from: None,
         code: None,
+        to: None,
     };
     assert_eq!(history[0], sent);
     // That hub keeps no payments, so no note with one: refused, nothing

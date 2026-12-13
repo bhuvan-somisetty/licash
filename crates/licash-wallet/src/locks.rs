@@ -170,12 +170,129 @@ pub struct Lock {
 
 /// A Lightning invoice a swap provider pays from its own node for a lock to
 /// it, which it claims with the preimage the payment buys.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Via {
     /// The provider's URL.
     pub provider: String,
     /// The BOLT11 invoice it is asked to pay.
     pub invoice: String,
+    /// The Lightning address the invoice was fetched for, as
+    /// [`lightning_address`] reads it: kept in this wallet alone, sent to no
+    /// one, and left out of its `Debug`. None of a payment made to an
+    /// invoice itself, of one made before it was kept, and of a wallet file
+    /// that keeps it as no build here reads.
+    pub lightning_address: Option<String>,
+}
+
+impl std::fmt::Debug for Via {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Via")
+            .field("provider", &self.provider)
+            .field("invoice", &self.invoice)
+            .field(
+                "lightning_address",
+                &self.lightning_address.as_ref().map(|_| ".."),
+            )
+            .finish()
+    }
+}
+
+/// Where Lightning addresses are kept, apart from the routes: a label that
+/// a file of another version, or a failure to keep it, leaves out without
+/// touching the payment.
+mod address_book {
+    use licash::spend::ProposalId;
+    use rusqlite::{Connection, OptionalExtension, Transaction};
+
+    const COMPONENT: &str = "lock_addresses";
+    const VERSION: i64 = 1;
+
+    /// No foreign keys, indexes or triggers: nothing an earlier build
+    /// writing the wallet's tables could ever trip over.
+    const SCHEMA: &str = "
+-- The Lightning address a lock paying an invoice through a provider was
+-- made for, by lock id: a lock has a row only if it was made for one.
+CREATE TABLE lock_addresses (
+    lock BLOB PRIMARY KEY,
+    address TEXT NOT NULL
+) STRICT;
+";
+
+    /// Keep `address` for the lock `id` in `tx`, if this build writes the
+    /// component, as one step of it that the payment's transaction never
+    /// fails for.
+    pub(super) fn record(tx: &Transaction<'_>, id: &ProposalId, address: &str) {
+        if tx.execute_batch("SAVEPOINT lock_address").is_err() {
+            return;
+        }
+        let closed = match write(tx, id, address) {
+            Ok(()) => "RELEASE lock_address",
+            Err(_) => {
+                tracing::debug!("a lightning address not kept");
+                "ROLLBACK TO lock_address; RELEASE lock_address"
+            }
+        };
+        let _ = tx.execute_batch(closed);
+    }
+
+    fn write(tx: &Transaction<'_>, id: &ProposalId, address: &str) -> Result<(), String> {
+        let found = licash_store::component_version(tx, COMPONENT).map_err(|e| e.to_string())?;
+        match found {
+            Some(VERSION) => {}
+            Some(_) => return Ok(()),
+            None => licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA)
+                .map_err(|e| e.to_string())?,
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO lock_addresses (lock, address) VALUES (?1, ?2)",
+            rusqlite::params![id.as_bytes(), address],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The address kept for the lock `id`: none unless the component is of
+    /// [`VERSION`], and none if it cannot be read.
+    pub(super) fn of(c: &Connection, id: &[u8; 32]) -> Option<String> {
+        let found = licash_store::component_version(c, COMPONENT).ok()?;
+        if found != Some(VERSION) {
+            return None;
+        }
+        c.query_row(
+            "SELECT address FROM lock_addresses WHERE lock = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+}
+
+/// The Lightning address `text` is, as it is kept: `name@domain` as
+/// [`crate::lnurl_pay_target`] reads it, in lower case, none if `text` is
+/// an LNURL, a URL, a host or anything else, or longer than an address
+/// goes. A label to the payer, never checked against the invoice.
+pub(crate) fn lightning_address(
+    text: &str,
+    network: licash::spend::ChainProfile,
+) -> Option<String> {
+    let (url, named) = crate::lnurl_pay_target(text, network)?;
+    let (name, _) = named.split_once('@')?;
+    (named.len() <= 320 && url.ends_with(&format!("/.well-known/lnurlp/{name}"))).then_some(named)
+}
+
+impl Lock {
+    /// This lock with the Lightning address kept for it, if any.
+    fn addressed(mut self, c: &rusqlite::Connection) -> Lock {
+        let id = hex::decode(&self.id)
+            .ok()
+            .and_then(|id| <[u8; 32]>::try_from(id).ok());
+        if let (Some(via), Some(id)) = (&mut self.via, id) {
+            via.lightning_address = address_book::of(c, &id);
+        }
+        self
+    }
 }
 
 /// Who pays the Lightning invoice a lock is made for, if any, once the
@@ -187,6 +304,7 @@ pub(crate) enum Pays<'a> {
     Via {
         provider: &'a str,
         invoice: &'a str,
+        lightning_address: Option<&'a str>,
     },
 }
 
@@ -296,6 +414,9 @@ impl PreparedLock {
                 "INSERT INTO lock_routes (id, provider, invoice) VALUES (?1, ?2, ?3)",
                 params![self.id.as_bytes(), via.provider, via.invoice],
             )?;
+            if let Some(address) = &via.lightning_address {
+                address_book::record(tx, &self.id, address);
+            }
         }
         crate::take(tx, &self.id, crate::Spender::Lock, &self.inputs)
     }
@@ -550,9 +671,14 @@ impl<T: Transport> Wallet<T> {
             fee,
             request,
             via: match pays {
-                Pays::Via { provider, invoice } => Some(Via {
+                Pays::Via {
+                    provider,
+                    invoice,
+                    lightning_address,
+                } => Some(Via {
                     provider: provider.to_owned(),
                     invoice: invoice.to_owned(),
+                    lightning_address: lightning_address.map(str::to_owned),
                 }),
                 _ => None,
             },
@@ -1537,7 +1663,7 @@ impl<T: Transport> Wallet<T> {
             let mut stmt =
                 c.prepare(&format!("{LOCKS} ORDER BY l.created_at DESC, l.rowid DESC"))?;
             let rows = stmt.query_map([], lock_of)?;
-            rows.map(|row| row?).collect()
+            rows.map(|row| Ok(row??.addressed(c))).collect()
         })
     }
 
@@ -1551,6 +1677,7 @@ impl<T: Transport> Wallet<T> {
             )
             .optional()?
             .ok_or_else(|| Error::UnknownPayment(hex::encode(id.as_bytes())))?
+            .map(|lock| lock.addressed(c))
         })
     }
 }
@@ -1599,9 +1726,11 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
     };
     let (spent, kept): (Option<i64>, i64) = (r.get(16)?, r.get(17)?);
     let via: Option<String> = r.get(14)?;
-    let via = via
-        .zip(r.get(15)?)
-        .map(|(provider, invoice)| Via { provider, invoice });
+    let via = via.zip(r.get(15)?).map(|(provider, invoice)| Via {
+        provider,
+        invoice,
+        lightning_address: None,
+    });
     let cost = match state {
         LockState::Paid(_) | LockState::Refunded => {
             spent.map(|s| crate::store::msat(s.saturating_sub(kept)))
@@ -1627,4 +1756,200 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         cost,
         created_at: r.get(12)?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Response;
+    use licash::spend::ChainProfile;
+
+    struct Idle;
+
+    impl Transport for Idle {
+        async fn request(&self, _: &str, _: Option<Vec<u8>>) -> Result<Response, String> {
+            Err("no network".into())
+        }
+    }
+
+    fn prepared(wallet: &Wallet<Idle>, id: u8, via: Option<Via>) -> PreparedLock {
+        PreparedLock {
+            id: ProposalId::from_bytes([id; 32]),
+            hub: 1,
+            payee: wallet.address().to_bytes().to_vec(),
+            hash: [id; 32],
+            point: None,
+            expiry: 100,
+            amount: Msat::sats(1),
+            fee: Msat::ZERO,
+            request: String::new(),
+            via,
+            inputs: Vec::new(),
+            height: 0,
+        }
+    }
+
+    fn via(address: Option<&str>) -> Via {
+        Via {
+            provider: "https://provider.test".into(),
+            invoice: "lnbc1".into(),
+            lightning_address: address.map(str::to_owned),
+        }
+    }
+
+    fn wallet(dir: &tempfile::TempDir) -> Wallet<Idle> {
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Idle,
+        )
+        .unwrap();
+        wallet
+            .store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO hubs (id, info, updated_at) VALUES (1, '{}', 0)",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO hub_urls (url, hub) VALUES ('https://hub.test', 1)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        wallet
+    }
+
+    fn record(wallet: &Wallet<Idle>, locks: &[(u8, Option<Via>)]) {
+        wallet
+            .store
+            .write(|tx| {
+                for (id, via) in locks {
+                    prepared(wallet, *id, via.clone()).record(tx)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn via_of(wallet: &Wallet<Idle>, id: u8) -> Option<Via> {
+        let id = hex::encode([id; 32]);
+        let locks = wallet.locks().unwrap();
+        locks.iter().find(|l| l.id == id).unwrap().via.clone()
+    }
+
+    fn component(wallet: &Wallet<Idle>) -> Option<i64> {
+        wallet
+            .store
+            .read(|c| Ok(licash_store::component_version(c, "lock_addresses").unwrap()))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_lock_for_an_address_records_it_and_one_for_an_invoice_records_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&dir);
+        assert_eq!(component(&wallet), None);
+        record(
+            &wallet,
+            &[
+                (1, Some(via(Some("alice@example.com")))),
+                (2, Some(via(None))),
+                (3, None),
+            ],
+        );
+        assert_eq!(component(&wallet), Some(1));
+        assert_eq!(via_of(&wallet, 1), Some(via(Some("alice@example.com"))));
+        assert_eq!(via_of(&wallet, 2), Some(via(None)));
+        assert_eq!(via_of(&wallet, 3), None);
+        let id = wallet.locks().unwrap()[0].id.clone();
+        let one = ProposalId::from_bytes(<[u8; 32]>::try_from(hex::decode(id).unwrap()).unwrap());
+        assert!(wallet.lock_record(&one).is_ok());
+    }
+
+    #[test]
+    fn a_wallet_with_no_addresses_lists_its_payments_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&dir);
+        record(&wallet, &[(1, Some(via(None)))]);
+        assert_eq!(component(&wallet), None);
+        assert_eq!(via_of(&wallet, 1), Some(via(None)));
+    }
+
+    #[test]
+    fn a_component_of_another_version_keeps_and_shows_nothing_and_the_payment_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&dir);
+        record(&wallet, &[(1, Some(via(Some("alice@example.com"))))]);
+        wallet
+            .store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE schema_versions SET version = 2 WHERE component = 'lock_addresses'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(via_of(&wallet, 1), Some(via(None)));
+        record(&wallet, &[(2, Some(via(Some("bob@example.com"))))]);
+        assert_eq!(via_of(&wallet, 2), Some(via(None)));
+        let kept: i64 = wallet
+            .store
+            .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM lock_addresses", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(kept, 1);
+    }
+
+    #[test]
+    fn a_label_that_cannot_be_kept_never_fails_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&dir);
+        wallet
+            .store
+            .write(|tx| {
+                licash_store::component_in(
+                    tx,
+                    "lock_addresses",
+                    1,
+                    "CREATE TABLE lock_addresses (lock BLOB PRIMARY KEY, other TEXT NOT NULL) STRICT;",
+                )
+                .map_err(|e| Error::Setup(e.to_string()))?;
+                Ok(())
+            })
+            .unwrap();
+        record(&wallet, &[(1, Some(via(Some("alice@example.com"))))]);
+        assert_eq!(via_of(&wallet, 1), Some(via(None)));
+    }
+
+    #[test]
+    fn only_a_lightning_address_is_kept_as_one_and_never_shown_by_debug() {
+        let net = ChainProfile::Core30Signet;
+        let kept = |text| lightning_address(text, net);
+        assert_eq!(
+            kept(" Alice@Example.com "),
+            Some("alice@example.com".into())
+        );
+        assert_eq!(
+            kept("lightning:bob@example.com"),
+            Some("bob@example.com".into())
+        );
+        for not in [
+            "example.com",
+            "lnbc1",
+            "lnurlp://example.com/pay",
+            "https://example.com/.well-known/lnurlp/alice",
+            "alice@localhost",
+            "",
+        ] {
+            assert_eq!(kept(not), None, "{not}");
+        }
+        let long = format!("alice@{}.com", "a".repeat(330));
+        assert_eq!(kept(&long), None);
+        let shown = format!("{:?}", via(Some("alice@example.com")));
+        assert!(!shown.contains("alice"), "{shown}");
+        assert!(shown.contains("provider.test"), "{shown}");
+    }
 }

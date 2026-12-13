@@ -1500,6 +1500,11 @@ pub struct Activity {
     /// whence it was paid on to the wallet, its hub's fee taken.
     #[cfg_attr(feature = "native", uniffi(default = None))]
     pub code: Option<String>,
+    /// The Lightning Address an outgoing Lightning payment was sent to,
+    /// as kept by this wallet when it paid: none if not known.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub to: Option<String>,
 }
 
 /// An extra code of the wallet ([`Wallet::add_code`]): a code of keys of
