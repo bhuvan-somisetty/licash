@@ -47,6 +47,11 @@ impl Chain for Node {
         self.0.holds(txid).await.map(Some).map_err(text)
     }
 
+    /// The node's `getrawtransaction`, or Esplora's `tx/{txid}/raw`.
+    async fn pending_transaction(&self, txid: &bitcoin::Txid) -> Result<Transaction, String> {
+        self.0.pending_transaction(txid).await.map_err(text)
+    }
+
     async fn broadcast_package(&self, txs: &[Transaction]) -> Result<(), String> {
         self.0
             .broadcast_package(txs)

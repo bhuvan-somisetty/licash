@@ -251,6 +251,12 @@ async fn rpc(
                 false => rpc_error(-5, "Transaction not in mempool"),
             }
         }
+        "getrawtransaction" if params[1] == json!(false) => {
+            match pending(&chain, params[0].as_str().unwrap_or_default()) {
+                Some(tx) => rpc_reply(json!(hex::encode(serialize(&tx)))),
+                None => rpc_error(-5, "No such mempool transaction"),
+            }
+        }
         "sendrawtransaction" => match send(&chain, params[0].as_str().unwrap_or_default()) {
             Ok(txid) => rpc_reply(json!(txid)),
             Err((code, message)) => rpc_error(code, message),
@@ -288,6 +294,49 @@ async fn rpc(
             rpc_reply(json!({"success": true, "unspents": found}))
         }
         _ => rpc_error(-32601, "Method not found"),
+    }
+}
+
+/// The transaction `txid` of the mempool.
+fn pending(chain: &Chain, txid: &str) -> Option<Transaction> {
+    let sent = chain.sent.lock().unwrap();
+    sent.iter()
+        .find(|tx| tx.compute_txid().to_string() == txid)
+        .cloned()
+}
+
+/// What a lying source answers for `txid`, by its first digit: another
+/// transaction, not a transaction, a transaction cut short, or more than a
+/// block.
+fn lie(chain: &Chain, txid: &str) -> Vec<u8> {
+    let other = serialize(&chain.blocks[1].txdata[0]);
+    match txid.chars().next() {
+        Some('1') => other,
+        Some('2') => b"not a transaction".to_vec(),
+        Some('3') => other[..other.len() - 1].to_vec(),
+        _ => vec![0; 4_000_001],
+    }
+}
+
+async fn lying_rpc(State(chain): State<Arc<Chain>>, Json(call): Json<Value>) -> Response {
+    let txid = call["params"][0].as_str().unwrap_or_default();
+    let raw = lie(&chain, txid);
+    // Not hex, where it is not a transaction at all.
+    let text = match raw.starts_with(b"not") {
+        true => "zz".to_owned(),
+        false => hex::encode(raw),
+    };
+    rpc_reply(json!(text))
+}
+
+async fn lying_raw(State(chain): State<Arc<Chain>>, Path(txid): Path<String>) -> Response {
+    lie(&chain, &txid).into_response()
+}
+
+async fn esplora_raw(State(chain): State<Arc<Chain>>, Path(txid): Path<String>) -> Response {
+    match pending(&chain, &txid) {
+        Some(tx) => serialize(&tx).into_response(),
+        None => (StatusCode::NOT_FOUND, "Transaction not found").into_response(),
     }
 }
 
@@ -653,6 +702,9 @@ async fn serve(
         .route("/api/block/{hash}/txs/{start}", get(esplora_txs))
         .route("/api/tx", post(esplora_send))
         .route("/api/tx/{txid}", get(esplora_tx))
+        .route("/api/tx/{txid}/raw", get(esplora_raw))
+        .route("/lying", post(lying_rpc))
+        .route("/lying/api/tx/{txid}/raw", get(lying_raw))
         .route("/api/tx/{txid}/status", get(electrs_status))
         // mempool's backend, and one telling no more of a transaction alone.
         .route("/mempool/api/blocks/tip/height", get(esplora_tip))
@@ -1246,6 +1298,55 @@ async fn a_node_tells_what_its_mempool_holds_and_esplora_what_it_ever_saw() {
     };
     let txid = node.broadcast(&spend).await.unwrap();
     assert!(node.holds(&txid).await.unwrap());
+}
+
+#[tokio::test]
+async fn both_read_a_pending_transaction_and_refuse_what_is_not_it() {
+    let blocks = mine(4);
+    let address = serve(blocks.clone(), PASSWORD, None).await;
+    let [node, esplora] = sources(&address);
+    let mined = blocks[2].txdata[0].compute_txid();
+    let spend = spending(
+        OutPoint {
+            txid: coinbase_of(&blocks, 4),
+            vout: 7,
+        },
+        45,
+        LockTime::ZERO,
+    );
+    let txid = spend.compute_txid();
+    // Not in the mempool yet, nor one that is in a block (without an index).
+    for source in [&node, &esplora] {
+        assert!(source.pending_transaction(&txid).await.is_err());
+        assert!(source.pending_transaction(&mined).await.is_err());
+    }
+    node.broadcast(&spend).await.unwrap();
+    for source in [&node, &esplora] {
+        assert_eq!(source.pending_transaction(&txid).await.unwrap(), spend);
+    }
+
+    let lying = [
+        format!("http://{address}/lying").parse::<Source>().unwrap(),
+        format!("esplora+http://{address}/lying/api")
+            .parse()
+            .unwrap(),
+    ];
+    let asked = |digit: u8| bitcoin::Txid::from_byte_array([digit; 32]);
+    for source in &lying {
+        // Another transaction than the one asked for: 0x10 shows as "1010...".
+        let error = format!(
+            "{:#}",
+            source.pending_transaction(&asked(0x10)).await.unwrap_err()
+        );
+        assert!(error.contains("for 1010"), "{error}");
+        for (digit, said) in [(0x20, "encoding"), (0x30, "encoding"), (0x40, "bytes")] {
+            let error = format!(
+                "{:#}",
+                source.pending_transaction(&asked(digit)).await.unwrap_err()
+            );
+            assert!(error.contains(said), "{error}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -26,6 +26,18 @@ pub trait Chain: Blocks {
         async { Ok(None) }
     }
 
+    /// The transaction `txid` the chain holds pending, as it tells it:
+    /// asked once [`Chain::in_mempool`] said it is held. An error where the
+    /// chain cannot read it, as by default, or its answer is not that
+    /// transaction. Its signatures are the caller's to check.
+    fn pending_transaction(
+        &self,
+        txid: &Txid,
+    ) -> impl Future<Output = Result<Transaction, String>> + Send {
+        let _ = txid;
+        async { Err("cannot read pending transaction".into()) }
+    }
+
     /// Hand `txs`, a child after its parents, to the network as one
     /// package where the chain takes packages: a parent paying less than
     /// the mempool takes alone relays with its child. By default, each in

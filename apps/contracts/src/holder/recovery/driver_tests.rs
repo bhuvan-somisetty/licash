@@ -25,6 +25,8 @@ struct Ledger {
     packages: bool,
     /// The packages taken.
     packaged: Mutex<Vec<Vec<Transaction>>>,
+    mempool: Mutex<Result<Option<Transaction>, String>>,
+    advance_after_mempool: AtomicBool,
 }
 impl Ledger {
     fn new() -> Self {
@@ -32,6 +34,8 @@ impl Ledger {
             below_minimum: Mutex::new(None),
             packages: false,
             packaged: Mutex::new(vec![]),
+            mempool: Mutex::new(Ok(None)),
+            advance_after_mempool: AtomicBool::new(false),
             blocks: Mutex::new(BTreeMap::from([(
                 0,
                 bitcoin::blockdata::constants::genesis_block(Network::Regtest),
@@ -106,6 +110,27 @@ impl Blocks for Ledger {
     }
 }
 impl Chain for Ledger {
+    async fn in_mempool(&self, txid: &Txid) -> Result<Option<bool>, String> {
+        let answer = self
+            .mempool
+            .lock()
+            .unwrap()
+            .clone()
+            .map(|seen| seen.map(|tx| tx.compute_txid() == *txid));
+        if self.advance_after_mempool.swap(false, Ordering::SeqCst) {
+            self.mine(None);
+        }
+        answer
+    }
+    async fn pending_transaction(&self, txid: &Txid) -> Result<Transaction, String> {
+        self.mempool
+            .lock()
+            .unwrap()
+            .clone()?
+            .filter(|tx| tx.compute_txid() == *txid)
+            .ok_or_else(|| "no pending transaction".into())
+    }
+
     async fn checkpoint(&self, _: u32) -> Result<licash::chain::Checkpoint, String> {
         Err("selection already completed".into())
     }

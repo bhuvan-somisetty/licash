@@ -621,6 +621,37 @@ impl Source {
         }
     }
 
+    /// The transaction `txid` the source holds pending in its mempool, as
+    /// the source tells it (its signatures unchecked): `getrawtransaction`
+    /// of a node, or an Esplora's `tx/{txid}/raw`. An error if the source
+    /// has none, answers more than a block's size, or answers bytes that
+    /// are not one transaction of that id.
+    pub async fn pending_transaction(&self, txid: &Txid) -> anyhow::Result<Transaction> {
+        let bytes = match &self.kind {
+            Kind::Rpc { .. } => {
+                let hex: String = self
+                    .call("getrawtransaction", json!([txid.to_string(), false]))
+                    .await?;
+                ensure!(
+                    hex.len() <= 2 * MAX_BLOCK,
+                    "{self}: an answer of more than {MAX_BLOCK} bytes"
+                );
+                hex::decode(hex.trim()).context("transaction encoding")?
+            }
+            Kind::Esplora { base } => {
+                let raw = self.get(&format!("{base}/tx/{txid}/raw")).await?;
+                body(raw, MAX_BLOCK).await?
+            }
+        };
+        let tx: Transaction = deserialize(&bytes).context("transaction encoding")?;
+        ensure!(
+            tx.compute_txid() == *txid,
+            "{self}: transaction {} for {txid}",
+            tx.compute_txid()
+        );
+        Ok(tx)
+    }
+
     /// Hand `txs` to the network as one package, a child after its
     /// parents: a parent paying less than the source's mempool takes alone
     /// relays with the child paying for both. Where the source takes no

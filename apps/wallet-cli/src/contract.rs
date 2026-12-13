@@ -782,11 +782,15 @@ pub async fn force_close(
     chain: Option<&str>,
     id: &str,
     fee_rate: Option<u64>,
+    confirm_unused: bool,
     trial: recovery::Trial,
     json: bool,
 ) -> anyhow::Result<()> {
     let chain = node(chain)?;
     let id = contract_id(path, id)?;
+    if confirm_unused {
+        recovery::confirm_unused(path, &id)?;
+    }
     let rate = crate::onchain::rate(&chain.0, fee_rate).await?;
     let forcing = recovery::recoveries(path)?.iter().all(|r| r.id != id);
     if forcing {

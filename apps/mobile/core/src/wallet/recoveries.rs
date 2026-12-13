@@ -619,6 +619,7 @@ pub async fn force_close<T: Transport, C: holder::Chain>(
     trial: DisputeTrial,
 ) -> Result<Recovery, LicashError> {
     let id = contract_id(id)?;
+    recovery::confirm_unused(wallet.path(), &id).map_err(failed)?;
     let rate = rate(chain).await;
     let forced = recovery::force_close_with(wallet, chain, wallet.path(), &id, rate, trial.into())
         .await

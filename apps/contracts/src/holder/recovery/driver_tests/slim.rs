@@ -126,6 +126,117 @@ fn outpoint(n: u8) -> OutPoint {
     }
 }
 
+async fn ready_to_file() -> World {
+    let w = World::slim();
+    w.chain
+        .mine(Some(w.holder.signed().unwrap().funding.clone()));
+    w.fund(&[200_000, 70_000]).await;
+    let o = w.holder.signed().unwrap();
+    let due = blocks(presign(&o.set, "request").unwrap().tx.input[0].sequence).unwrap();
+    w.chain.to(due);
+    let state = State {
+        amount: 4,
+        filing: Some(hex::encode(
+            one_note_filing(&o).to_bytes(Format::of(&o.base)),
+        )),
+        ..State::default()
+    };
+    w.store
+        .start_recovery(&w.id, FORMAT, Stage::Claimed.as_str(), &state.encode())
+        .unwrap();
+    w
+}
+
+#[tokio::test]
+async fn a_pending_request_stops_a_new_filing_even_after_eviction() {
+    let w = ready_to_file().await;
+    let r = w.r();
+    *w.chain.mempool.lock().unwrap() = Ok(Some(r.clone()));
+    let held = w.advance().await.remove(0);
+    assert_eq!(held.stage, Stage::Claimed, "{held:?}");
+    assert!(held.error.is_some());
+    assert!(w.state().r.is_none());
+    *w.chain.mempool.lock().unwrap() = Ok(None);
+    assert_eq!(w.advance().await[0].stage, Stage::Claimed);
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+    w.chain.mine(Some(r));
+    assert_eq!(w.advance().await[0].stage, Stage::Lost);
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_pending_request_confirmed_for_the_same_filing_is_adopted() {
+    let w = ready_to_file().await;
+    let file = w.file();
+    let run = w.run(&file).await;
+    let request = run.requested(&w.state()).unwrap();
+    let r = run
+        .o
+        .request(&w.keys, request.amount, &request.claim_digest)
+        .unwrap();
+    *w.chain.mempool.lock().unwrap() = Ok(Some(r.clone()));
+    assert_eq!(w.advance().await[0].stage, Stage::Published);
+    assert_eq!(w.chain.sent.lock().unwrap()[0], r);
+    let height = w.chain.mine(Some(r.clone()));
+    let resumed = w.advance().await.remove(0);
+    assert_eq!(resumed.error, None, "{resumed:?}");
+    assert_eq!(w.state().r_height, Some(height));
+    assert_eq!(w.state().r, Some(r));
+}
+
+#[tokio::test]
+async fn an_invalid_pending_witness_creates_no_durable_guard() {
+    let w = ready_to_file().await;
+    let mut r = w.r();
+    let mut witness: Vec<Vec<u8>> = r.input[0].witness.iter().map(<[u8]>::to_vec).collect();
+    witness[0][0] ^= 1;
+    r.input[0].witness = Witness::from_slice(&witness);
+    *w.chain.mempool.lock().unwrap() = Ok(Some(r));
+    let held = w.advance().await.remove(0);
+    assert_eq!(held.stage, Stage::Claimed, "{held:?}");
+    assert!(held
+        .error
+        .unwrap()
+        .contains("invalid pending request signature"));
+    assert_eq!(w.store.request_guard(&w.id).unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_conflicting_request_seen_after_signing_stops_publication() {
+    let w = ready_to_file().await;
+    assert_eq!(w.advance().await[0].stage, Stage::Published);
+    w.chain.sent.lock().unwrap().clear();
+    *w.chain.mempool.lock().unwrap() = Ok(Some(w.r()));
+    let held = w.advance().await.remove(0);
+    assert_eq!(held.stage, Stage::Published, "{held:?}");
+    assert!(held.error.unwrap().contains("different claim"));
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_mempool_lookup_does_not_hold_an_unmarked_wallet_past_its_deadline() {
+    let w = ready_to_file().await;
+    *w.chain.mempool.lock().unwrap() = Err("node offline".into());
+    let sent = w.advance().await.remove(0);
+    assert_eq!(sent.stage, Stage::Published, "{sent:?}");
+    let r = w.state().r.unwrap();
+    *w.chain.mempool.lock().unwrap() = Ok(Some(r.clone()));
+    w.chain.sent.lock().unwrap().clear();
+    assert_eq!(w.advance().await[0].stage, Stage::Published);
+    assert_eq!(w.chain.sent.lock().unwrap()[0], r);
+}
+
+#[tokio::test]
+async fn a_block_arriving_after_the_scan_retries_before_signing() {
+    let w = ready_to_file().await;
+    w.chain.advance_after_mempool.store(true, Ordering::SeqCst);
+    let held = w.advance().await.remove(0);
+    assert_eq!(held.stage, Stage::Claimed, "{held:?}");
+    assert!(held.error.unwrap().contains("chain advanced"));
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+    assert_eq!(w.advance().await[0].stage, Stage::Published);
+}
+
 /// Her commitment's coins are the smallest that pay it, else the largest
 /// joined, and a coin for a challenge stays hers besides, if she has one.
 #[test]

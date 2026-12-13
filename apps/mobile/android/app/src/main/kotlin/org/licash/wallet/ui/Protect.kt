@@ -216,7 +216,7 @@ internal fun CoverRow(
         AnimatedVisibility(open) {
             Column {
                 if (recovery != null) {
-                    Forced(recovery, c.reserve, developer, giveUp, allowFee, height, copy, link, view)
+                    Forced(recovery, c.reserve, developer, forceClose, giveUp, allowFee, height, copy, link, view)
                 } else {
                     Unfolded(c, cover, developer, forceClose, plan, height, network, copy, held, readiness)
                 }
@@ -442,6 +442,7 @@ private fun Forced(
     r: Recovery,
     reserve: ULong?,
     developer: Boolean,
+    continueClosing: () -> Unit,
     giveUp: () -> Unit,
     allowFee: () -> Unit,
     height: Int,
@@ -493,6 +494,9 @@ private fun Forced(
         }
     }
     Fact("Vault id", short(r.id), copy, copied = r.id, tag = "contract-id")
+    if (r.error?.startsWith("Restored backup:") == true) {
+        TextButton(onClick = continueClosing, modifier = Modifier.testTag("continue-recovery")) { Text("Continue closing") }
+    }
     if (r.feeCapped) {
         TextButton(onClick = allowFee, modifier = Modifier.testTag("allow-publication-fee")) { Text("Allow a higher fee") }
     }
@@ -665,6 +669,7 @@ internal fun ForceSheet(
                 means = "The hub must prove its answer onchain, and you are paid what its proof shows.",
             ) { contestAnyway = it }
         }
+        Say("After restoring a backup, continue only if no other copy started closing this contract. Otherwise use that copy or a newer backup: starting a different claim can lose the entire payout.")
         BigButton(
             if (busy) "Forcing closed…" else "Force close",
             Modifier.fillMaxWidth().testTag("force-close-confirm"),

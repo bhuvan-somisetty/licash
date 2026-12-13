@@ -282,6 +282,10 @@ pub(super) fn install(dir: &Path, staged: tempfile::TempDir, network: &str) -> R
     licash_contracts::holder::validate_backup(&wallet, &staged_wallet)?;
     // Consent to exit is given on the phone it acts on, not restored.
     licash_contracts::holder::exit::revoke(&staged_wallet)?;
+    {
+        let staged_db = rusqlite::Connection::open(&staged_wallet)?;
+        licash_contracts::holder::recovery::guard_restored(&staged_db)?;
+    }
     drop(wallet);
     ensure!(
         !holds_state(dir),
@@ -603,6 +607,19 @@ mod tests {
         assert_eq!(kept[0].hub, "http://hub.example");
         assert_eq!(restored.exit_consent().unwrap(), None);
         assert_eq!(original.exit_consent().unwrap(), Some(given));
+        let guarded = |path: &Path| -> i64 {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM contract_request_guards WHERE word IS NULL \
+                     AND id IN (SELECT id FROM contracts)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0)
+        };
+        assert_eq!(guarded(restored.wallet.path()), 1);
+        assert_eq!(guarded(original.wallet.path()), 0);
         let aside = fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)

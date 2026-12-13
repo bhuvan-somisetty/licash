@@ -32,6 +32,23 @@ const FORMAT: i64 = 3;
 const COMPONENT: &str = "contracts";
 const VERSION: i64 = 2;
 
+const REQUEST_GUARDS: &str = "contract_request_guards";
+const GUARD_SCHEMA: &str = "
+CREATE TABLE contract_request_guards (
+    id BLOB PRIMARY KEY REFERENCES contracts (id),
+    word INTEGER,
+    digest BLOB,
+    CHECK ((word IS NULL) = (digest IS NULL)),
+    CHECK (word IS NULL OR word BETWEEN 0 AND 4294967295),
+    CHECK (digest IS NULL OR length(digest) = 32)
+) STRICT;";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum RequestGuard {
+    Restored,
+    Seen(u32, [u8; 32]),
+}
+
 /// A stage a contract reaches is a table of its own, one row of it a fact:
 /// its recovery, its claim terms, its fold, the block its F was buried in,
 /// what she funded of it, the instances its hub answered. A contract of no
@@ -886,6 +903,69 @@ impl Store {
         Ok(())
     }
 
+    pub fn guard_restored(c: &Connection) -> Result<()> {
+        if licash_store::component_version(c, COMPONENT)?.is_none() {
+            return Ok(());
+        }
+        let t = rusqlite::Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+        licash_store::component_in(&t, REQUEST_GUARDS, 1, GUARD_SCHEMA)?;
+        t.execute(
+            "INSERT OR IGNORE INTO contract_request_guards (id)
+             SELECT id FROM contracts WHERE NOT EXISTS (
+               SELECT 1 FROM contract_recoveries r WHERE r.id = contracts.id AND r.irrevocable = 1
+             )",
+            [],
+        )?;
+        t.commit()?;
+        Ok(())
+    }
+
+    pub fn saw_request(&self, id: &[u8; 32], word: u32, digest: &[u8; 32]) -> Result<()> {
+        let t = rusqlite::Transaction::new_unchecked(&self.c, TransactionBehavior::Immediate)?;
+        licash_store::component_in(&t, REQUEST_GUARDS, 1, GUARD_SCHEMA)?;
+        t.execute(
+            "INSERT INTO contract_request_guards (id, word, digest) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET word = ?2, digest = ?3 WHERE word IS NULL",
+            params![id, word, digest],
+        )?;
+        t.commit()?;
+        Ok(())
+    }
+
+    pub fn request_guard(&self, id: &[u8; 32]) -> Result<Option<RequestGuard>> {
+        match licash_store::component_version(&self.c, REQUEST_GUARDS)? {
+            None => return Ok(None),
+            Some(1) => {}
+            Some(v) => bail!("{REQUEST_GUARDS} of version {v}, this build reads 1"),
+        }
+        let row: Option<(Option<i64>, Option<[u8; 32]>)> = self
+            .c
+            .query_row(
+                "SELECT word, digest FROM contract_request_guards WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((Some(word), Some(digest))) => {
+                Some(RequestGuard::Seen(u32::try_from(word)?, digest))
+            }
+            Some((None, None)) => Some(RequestGuard::Restored),
+            Some(_) => bail!("incomplete request guard"),
+            None => None,
+        })
+    }
+
+    pub fn confirm_unused(&self, id: &[u8; 32]) -> Result<()> {
+        if self.request_guard(id)? == Some(RequestGuard::Restored) {
+            self.c.execute(
+                "DELETE FROM contract_request_guards WHERE id = ?1 AND word IS NULL",
+                [id],
+            )?;
+        }
+        Ok(())
+    }
+
     /// Start recovering contract `id`, at `stage` with `state`, made
     /// revocable: false if it is recovering already.
     pub fn start_recovery(
@@ -1154,6 +1234,47 @@ mod tests {
         assert!(Store::existing(&crate::testing::wallet_file(dir.path()))
             .unwrap()
             .is_some());
+    }
+
+    #[test]
+    fn restore_guards_only_unpinned_contracts_and_confirmation_never_clears_a_seen_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::testing::wallet_file(dir.path());
+        let store = Store::open(&file).unwrap();
+        store.insert(&new(1, coin(0))).unwrap();
+        store.insert(&new(2, coin(1))).unwrap();
+        store
+            .start_recovery(&[2; 32], 2, "claimed", b"state")
+            .unwrap();
+        assert!(store
+            .save_recovery(
+                &[2; 32],
+                ("claimed", b"state"),
+                "irrevocable",
+                true,
+                b"pinned"
+            )
+            .unwrap());
+        assert_eq!(store.request_guard(&[1; 32]).unwrap(), None);
+        drop(store);
+
+        let c = licash_store::open(&file, Kind::Wallet).unwrap();
+        Store::guard_restored(&c).unwrap();
+        drop(c);
+        let store = Store::open(&file).unwrap();
+        assert_eq!(
+            store.request_guard(&[1; 32]).unwrap(),
+            Some(RequestGuard::Restored)
+        );
+        assert_eq!(store.request_guard(&[2; 32]).unwrap(), None);
+        store.confirm_unused(&[1; 32]).unwrap();
+        assert_eq!(store.request_guard(&[1; 32]).unwrap(), None);
+        store.saw_request(&[1; 32], 7, &[8; 32]).unwrap();
+        store.confirm_unused(&[1; 32]).unwrap();
+        assert_eq!(
+            store.request_guard(&[1; 32]).unwrap(),
+            Some(RequestGuard::Seen(7, [8; 32]))
+        );
     }
 
     #[test]

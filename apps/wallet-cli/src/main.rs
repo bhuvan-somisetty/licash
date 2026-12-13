@@ -769,6 +769,10 @@ enum ContractCommand {
         /// The chain to read and broadcast to.
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
+        /// After restoring a backup, confirm no other copy started this
+        /// contract's recovery. A different claim can lose its payout.
+        #[arg(long)]
+        confirm_unused: bool,
         /// Test networks only: ask the hub to dispute the claim though it
         /// is owed whole, as a dishonest hub would. Only a hub naming the
         /// `forced-disputes` feature takes it; the wallet contests, and the
@@ -1663,6 +1667,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     id,
                     fee_rate,
                     chain,
+                    confirm_unused,
                     dispute,
                     overclaim,
                     contest_anyway,
@@ -1674,7 +1679,17 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 contest_anyway,
             };
             let chain = chain.as_deref();
-            return contract::force_close(&wallet, &path, chain, &id, fee_rate, trial, json).await;
+            return contract::force_close(
+                &wallet,
+                &path,
+                chain,
+                &id,
+                fee_rate,
+                confirm_unused,
+                trial,
+                json,
+            )
+            .await;
         }
         Command::Contract {
             command: ContractCommand::Recoveries { fee_rate, chain },

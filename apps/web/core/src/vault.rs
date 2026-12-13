@@ -211,6 +211,22 @@ impl<W: Wire + Clone> Chain for VaultChain<W> {
         }
     }
 
+    /// The Esplora's `tx/{txid}/raw`, which must be that transaction.
+    async fn pending_transaction(&self, txid: &Txid) -> Result<Transaction, String> {
+        let raw = self.ok(&format!("tx/{txid}/raw"), MAX_SHORT).await?;
+        if raw.len() > MAX_SHORT {
+            return Err(format!(
+                "tx/{txid}/raw: an answer of more than {MAX_SHORT} bytes"
+            ));
+        }
+        let tx: Transaction =
+            deserialize(&raw).map_err(|e| format!("tx/{txid}/raw: transaction: {e}"))?;
+        if tx.compute_txid() != *txid {
+            return Err(format!("transaction {} for {txid}", tx.compute_txid()));
+        }
+        Ok(tx)
+    }
+
     async fn fee_rate(&self, blocks: u16) -> Result<Option<FeeRate>, String> {
         let rate = self.estimate(blocks).await?;
         let most = FeeRate::from_sat_per_vb_u32(MAX_FEE_RATE);
@@ -570,6 +586,36 @@ mod tests {
         assert_eq!(chain.in_mempool(&txid).await.unwrap(), Some(true));
         plus.says(&format!("tx/{txid}"), 500, "");
         assert!(chain.in_mempool(&txid).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_pending_transaction_is_read_raw_and_must_be_the_one_asked_for() {
+        let plus = Plus::new(3);
+        let chain = plus.chain();
+        let tx = crate::esplora::tests::paying(&bitcoin::ScriptBuf::new(), 5, 1);
+        let other = crate::esplora::tests::paying(&bitcoin::ScriptBuf::new(), 6, 2);
+        let txid = tx.compute_txid();
+        let raw = |path: &str, status: u16, body: Vec<u8>| {
+            let answer = Response { status, body };
+            plus.more.lock().unwrap().insert(path.to_owned(), answer);
+        };
+        let path = format!("tx/{txid}/raw");
+        raw(&path, 200, serialize(&tx));
+        assert_eq!(chain.pending_transaction(&txid).await.unwrap(), tx);
+        raw(&path, 200, serialize(&other));
+        let error = chain.pending_transaction(&txid).await.unwrap_err();
+        assert!(error.contains(&format!("for {txid}")), "{error}");
+        raw(&path, 200, b"not a transaction".to_vec());
+        let error = chain.pending_transaction(&txid).await.unwrap_err();
+        assert!(error.contains("transaction"), "{error}");
+        raw(&path, 200, serialize(&tx)[..10].to_vec());
+        assert!(chain.pending_transaction(&txid).await.is_err());
+        raw(&path, 200, vec![0; MAX_SHORT + 1]);
+        let error = chain.pending_transaction(&txid).await.unwrap_err();
+        assert!(error.contains("more than"), "{error}");
+        raw(&path, 404, b"Transaction not found".to_vec());
+        let error = chain.pending_transaction(&txid).await.unwrap_err();
+        assert!(error.contains("HTTP 404"), "{error}");
     }
 
     #[tokio::test]

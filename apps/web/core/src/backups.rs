@@ -460,6 +460,8 @@ fn restored_of(
             c.execute(&format!("DELETE FROM {EXIT_CONSENT}"), [])
                 .map_err(invalid)?;
         }
+        #[cfg(feature = "vaults")]
+        licash_contracts::holder::recovery::guard_restored(&c).map_err(invalid)?;
         c.execute_batch("VACUUM").map_err(invalid)?;
         drop(c);
         let db = scratch.read()?;
@@ -930,6 +932,20 @@ mod tests {
     }
 
     #[cfg(feature = "vaults")]
+    fn guarded(db: &[u8]) -> i64 {
+        let (_dir, path) = opened(db);
+        Connection::open(path)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM contract_request_guards WHERE word IS NULL \
+                 AND id IN (SELECT id FROM contracts)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0)
+    }
+
+    #[cfg(feature = "vaults")]
     #[test]
     fn a_wallet_with_a_vault_is_backed_up_and_restored_with_it_by_a_file_and_a_bundle() {
         let state = vec![0x5a; 300_000];
@@ -954,6 +970,8 @@ mod tests {
         assert_eq!(found.generation, 1_700_000_000_000);
         let restored = restore(&scratch(), &made.files, &SEED, NETWORK, found.generation).unwrap();
         assert_eq!(vault_of(&restored.db), (state.clone(), false));
+        assert_eq!(guarded(&restored.db), 1);
+        assert_eq!(guarded(&db), 0);
         assert_eq!(restored.contacts.as_deref(), Some(contacts));
         assert!(!restored.db.windows(32).any(|w| w == SEED));
         let (_dir, path) = opened(&restored.db);

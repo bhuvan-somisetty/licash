@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use super::activation;
 use super::claims::{self, ClaimTerms};
-use super::store::{RecoveryRow, Store};
+use super::store::{RecoveryRow, RequestGuard, Store};
 use super::txlock;
 use super::{Chain, Fate};
 
@@ -819,6 +819,22 @@ pub(super) fn validate_backup(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// Before installing a restored wallet, hold new requests for its contracts
+/// until the owner checks that no other copy started their recovery.
+pub fn guard_restored(c: &rusqlite::Connection) -> Result<()> {
+    Store::guard_restored(c)
+}
+
+/// Confirm for this contract alone that no other copy started its recovery.
+/// This never lifts a hold based on an observed signed request.
+pub fn confirm_unused(wallet_file: &std::path::Path, id: &[u8; 32]) -> Result<()> {
+    Store::existing(wallet_file)?
+        .context("no contracts")?
+        .confirm_unused(id)
+}
+
+const RESTORED: &str = "Restored backup: check that no other copy started recovery for this contract before confirming Force close (CLI: --confirm-unused). Otherwise resume on the original wallet or a newer backup. A different claim can lose the entire payout.";
+
 pub async fn force_close<T: Transport, C: Chain>(
     wallet: &Wallet<T>,
     chain: &C,
@@ -890,6 +906,10 @@ pub async fn force_close_with<T: Transport, C: Chain>(
         }
     }
     if store.recovery(id)?.is_none() {
+        ensure!(
+            store.request_guard(id)? != Some(RequestGuard::Restored),
+            RESTORED
+        );
         let tip = chain.height().await.map_err(|e| anyhow!(e))?;
         ensure!(
             contract.fate == Some(Fate::Live),
@@ -991,6 +1011,10 @@ pub async fn fee_needs<T: Transport, C: Chain>(
             continue;
         };
         if stage.over() || stage == Stage::GivingUp {
+            continue;
+        }
+        if stage == Stage::Claimed && store.request_guard(&row.id)? == Some(RequestGuard::Restored)
+        {
             continue;
         }
         let state = State::decode(&row)?;
@@ -1896,6 +1920,51 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
 }
 
 impl<T: Transport, C: Chain> Run<'_, T, C> {
+    async fn check_request(&self, txid: Txid, request: &Request, tip: u32) -> Result<()> {
+        let mut guard = self.store.request_guard(&self.id)?;
+        let pending = match self.chain.in_mempool(&txid).await {
+            Ok(Some(true)) => true,
+            Ok(Some(false) | None) => false,
+            Err(e) => {
+                tracing::warn!(%txid, "pending recovery request not checked: {e}");
+                false
+            }
+        };
+        if !matches!(guard, Some(RequestGuard::Seen(..))) && pending {
+            let tx = self
+                .chain
+                .pending_transaction(&txid)
+                .await
+                .map_err(|e| anyhow!(e))?;
+            ensure!(tx.compute_txid() == txid, "wrong pending request");
+            let witness = tx.input[0].witness.iter().collect::<Vec<_>>();
+            ensure!(
+                self.o.holder.request_keys()?.signed(&witness),
+                "invalid pending request signature"
+            );
+            let (word, digest) = HubProves::requested_word(&tx)?;
+            self.store.saw_request(&self.id, word.to_u32(), &digest)?;
+            guard = self.store.request_guard(&self.id)?;
+        }
+        if !pending && guard.is_none() {
+            ensure!(
+                self.chain.height().await.map_err(|e| anyhow!(e))? == tip,
+                "the chain advanced while its pending recovery request was checked: retry"
+            );
+        }
+        match guard {
+            Some(RequestGuard::Restored) => bail!(RESTORED),
+            Some(RequestGuard::Seen(word, digest)) => {
+                let expected = graph::word(&self.o.babe.spec.terms, request.amount)?;
+                ensure!(word == expected.to_u32() && digest == request.claim_digest,
+                    "another copy filed a different claim for {txid}. Resume on the original \
+                     wallet or use a backup with that request. A different claim can lose the entire payout");
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
     async fn commit(&self, state: &mut State, tip: u32) -> Result<Next> {
         let p = presign(&self.o.set, "request")?;
         let coin = p.tx.input[0].previous_output;
@@ -1949,6 +2018,8 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             "past the request deadline"
         );
         let request = self.requested(state)?;
+        self.check_request(p.tx.compute_txid(), &request, tip)
+            .await?;
         // Dry construction is private. No signature leaves before the CAS
         // to Irrevocable pins this filing, amount and E durably.
         let r = self
@@ -2669,6 +2740,8 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         }
         let Some(r_height) = state.r_height else {
             if state.next_at.is_none_or(|due| tip.saturating_add(1) >= due) {
+                let request = self.requested(state)?;
+                self.check_request(r.compute_txid(), &request, tip).await?;
                 if let Some(next) = self.bump(state, &r, &p, tip)? {
                     return Ok(next);
                 }
