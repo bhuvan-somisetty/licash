@@ -4,7 +4,7 @@
 
 import { digits, feeOf, msat, sat, shortHost } from "./format";
 import { explorerChoice, explorerProblem, pageStore } from "./prefs";
-import type { Balance, Failure, Hub, LnurlPay, Network, PayoutQuote, PayoutRange } from "./types";
+import type { Balance, Failure, Hub, LnurlPay, Network, PayQuote, PayoutQuote, PayoutRange } from "./types";
 
 /** What opens Send: a hub to cash out of, a payment link, this wallet's own address it pays. */
 export interface SendIntent {
@@ -108,6 +108,9 @@ export const takes = (pay: LnurlPay, amount: number | null): boolean => amount !
 
 /** What the service of `pay` takes, in words. */
 export const takesWords = (pay: LnurlPay): string => `From ${msat(pay.min_msat)} to ${msat(pay.max_msat)}`;
+
+/** The note a payment of `quote` sends: none of what was typed if its code has a reference (the core sends that), else what was typed, if it says anything. */
+export const noteSent = (quote: Pick<PayQuote, "reference">, typed: string): string | null => (quote.reference ? null : typed.trim() || null);
 
 /** What a payment handed over to finish by itself asks of the owner: nothing. */
 export const FINISHES_BY_ITSELF = "It finishes by itself, even with the app closed. You're told once it's done.";

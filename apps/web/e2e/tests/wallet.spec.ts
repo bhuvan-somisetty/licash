@@ -282,6 +282,32 @@ test("4d. a part of a sat is typed, paid in Licash and received to the millisato
   aliceBalance = await balanceOf(a);
 });
 
+test("4e. a code's memo and reference are shown, and the reference replaces the note", async () => {
+  test.setTimeout(6 * MINUTE);
+  const shown = async (page: Page) => (await page.getByTestId("balance").textContent()) ?? "";
+  await b.getByRole("button", { name: "Home" }).click();
+  const before = await shown(b);
+
+  await a.getByRole("button", { name: "Home" }).click();
+  await a.getByTestId("to-send").click();
+  const bare = bobCode.replace(/^licash:/i, "");
+  await a.getByTestId("pay-to").fill(`licash:${bare}?ref=order-7&memo=Two+coffees`);
+  await a.getByTestId("continue").click();
+  await a.getByTestId("amount").fill("50");
+  await a.getByTestId("review").click();
+  await expect(a.getByTestId("send-review")).toBeVisible({ timeout: MINUTE });
+  await expect(a.getByTestId("memo")).toContainText("Two coffees");
+  await expect(a.getByTestId("reference")).toContainText("order-7");
+  await expect(a.getByLabel("A note for them (optional)")).toHaveCount(0);
+  await a.getByTestId("pay").click();
+  await expect(a.getByTestId("send-done")).toBeVisible({ timeout: 2 * MINUTE });
+  await expect(a.getByTestId("outcome")).toContainText("Sent");
+  await a.getByTestId("done").click();
+
+  await expect.poll(() => shown(b), { timeout: 3 * MINUTE }).not.toBe(before);
+  aliceBalance = await balanceOf(a);
+});
+
 test("5. a locked wallet opens only with its password", async () => {
   await a.reload();
   await expect(a.getByTestId("unlock")).toBeVisible({ timeout: MINUTE });

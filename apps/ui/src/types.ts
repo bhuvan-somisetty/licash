@@ -203,8 +203,8 @@ export interface Code {
 }
 
 export type Scanned =
-  | { type: "code"; amount_msat: number | null; notes: boolean }
-  | { type: "visit"; amount_msat: number | null }
+  | { type: "code"; amount_msat: number | null; notes: boolean; reference?: string; memo?: string }
+  | { type: "visit"; amount_msat: number | null; reference?: string; memo?: string }
   | { type: "bitcoin"; address: string; amount: number | null }
   | { type: "payment" }
   | { type: "invoice"; amount_msat: number; description: string | null }
@@ -286,6 +286,10 @@ export interface PayQuote {
   swapped_msat: number;
   swap_fee_msat: number;
   trusted: boolean;
+  /** The code's reference: sent as the payment's note, whatever is typed. */
+  reference?: string;
+  /** What the code says the payment is for: shown, never sent. */
+  memo?: string;
 }
 
 /** One way of paying a code: through each swap provider that could (`pay_offers`), none for a plain payment. */

@@ -38,6 +38,7 @@ import {
   noHub,
   noPayout,
   nearestAllowed,
+  noteSent,
   nothingAfterFees,
   payoutFailedSaid,
   payoutLeastSaid,
@@ -143,6 +144,7 @@ export function Send() {
     };
   }, [addressing]);
   const [payee, setPayee] = useState<string | null>(null);
+  const referenced = step.at === "code" && Boolean(step.quote.reference);
 
   /** Said in the app's words, as Android's `explain` has it. */
   const fail = (failure: Failure, title = "Couldn't pay") => {
@@ -184,7 +186,7 @@ export function Send() {
               await again();
             }),
         });
-      } else if (failure.kind === "note_unkept" && typeof failure.hub === "string" && again) {
+      } else if (failure.kind === "note_unkept" && typeof failure.hub === "string" && again && !referenced) {
         setStep({
           at: "ask",
           title: "Send without the note?",
@@ -266,7 +268,7 @@ export function Send() {
             act: () =>
               scanned.amount_msat === null && asked === null
                 ? setStep({ at: "paying", visit: true })
-                : void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true }, asked),
+                : void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true, reference: scanned.reference, memo: scanned.memo }, asked),
           });
         case "code": {
           // A code of a hub not one of those used, with no onchain address beside it (Send.kt).
@@ -550,7 +552,7 @@ export function Send() {
       const pay = (): Promise<void> =>
         attempt(
           async () => {
-            const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: note.trim() || null, share: share ? shareAs : null });
+            const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: noteSent(q, note), share: share ? shareAs : null });
             setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat), handover: paid.handover, kept: paid.kept, id: paid.id, code: pasted });
           },
           pay,
@@ -605,13 +607,17 @@ export function Send() {
             <>
               {swap ? <Line label="Moved first" value={`${msat(q.swapped_msat)} from ${shortHost(swap)}`} testid="moves" /> : null}
               {advanced && step.through ? <Line label="Through" value={step.through} testid="through" /> : null}
+              {q.memo ? <Line label="For" value={q.memo} testid="memo" /> : null}
+              {q.reference ? <Line label="Reference" value={q.reference} testid="reference" /> : null}
             </>
           }
           providers={advanced && swap ? <Providers load={through} /> : null}
         >
-          <Field label="A note for them (optional)">
-            <input value={note} maxLength={140} onInput={(e) => setNote(e.currentTarget.value)} />
-          </Field>
+          {q.reference ? null : (
+            <Field label="A note for them (optional)">
+              <input value={note} maxLength={140} onInput={(e) => setNote(e.currentTarget.value)} />
+            </Field>
+          )}
           {hasIdentities(core) ? (
             <>
               <Toggle
