@@ -9,13 +9,13 @@
 //! ([`crate::onchain::caught_up`]) until it is in a block. The answer then
 //! says `sent: false`.
 
-use bitcoin::OutPoint;
-use licash_mobile::sending::{self as shared, CoinSendQuote, CoinSent, SendableCoin};
+use bitcoin::{FeeRate, OutPoint};
+use licash_mobile::sending::{self as shared, CoinSendQuote, CoinSent, SendableCoin, SpeedUpQuote};
 use licash_wallet::Wallet;
 
 use crate::{
     esplora::{Esplora, Wire},
-    onchain::opening_coins,
+    onchain::{opening_coins, refund_to_speed_up},
     views::*,
 };
 
@@ -56,13 +56,71 @@ pub async fn quote<W: Wire>(
     to: &str,
 ) -> Result<CoinSendQuote, Failure> {
     let opening = opening(wallet, now)?;
+    let rate = send_rate(chain).await?;
+    Ok(shared::quote(wallet, &opening, coin, to, rate)?)
+}
+
+/// What the chain estimates confirms within [`shared::FEE_BLOCKS`], as
+/// [`shared::quoted_rate`] takes it.
+async fn send_rate<W: Wire>(chain: &Esplora<W>) -> Result<FeeRate, Failure> {
     licash_wallet::progress::stage("Checking Bitcoin fees");
     let estimate = chain
         .estimate(shared::FEE_BLOCKS)
         .await
         .map_err(|e| Failure::unavailable(format!("The fee rate could not be read: {e}")))?;
-    let rate = shared::quoted_rate(estimate)?;
-    Ok(shared::quote(wallet, &opening, coin, to, rate)?)
+    Ok(shared::quoted_rate(estimate)?)
+}
+
+/// What speeding up the activity `id` costs, at what `chain` estimates
+/// confirms within [`shared::FEE_BLOCKS`], or at the least that takes its
+/// place if more: a coin sent whole and in no block yet (its payee given the
+/// fee's rise less), or a deposit's refund on its way. Refused as invalid,
+/// in a sentence for the user, for any other. Nothing is kept: [`speed_up`]
+/// does it.
+pub async fn speed_up_quote<W: Wire>(
+    wallet: &Wallet<W>,
+    chain: &Esplora<W>,
+    id: &str,
+) -> Result<SpeedUpQuote, Failure> {
+    let speeding = speeding(wallet, chain, id).await?;
+    let rate = send_rate(chain).await?;
+    Ok(match speeding {
+        Some(value) => shared::refund_speed_up_quote(wallet, id, value, rate)?,
+        None => shared::send_speed_up_quote(wallet, id, rate)?,
+    })
+}
+
+/// Speed up the activity `id` at `fee_rate` sat/vB, as [`speed_up_quote`]
+/// said, broadcasting through `chain`: made again, recorded in its place
+/// before the broadcast, which, failing, the rounds do again (`sent` false,
+/// as [`send`]'s). A send's `txid` is its activity's id from then on.
+pub async fn speed_up<W: Wire>(
+    wallet: &Wallet<W>,
+    chain: &Esplora<W>,
+    id: &str,
+    fee_rate: f64,
+) -> Result<CoinSent, Failure> {
+    let tx = match speeding(wallet, chain, id).await? {
+        Some(value) => shared::speed_up_refund(wallet, id, value, fee_rate)?,
+        None => shared::speed_up_send(wallet, id, fee_rate)?,
+    };
+    licash_wallet::progress::stage("Broadcasting to Bitcoin");
+    let broadcast = chain.broadcast(&tx).await;
+    Ok(shared::sent(&tx, broadcast))
+}
+
+/// What the activity `id` to speed up is: a deposit's refund, the value of
+/// the coin it takes back given, or else a send.
+async fn speeding<W: Wire>(
+    wallet: &Wallet<W>,
+    chain: &Esplora<W>,
+    id: &str,
+) -> Result<Option<u64>, Failure> {
+    match wallet.deposit_of(id) {
+        Ok(deposit) => Ok(Some(refund_to_speed_up(wallet, chain, &deposit).await?)),
+        Err(licash_wallet::Error::UnknownPayment(_) | licash_wallet::Error::Invalid(_)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Send `coin` whole to `to` at `fee_rate` sat/vB, as the quote said, and
@@ -226,6 +284,193 @@ mod tests {
         let tx = &wallet.silent_spends().unwrap()[0];
         assert_eq!(posted, [bitcoin::consensus::encode::serialize_hex(tx)]);
         assert_eq!(tx.compute_txid().to_string(), sent.txid);
+    }
+
+    /// A send in no block yet is made again at the fee quoted: alone, its
+    /// payee given the quoted amount, in the place of the first, which a
+    /// block no longer needs; and once in a block it is no more to speed up.
+    #[tokio::test]
+    async fn a_send_in_no_block_is_sped_up_at_the_fee_quoted_alone_in_its_place() {
+        let fake = Fake::new(Chain::new(3));
+        *fake.estimates.lock().unwrap() = Some("{}".into());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        let coin = paid(&wallet, &fake, 50_000).await;
+        let to = wallet.fallback_address().unwrap().to_string();
+        let first = send(&wallet, &chain, NOW, &coin.to_string(), &to, 1.0)
+            .await
+            .unwrap();
+        let before = wallet.silent_spends().unwrap()[0].clone();
+
+        *fake.estimates.lock().unwrap() = Some(r#"{"6": 5.0}"#.into());
+        let quoted = speed_up_quote(&wallet, &chain, &first.txid).await.unwrap();
+        assert_eq!(quoted.fee_rate, 5.0);
+        let first_fee = 50_000 - before.output[0].value.to_sat();
+        assert_eq!(quoted.paid_fee, first_fee);
+        assert_eq!(quoted.amount, 50_000 - quoted.fee);
+        assert!(quoted.fee > first_fee);
+
+        let faster = speed_up(&wallet, &chain, &first.txid, quoted.fee_rate)
+            .await
+            .unwrap();
+        assert!(faster.sent);
+        assert_ne!(faster.txid, first.txid);
+        let txs = wallet.silent_spends().unwrap();
+        assert_eq!(txs.len(), 1);
+        assert_eq!(txs[0].compute_txid().to_string(), faster.txid);
+        assert_eq!(txs[0].input.len(), 1);
+        assert_eq!(txs[0].input[0].previous_output, coin);
+        assert_eq!(txs[0].output.len(), 1);
+        assert_eq!(txs[0].output[0].value.to_sat(), quoted.amount);
+        assert_eq!(fake.posted.lock().unwrap().len(), 2);
+
+        let stale = speed_up_quote(&wallet, &chain, &first.txid).await;
+        assert!(invalid(stale.unwrap_err()).contains("speed up the latest"));
+        fake.chain.lock().unwrap().mine(txs);
+        while scan(&wallet, &chain, None, 36).await.unwrap().next <= 4 {}
+        let done = speed_up_quote(&wallet, &chain, &faster.txid).await;
+        assert_eq!(
+            invalid(done.unwrap_err()),
+            "That send is confirmed already."
+        );
+    }
+
+    /// A deposit made and refunded, its payment in a block at height 3 as
+    /// its hub saw: the refund of `spending` (that payment if none) at 1
+    /// sat/vB. Its hash, the refund and the payment.
+    fn refunded(
+        wallet: &Wallet<Fake>,
+        fake: &Fake,
+        spending: Option<OutPoint>,
+    ) -> (String, bitcoin::Transaction, OutPoint) {
+        use bitcoin::secp256k1::{Secp256k1, SecretKey};
+        let key = SecretKey::from_slice(&[5; 32]).unwrap();
+        let claim = key.x_only_public_key(&Secp256k1::new()).0.serialize();
+        let script = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([9; 20]));
+        let address = bitcoin::Address::from_script(&script, bitcoin::Network::Regtest);
+        let height = fake.chain.lock().unwrap().blocks.len() as u32;
+        let payment = paying(&script, 30_000, height);
+        let funding = OutPoint::new(payment.compute_txid(), 0);
+        fake.chain.lock().unwrap().mine(vec![payment]);
+        let hash = [3u8; 32];
+        let file = rusqlite::Connection::open(wallet.path()).unwrap();
+        let g = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let info = format!(r#"{{"keysets":[],"address":"{g}{g}{g}","fees":{{}}}}"#);
+        file.execute(
+            "INSERT INTO hubs (id, info, updated_at) VALUES (1, ?1, 0)",
+            [info],
+        )
+        .unwrap();
+        file.execute(
+            "INSERT INTO hub_urls (url, hub) VALUES ('https://hub.test', 1)",
+            [],
+        )
+        .unwrap();
+        file.execute(
+            "INSERT INTO deposits (hash, hub, preimage, refund_key, amount, pays, body, created_at)
+             VALUES (?1, 1, ?2, ?2, 1, 30000, '{}', 0)",
+            rusqlite::params![hash, [4u8; 32]],
+        )
+        .unwrap();
+        file.execute(
+            "INSERT INTO deposit_terms (hash, claim_key, timeout_height, address, fund_by_height)
+             VALUES (?1, ?2, 100, ?3, 10)",
+            rusqlite::params![hash, claim, address.unwrap().to_string()],
+        )
+        .unwrap();
+        file.execute(
+            "INSERT INTO deposit_fundings (hash, txid, vout, height) VALUES (?1, ?2, 0, ?3)",
+            rusqlite::params![hash, funding.txid.to_byte_array(), height],
+        )
+        .unwrap();
+        let to = wallet.fallback_address().unwrap().script_pubkey();
+        let at = FeeRate::from_sat_per_vb_u32(1);
+        let value = bitcoin::Amount::from_sat(30_000);
+        let hash = hex::encode(hash);
+        let spending = spending.unwrap_or(funding);
+        let refund = wallet
+            .refund_deposit(&hash, spending, value, to, at)
+            .unwrap();
+        (hash, refund, funding)
+    }
+
+    /// A refund is sped up only while it spends the payment the chain shows:
+    /// else it could never confirm; then at the fee quoted, in its place.
+    #[tokio::test]
+    async fn a_refund_is_sped_up_only_if_the_chain_shows_the_payment_it_takes_back() {
+        let fake = Fake::new(Chain::new(3));
+        *fake.estimates.lock().unwrap() = Some(r#"{"6": 5.0}"#.into());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        let elsewhere = OutPoint::new(bitcoin::Txid::from_byte_array([8; 32]), 0);
+        let (hash, _, funding) = refunded(&wallet, &fake, Some(elsewhere));
+        let unfound = "The payment this refund takes back is not found yet: try again later.";
+        let refused = speed_up_quote(&wallet, &chain, &hash).await;
+        assert_eq!(invalid(refused.unwrap_err()), unfound);
+        let refused = speed_up(&wallet, &chain, &hash, 5.0).await;
+        assert_eq!(invalid(refused.unwrap_err()), unfound);
+        assert!(fake.posted.lock().unwrap().is_empty());
+
+        let to = wallet.fallback_address().unwrap().script_pubkey();
+        let value = bitcoin::Amount::from_sat(30_000);
+        let at = FeeRate::from_sat_per_vb_u32(1);
+        let refund = wallet
+            .refund_deposit(&hash, funding, value, to, at)
+            .unwrap();
+        let quoted = speed_up_quote(&wallet, &chain, &hash).await.unwrap();
+        let paid_before: u64 = refund.output.iter().map(|o| o.value.to_sat()).sum();
+        assert_eq!(quoted.paid_fee, 30_000 - paid_before);
+        assert_eq!(quoted.amount, 30_000 - quoted.fee);
+        assert_eq!(quoted.fee_rate, 5.0);
+
+        let sent = speed_up(&wallet, &chain, &hash, quoted.fee_rate)
+            .await
+            .unwrap();
+        assert!(sent.sent);
+        let made = wallet.deposit_refund(&hash).unwrap().unwrap();
+        assert_eq!(made.compute_txid().to_string(), sent.txid);
+        assert_eq!(made.input[0].previous_output, funding);
+        assert_eq!(made.output.len(), 1);
+        assert_eq!(made.output[0].value.to_sat(), quoted.amount);
+        assert_eq!(fake.posted.lock().unwrap().len(), 1);
+    }
+
+    /// The round takes as the refund of a deposit the earlier one a block
+    /// holds, after it was sped up: not handed the network again, and no more
+    /// to speed up.
+    #[tokio::test]
+    async fn the_round_takes_the_earlier_refund_a_block_holds_and_hands_no_other_again() {
+        let fake = Fake::new(Chain::new(3));
+        *fake.estimates.lock().unwrap() = Some(r#"{"6": 5.0}"#.into());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        wallet.watch_silent(None, 1).unwrap();
+        let (hash, early, _) = refunded(&wallet, &fake, None);
+        let faster = speed_up(&wallet, &chain, &hash, 5.0).await.unwrap();
+        assert_ne!(faster.txid, early.compute_txid().to_string());
+        let state = |wallet: &Wallet<Fake>| wallet.deposit_of(&hash).unwrap().state;
+        assert_eq!(
+            state(&wallet),
+            licash_wallet::DepositState::Refunded(faster.txid.parse().unwrap())
+        );
+
+        fake.chain.lock().unwrap().mine(vec![early.clone()]);
+        while scan(&wallet, &chain, None, 36).await.unwrap().next <= 4 {}
+        let posted = fake.posted.lock().unwrap().len();
+        caught_up(&wallet, &chain, 150, &mut Default::default()).await;
+        assert_eq!(
+            state(&wallet),
+            licash_wallet::DepositState::Refunded(early.compute_txid())
+        );
+        assert_eq!(fake.posted.lock().unwrap().len(), posted);
+        let done = speed_up_quote(&wallet, &chain, &hash).await;
+        assert_eq!(
+            invalid(done.unwrap_err()),
+            "That refund is confirmed already."
+        );
     }
 
     /// A coin sent is a line of the history, pending until its spend is in a

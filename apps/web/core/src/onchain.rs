@@ -269,7 +269,10 @@ async fn refund_deposits<W: Wire>(
             continue;
         };
         let timeout = deposit.refund_height().unwrap_or(terms.timeout);
-        if refund_found(wallet, *txid) || !refund_turn(looked, &deposit.hash, timeout, tip) {
+        if refund_found(wallet, *txid)
+            || refund_settled(wallet, &deposit.hash)
+            || !refund_turn(looked, &deposit.hash, timeout, tip)
+        {
             continue;
         }
         if let Ok(Some(tx)) = wallet.deposit_refund(&deposit.hash) {
@@ -320,6 +323,44 @@ pub fn refund_found<T: Transport>(wallet: &Wallet<T>, txid: Txid) -> bool {
     let coin = OutPoint::new(txid, 0);
     matches!(wallet.silent_coin_output(&coin), Ok(Some(_)))
         || matches!(wallet.silent_spent_at(&coin), Ok(Some(_)))
+}
+
+/// Whether a refund that the refund of the deposit of `hash` was sped up
+/// from was found in a block, and taken as its refund
+/// ([`Wallet::settle_refund`]).
+fn refund_settled<T: Transport>(wallet: &Wallet<T>, hash: &str) -> bool {
+    match wallet.settle_refund(hash) {
+        Ok(settled) => settled.is_some(),
+        Err(e) => {
+            tracing::warn!(%hash, %e, "settling a deposit's refund");
+            false
+        }
+    }
+}
+
+/// The value of the coin the refund of `deposit` takes back, a refund on its
+/// way, to speed it up: that the chain shows its payment, the coin the
+/// refund spends ([`deposit_paid`]). Else refused: a refund made again of a
+/// coin worth another sum could never confirm.
+pub async fn refund_to_speed_up<W: Wire>(
+    wallet: &Wallet<W>,
+    chain: &Esplora<W>,
+    deposit: &Deposit,
+) -> Result<u64, Failure> {
+    let DepositState::Refunded(txid) = deposit.state else {
+        return Err(Failure::invalid("Only a refund on its way can be sped up."));
+    };
+    if refund_found(wallet, txid) || refund_settled(wallet, &deposit.hash) {
+        return Err(Failure::invalid("That refund is confirmed already."));
+    }
+    let refund = wallet.deposit_refund(&deposit.hash)?;
+    let spends = refund.and_then(|r| r.input.first().map(|i| i.previous_output));
+    match (deposit_paid(wallet, chain, deposit).await, &deposit.terms) {
+        (Some(paid), Some(terms)) if Some(paid) == spends => Ok(terms.pays),
+        _ => Err(Failure::invalid(
+            "The payment this refund takes back is not found yet: try again later.",
+        )),
+    }
 }
 
 /// Whether `deposit` was paid in a block, as its hub saw, by a transaction

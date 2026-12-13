@@ -1884,6 +1884,13 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             sending::quote(w()?.as_ref(), &chain_source()?, unix_now(), &coin, &to).await?;
         "send_coin" true (coin: String, to: String, fee_rate: f64) =>
             sending::send(w()?.as_ref(), &chain_source()?, unix_now(), &coin, &to, fee_rate).await?;
+        // What speeding up a send or a deposit's refund still on its way
+        // costs (the activity's id), and the speeding up: made again, in its
+        // place, broadcast as a send is.
+        "speed_up_quote" false (id: String) =>
+            sending::speed_up_quote(w()?.as_ref(), &chain_source()?, &id).await?;
+        "speed_up" true (id: String, fee_rate: f64) =>
+            sending::speed_up(w()?.as_ref(), &chain_source()?, &id, fee_rate).await?;
         // The wallet's own address on Bitcoin, to cash notes out to: looked at
         // from now on, as for a Bitcoin code.
         "bitcoin_address" false () => {
