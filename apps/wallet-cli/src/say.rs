@@ -128,14 +128,21 @@ pub fn share<A: Amount>(fee: A, of: A) -> Option<String> {
         return None;
     }
     let at = |scale: u128| u64::try_from((fee * scale + of / 2) / of).unwrap_or(u64::MAX);
-    Some(match at(10_000) {
-        _ if at(1_000_000) == 0 => "<1 ppm".into(),
-        _ if at(1_000_000) < 100 => format!("{} ppm", at(1_000_000)),
-        h if h < 100 => format!("0.{h:02}%"),
-        _ => match at(1_000) {
-            t if t < 100 && t % 10 > 0 => format!("{}.{}%", t / 10, t % 10),
-            t if t < 100 => format!("{}%", t / 10),
-            _ => format!("{}%", grouped(at(100))),
+    Some(match at(1_000_000) {
+        0 => "<1 ppm".into(),
+        ppm if ppm < 100 => format!("{ppm} ppm"),
+        _ if at(1_000) < 100 => {
+            let step = 10u128.pow((fee * 1_000_000 / of).to_string().len() as u32 - 2);
+            let ppm = (fee * 1_000_000 + of * step / 2) / (of * step) * step;
+            let rest = format!("{:04}", ppm % 10_000);
+            match rest.trim_end_matches('0') {
+                "" => format!("{}%", ppm / 10_000),
+                rest => format!("{}.{rest}%", ppm / 10_000),
+            }
+        }
+        _ => match at(100) {
+            whole if whole >= 100 && fee < of => "99%".into(),
+            whole => format!("{}%", grouped(whole)),
         },
     })
 }
@@ -317,7 +324,7 @@ mod tests {
             plus(msat(10_000_000), msat(12_500)),
             "10,000 + 12.5 sat (0.13%)"
         );
-        assert_eq!(fee_of(msat(1), msat(1_000)), "0.001 sat (0.10%)");
+        assert_eq!(fee_of(msat(1), msat(1_000)), "0.001 sat (0.1%)");
         assert_eq!(fee_of(Msat::ZERO, msat(1_000)), "None");
         assert_eq!(between(msat(100), Msat::sats(4)), "0.1 to 4 sat");
         assert_eq!(arg(msat(1_500_250)), "1500.25");
@@ -346,6 +353,24 @@ mod tests {
         assert_eq!(share(999, 10_000), Some("10%".into()));
         assert_eq!(share(1, 8), Some("13%".into()));
         assert_eq!(share(30, 1), Some("3,000%".into()));
+    }
+
+    #[test]
+    fn a_share_has_two_significant_digits_and_is_all_only_when_it_is() {
+        for (fee, of, said) in [
+            (105, 1_000_000, "0.011%"),
+            (175, 1_000_000, "0.018%"),
+            (951, 1_000_000, "0.095%"),
+            (995, 1_000_000, "0.1%"),
+            (2_000, 1_000_000, "0.2%"),
+            (9_949, 1_000_000, "0.99%"),
+            (9_950, 1_000_000, "1%"),
+            (12_500, 1_000_000, "1.3%"),
+            (995_000, 1_000_000, "99%"),
+            (1_000, 1_000, "100%"),
+        ] {
+            assert_eq!(share(fee, of), Some(said.into()), "{fee} of {of}");
+        }
     }
 
     #[test]
