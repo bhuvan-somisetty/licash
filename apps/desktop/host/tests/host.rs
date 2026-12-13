@@ -126,6 +126,52 @@ impl Net {
         self.runtime.block_on(indexed).unwrap();
     }
 
+    /// Mine a block whose coinbase claims its subsidy and the fees of a
+    /// payment from the `n`th payer at `sat_per_vb`: what the host reads as
+    /// the rate the chain confirms at.
+    fn mine_at_rate(&self, sat_per_vb: u64, n: u8) {
+        let script = ScriptBuf::from_bytes(vec![0x51]);
+        let previous_output = OutPoint::new(Txid::from_byte_array([n; 32]), 0);
+        let spent = ScriptBuf::new_p2wsh(&script.wscript_hash());
+        let mut witness = Witness::new();
+        witness.push(script.as_bytes());
+        let tx = Transaction {
+            version: transaction::Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output,
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::MAX,
+                witness,
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(1_000),
+                script_pubkey: spent.clone(),
+            }],
+        };
+        let fees = (sat_per_vb * 250 * tx.weight().to_wu()).div_ceil(1_000);
+        {
+            let mut backend = self.backend.lock().unwrap();
+            backend.outside.insert(previous_output, spent);
+            let chain = &mut backend.chain;
+            chain.mine_with(None, vec![tx]);
+            let height = chain.height();
+            let block = chain.blocks.last_mut().unwrap();
+            let subsidy = 5_000_000_000u64 >> (height / 150);
+            block.txdata[0].output[0].value = Amount::from_sat(subsidy + fees);
+            block.header.merkle_root = block.compute_merkle_root().unwrap();
+            block.header.nonce = 0;
+            while block.header.validate_pow(block.header.target()).is_err() {
+                block.header.nonce += 1;
+            }
+            let block = block.clone();
+            self.hub.observe(height, &block).unwrap();
+            assert!(self.hub.synced(height, &chain.tip()).unwrap());
+        }
+        let indexed = step(&self.tweaks, &self.source, None);
+        self.runtime.block_on(indexed).unwrap();
+    }
+
     fn dir(&self, name: &str) -> std::path::PathBuf {
         self.dir.path().join(name)
     }
@@ -378,6 +424,102 @@ fn a_coin_is_sent_whole_through_calls_without_a_hub() {
         .as_str()
         .unwrap()
         .contains("already being spent"));
+}
+
+/// The coin quoted, sent and refused through the host's calls while the
+/// chain's fees spike and ease: the quote follows the rate, a coin the fee
+/// would eat or an absurd estimate is refused with nothing reserved or
+/// broadcast, and the coin is sent again once the rate is back.
+#[test]
+fn a_fee_spike_reprices_the_quote_and_refuses_what_it_would_eat_through_calls() {
+    let net = Net::new();
+    let (host, _) = start(&net.dir("desktop"));
+    call(
+        &host,
+        "create",
+        json!({"network": "regtest", "chain": net.esplora}),
+    );
+    call(&host, "add_hub", json!({"url": net.url}));
+    let code = call(&host, "bitcoin_code", json!({}));
+    let text = code["text"].as_str().unwrap().to_owned();
+    let (big, small) = (
+        net.pay_silent(&text, 50_000, 1),
+        net.pay_silent(&text, 3_000, 2),
+    );
+    let coins = [
+        format!("{}:0", big.compute_txid()),
+        format!("{}:0", small.compute_txid()),
+    ];
+    net.mine(1, vec![big]);
+    net.mine(1, vec![small]);
+    net.mine(1, Vec::new());
+    host.round();
+    assert_eq!(call(&host, "balance", Value::Null)["onchain"], 53_000);
+    let to = call(&host, "bitcoin_address", Value::Null);
+    let to = to.as_str().unwrap().to_owned();
+    let quote = |coin: &str| host.call("coin_send_quote", json!({"coin": coin, "to": to}));
+    let sendable = || {
+        call(&host, "sendable_coins", Value::Null)
+            .as_array()
+            .unwrap()
+            .len()
+    };
+
+    let calm = quote(&coins[0]).unwrap();
+    assert_eq!(calm["fee_rate"].as_f64().unwrap(), 1.0, "{calm}");
+    assert!(quote(&coins[1]).is_ok());
+
+    net.mine_at_rate(200, 10);
+    let dear = quote(&coins[0]).unwrap();
+    let rate = dear["fee_rate"].as_f64().unwrap();
+    assert!((rate - 200.0).abs() < 0.1, "{dear}");
+    let (pays, fee) = (
+        dear["pays"].as_u64().unwrap(),
+        dear["fee"].as_u64().unwrap(),
+    );
+    assert_eq!(pays + fee, 50_000, "{dear}");
+    let ratio = fee as f64 / calm["fee"].as_u64().unwrap() as f64;
+    assert!((190.0..210.0).contains(&ratio), "{calm} {dear}");
+    let eaten = quote(&coins[1]).unwrap_err();
+    assert_eq!(eaten["kind"], "invalid", "{eaten}");
+    assert_eq!(
+        eaten["message"],
+        "This coin is too small to send after the fee."
+    );
+    let args = json!({"coin": coins[1], "to": to, "fee_rate": dear["fee_rate"]});
+    assert_eq!(refused(&host, "send_coin", args), eaten);
+    assert!(net.backend.lock().unwrap().mempool.is_empty());
+    assert_eq!(sendable(), 2);
+
+    net.mine_at_rate(5_000, 11);
+    for coin in &coins {
+        let wrong = quote(coin).unwrap_err();
+        assert_eq!(wrong["kind"], "unavailable", "{wrong}");
+        assert!(
+            wrong["message"].as_str().unwrap().contains("looks wrong"),
+            "{wrong}"
+        );
+    }
+    assert!(net.backend.lock().unwrap().mempool.is_empty());
+    assert_eq!(sendable(), 2);
+
+    for n in 12..15 {
+        net.mine_at_rate(2, n);
+    }
+    host.round();
+    let eased = quote(&coins[1]).unwrap();
+    let rate = eased["fee_rate"].as_f64().unwrap();
+    assert!((rate - 2.0).abs() < 0.1, "{eased}");
+    let args = json!({"coin": coins[1], "to": to, "fee_rate": eased["fee_rate"]});
+    let sent = call(&host, "send_coin", args);
+    assert_eq!(sent["sent"], true, "{sent}");
+    let mempool = net.backend.lock().unwrap().mempool.clone();
+    assert_eq!(mempool.len(), 1);
+    assert_eq!(
+        mempool[0].output[0].value.to_sat(),
+        eased["pays"].as_u64().unwrap()
+    );
+    assert_eq!(sendable(), 1);
 }
 
 /// One host to a directory: two live copies of a wallet can lose money.

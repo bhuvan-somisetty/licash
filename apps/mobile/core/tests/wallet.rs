@@ -181,6 +181,33 @@ impl Net {
         self.runtime.block_on(indexed).unwrap();
     }
 
+    /// Mine a block whose coinbase claims its subsidy and the fees of a
+    /// payment to `to` from the `n`th payer, at `sat_per_vb`: what the
+    /// light client reads as the rate the chain confirms at.
+    fn mine_at_rate(&self, sat_per_vb: u64, n: u8, to: &str) {
+        let tx = self.pay_plain(to, 1_000, n);
+        let fees = (sat_per_vb * 250 * tx.weight().to_wu()).div_ceil(1_000);
+        {
+            let mut backend = self.backend.lock().unwrap();
+            let chain = &mut backend.chain;
+            chain.mine_with(None, vec![tx]);
+            let height = chain.height();
+            let block = chain.blocks.last_mut().unwrap();
+            let subsidy = 5_000_000_000u64 >> (height / 150);
+            block.txdata[0].output[0].value = Amount::from_sat(subsidy + fees);
+            block.header.merkle_root = block.compute_merkle_root().unwrap();
+            block.header.nonce = 0;
+            while block.header.validate_pow(block.header.target()).is_err() {
+                block.header.nonce += 1;
+            }
+            let block = block.clone();
+            self.hub.observe(height, &block).unwrap();
+            assert!(self.hub.synced(height, &chain.tip()).unwrap());
+        }
+        let indexed = step(&self.tweaks, &self.source, None);
+        self.runtime.block_on(indexed).unwrap();
+    }
+
     /// Mine what was sent, in one block.
     fn confirm_sent(&self) {
         let sent = self.sent();
@@ -3902,6 +3929,159 @@ fn a_phone_sends_one_coin_whole_to_an_address_or_a_silent_payment_address_asking
         script_of(&code.address.unwrap())
     );
     assert_eq!(listed(&alice), all(&[coins[3]]));
+}
+
+/// A coin paid to `alice`, in a block of its own: its outpoint.
+fn pay_coin(net: &Net, alice: &Wallet, value: u64, n: u8) -> OutPoint {
+    let code = alice.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.text, value, n);
+    let coin = OutPoint::new(payment.compute_txid(), 0);
+    net.mine(1, vec![payment]);
+    coin
+}
+
+#[test]
+fn a_fee_spike_reprices_the_quote_and_refuses_a_coin_it_would_eat_until_the_rate_recovers() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let (big, small) = (
+        pay_coin(&net, &alice, 50_000, 1),
+        pay_coin(&net, &alice, 3_000, 2),
+    );
+    assert_eq!(scan(&alice, &light), (2, 53_000));
+    let quote = |coin: OutPoint| alice.coin_send_quote(light.clone(), coin.to_string(), to.clone());
+    let calm = quote(big).unwrap();
+    assert_eq!(calm.fee_rate, 1.0);
+    assert!(quote(small).is_ok());
+
+    // The chain's fees go to 200 sat/vB: the quote follows, all of the coin
+    // still paid or taken as the fee, and the coin the fee would eat is
+    // refused in a sentence, quoted or sent, nothing reserved nor broadcast.
+    net.mine_at_rate(200, 10, &to);
+    let dear = quote(big).unwrap();
+    assert!((dear.fee_rate - 200.0).abs() < 0.1, "{dear:?}");
+    assert_eq!(dear.pays + dear.fee, 50_000);
+    let ratio = dear.fee as f64 / calm.fee as f64;
+    assert!((190.0..210.0).contains(&ratio), "{calm:?} {dear:?}");
+    let eaten = "This coin is too small to send after the fee.";
+    assert_eq!(invalid(quote(small)), eaten);
+    let sent = alice.send_coin(light.clone(), small.to_string(), to.clone(), dear.fee_rate);
+    assert_eq!(invalid(sent), eaten);
+    assert!(net.sent().is_empty());
+    assert_eq!(alice.sendable_coins().unwrap().len(), 2);
+
+    // An estimate no source sane gives is no quote, whatever the coin.
+    net.mine_at_rate(5_000, 11, &to);
+    for coin in [big, small] {
+        match quote(coin) {
+            Err(LicashError::Unavailable { reason }) => {
+                assert!(reason.contains("looks wrong"), "{reason}")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(net.sent().is_empty());
+    assert_eq!(alice.sendable_coins().unwrap().len(), 2);
+
+    // The spike passes out of the blocks read: the small coin is sendable
+    // again, at the rate now, the same as the quote said.
+    for n in 12..15 {
+        net.mine_at_rate(2, n, &to);
+    }
+    assert_eq!(scan(&alice, &light), (0, 0));
+    let eased = quote(small).unwrap();
+    assert!((eased.fee_rate - 2.0).abs() < 0.1, "{eased:?}");
+    assert_eq!(eased.pays + eased.fee, 3_000);
+    let sent = alice
+        .send_coin(light.clone(), small.to_string(), to.clone(), eased.fee_rate)
+        .unwrap();
+    assert!(sent.sent);
+    let txs = net.sent();
+    assert_eq!(txs.len(), 1);
+    assert_eq!(txs[0].output[0].value.to_sat(), eased.pays);
+
+    // Blocks with nothing to read are the least relayed rate again.
+    net.mine(3, Vec::new());
+    assert_eq!(quote(big).unwrap().fee_rate, 1.0);
+}
+
+#[test]
+fn a_quote_approved_before_a_fee_spike_is_sent_at_the_rate_shown_while_a_fresh_one_is_dearer() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let coin = pay_coin(&net, &alice, 50_000, 1);
+    assert_eq!(scan(&alice, &light), (1, 50_000));
+    let quote = || alice.coin_send_quote(light.clone(), coin.to_string(), to.clone());
+    let approved = quote().unwrap();
+
+    net.mine_at_rate(300, 10, &to);
+    let fresh = quote().unwrap();
+    assert!(fresh.fee > approved.fee * 250, "{approved:?} {fresh:?}");
+    assert!(fresh.pays < approved.pays);
+
+    let sent = alice
+        .send_coin(
+            light.clone(),
+            coin.to_string(),
+            to.clone(),
+            approved.fee_rate,
+        )
+        .unwrap();
+    assert!(sent.sent);
+    let txs = net.sent();
+    assert_eq!(txs.len(), 1);
+    assert_eq!(txs[0].output[0].value.to_sat(), approved.pays);
+    let history = alice.history().unwrap();
+    let line = history.iter().find(|a| a.kind == Kind::SentOnchain);
+    assert_eq!(line.unwrap().fee_msat, approved.fee * 1_000);
+}
+
+#[test]
+fn a_send_kept_through_a_fee_spike_goes_out_again_as_it_was_quoted() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let coin = pay_coin(&net, &alice, 50_000, 1);
+    assert_eq!(scan(&alice, &light), (1, 50_000));
+    let approved = alice
+        .coin_send_quote(light.clone(), coin.to_string(), to.clone())
+        .unwrap();
+
+    light.failing.store(true, Ordering::SeqCst);
+    let sent = alice
+        .send_coin(
+            light.clone(),
+            coin.to_string(),
+            to.clone(),
+            approved.fee_rate,
+        )
+        .unwrap();
+    assert!(!sent.sent);
+
+    // The fees climb while it waits: the wallet does not reprice it.
+    net.mine_at_rate(400, 10, &to);
+    light.failing.store(false, Ordering::SeqCst);
+    scan(&alice, &light);
+    let txs = net.sent();
+    assert_eq!(txs.len(), 1);
+    assert_eq!(txs[0].compute_txid().to_string(), sent.txid);
+    assert_eq!(txs[0].output[0].value.to_sat(), approved.pays);
+
+    // And it is done at the fee it was quoted, once a block has it.
+    net.confirm_sent();
+    scan(&alice, &light);
+    let history = alice.history().unwrap();
+    let line = history.iter().find(|a| a.kind == Kind::SentOnchain);
+    let line = line.expect("the send");
+    assert_eq!(
+        (line.state, line.fee_msat),
+        (State::Done, approved.fee * 1_000)
+    );
 }
 
 #[test]
