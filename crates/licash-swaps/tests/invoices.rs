@@ -1352,6 +1352,8 @@ async fn a_provider_restarted_after_claiming_one_part_claims_the_other() {
 #[derive(Clone)]
 struct Reach {
     via: Via,
+    asked: Arc<Mutex<Vec<String>>>,
+    base: Arc<Mutex<Option<Msat>>>,
     without: Arc<Mutex<Vec<&'static str>>>,
     cut: Arc<Mutex<Option<String>>>,
 }
@@ -1364,6 +1366,7 @@ impl Transport for Reach {
     ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
         let (me, url) = (self.clone(), url.to_owned());
         async move {
+            me.asked.lock().unwrap().push(url.clone());
             let cut = me.cut.lock().unwrap().clone();
             if cut.is_some_and(|cut| url.starts_with(&cut)) {
                 return Err("connection refused".into());
@@ -1372,6 +1375,9 @@ impl Transport for Reach {
             let answer = match (url.strip_prefix(PROVIDER), body.as_ref()) {
                 (Some(swaps::SWAPS_INFO), None) => {
                     let mut info = provider.info().unwrap();
+                    if let Some(base) = *me.base.lock().unwrap() {
+                        info.lightning.as_mut().unwrap().fee.base = base;
+                    }
                     let without = me.without.lock().unwrap().clone();
                     info.features.retain(|f| !without.contains(&f.as_str()));
                     Some(Ok(serde_json::to_vec(&info).unwrap()))
@@ -1429,6 +1435,8 @@ async fn reach_two() -> (
     let provider = Arc::new(provider);
     let reach = Reach {
         via: Via(net.clone(), provider.clone()),
+        asked: Arc::default(),
+        base: Arc::default(),
         without: Arc::default(),
         cut: Arc::default(),
     };
@@ -1508,6 +1516,99 @@ async fn an_invoice_no_single_hub_covers_is_paid_from_two_hubs_with_one_payment(
     assert_eq!(again.id, first.id);
     assert_eq!(paying(&client, &provider).len(), 2);
     assert_eq!(node.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_recent_lightning_offer_needs_only_the_live_quote_even_if_the_fee_fell() {
+    let (_net, _dir, node, _provider, client, reach) = reach_two().await;
+    let invoice = node.invoice(300_000, lock_hash(&[1; 32]), DELTA, Outcome::Hang);
+    *reach.base.lock().unwrap() = Some(Msat::sats(3));
+    let quote = client
+        .invoice_quote_via(PROVIDER, A, &invoice, Msat::sats(100))
+        .await
+        .unwrap();
+    *reach.base.lock().unwrap() = None;
+    reach.asked.lock().unwrap().clear();
+    let lock = client
+        .pay_invoice_via_within(PROVIDER, A, &invoice, quote.fee, Some(quote.costs()))
+        .await
+        .unwrap();
+    assert_eq!(lock.amount, quote.amount + quote.fee);
+    assert_eq!(node.sent().len(), 1);
+    let asked = std::mem::take(&mut *reach.asked.lock().unwrap());
+    for (host, path, count) in [
+        (A, licash_api::INFO, 1),
+        (PROVIDER, swaps::SWAPS_INFO, 0),
+        (PROVIDER, swaps::LIGHTNING_QUOTE, 1),
+    ] {
+        let url = format!("{host}{path}");
+        assert_eq!(
+            asked.iter().filter(|s| **s == url).count(),
+            count,
+            "{asked:?}"
+        );
+    }
+    let again = client
+        .pay_invoice_via(PROVIDER, A, &invoice, quote.fee)
+        .await
+        .unwrap();
+    assert_eq!(again.id, lock.id);
+    assert_eq!(node.sent().len(), 1);
+    assert!(!reach
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|url| url.ends_with(swaps::LIGHTNING_QUOTE)));
+}
+
+#[tokio::test]
+async fn a_higher_live_quote_refreshes_once_before_spending_anything() {
+    let (_net, _dir, node, _provider, client, reach) = reach_two().await;
+    let invoice = node.invoice(300_000, lock_hash(&[2; 32]), DELTA, Outcome::Hang);
+    *reach.base.lock().unwrap() = Some(Msat::ZERO);
+    let quote = client
+        .invoice_quote_via(PROVIDER, A, &invoice, Msat::sats(100))
+        .await
+        .unwrap();
+    *reach.base.lock().unwrap() = None;
+    reach.asked.lock().unwrap().clear();
+    let result = client
+        .pay_invoice_via(PROVIDER, A, &invoice, quote.fee)
+        .await;
+    assert!(matches!(result, Err(Error::FeeRose { .. })), "{result:?}");
+    assert!(client.sends().unwrap().is_empty());
+    assert!(client.locks().unwrap().is_empty());
+    assert!(node.sent().is_empty());
+    let asked = reach.asked.lock().unwrap();
+    for path in [swaps::LIGHTNING_QUOTE, swaps::SWAPS_INFO] {
+        assert_eq!(
+            asked.iter().filter(|s| s.ends_with(path)).count(),
+            1,
+            "{asked:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn choosing_a_single_source_reuses_the_answers_from_planning() {
+    let (_net, _dir, node, _provider, client, reach) = reach_two().await;
+    let invoice = node.invoice(300_000, lock_hash(&[1; 32]), DELTA, Outcome::Hang);
+    reach.asked.lock().unwrap().clear();
+    client
+        .pay_invoice_via_any(PROVIDER, &invoice, Msat::sats(100))
+        .await
+        .unwrap();
+    let asked = reach.asked.lock().unwrap();
+    for (host, path) in [
+        (A, licash_api::INFO),
+        (B, licash_api::INFO),
+        (PROVIDER, swaps::SWAPS_INFO),
+        (PROVIDER, swaps::LIGHTNING_QUOTE),
+    ] {
+        let url = format!("{host}{path}");
+        assert_eq!(asked.iter().filter(|s| **s == url).count(), 1, "{asked:?}");
+    }
 }
 
 #[tokio::test]

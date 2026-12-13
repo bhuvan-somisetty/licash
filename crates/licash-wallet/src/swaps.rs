@@ -386,6 +386,7 @@ impl<T: Transport> Wallet<T> {
         }
         // Asked at once, each a round trip over Tor; failed as when asked
         // in turn, the first's failure first.
+        crate::progress::stage("Checking both hubs and swap terms");
         let first = async {
             match &from {
                 Some(from) => Some(self.refresh_info(from).await),
@@ -916,14 +917,23 @@ impl<T: Transport> Wallet<T> {
         kept.all_fresh(fresh)
     }
 
+    /// Only for an invoice whose live quote confirms the price. It does
+    /// not confirm the provider's key or slack, so keep this window short.
+    pub(crate) fn recent_terms(&self, provider: &str) -> Option<swaps::Info> {
+        self.terms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fresh(provider, Duration::from_secs(60))
+    }
+
     /// What `judge` makes of the terms of the provider at `provider`, a
     /// URL as [`hub_url`] makes it, for a quote, and those terms: as it
     /// answered within the time they are kept ([`Wallet::keep_terms`]),
     /// asking it nothing, else asked now. Terms kept that `judge` refuses
     /// are asked again, and judged as they are now: a provider funded or
     /// restocked since is quoted at once, not refused until they age out.
-    /// What is paid asks again ([`Wallet::fresh_terms`]), and is refused if
-    /// they rose.
+    /// Payment checks the price again, for a recent Lightning offer by
+    /// the provider's live invoice quote.
     pub(crate) async fn quoted_terms<R>(
         &self,
         provider: &str,

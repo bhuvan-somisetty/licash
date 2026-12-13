@@ -310,6 +310,14 @@ invoice for its lock at a hub (`POST /v1/swaps/lightning-quote` with
 the `fee_msat` in it and whether it pays `notes`, or declined as the payment itself
 would be), when the provider's info names the feature `lightning-quote`:
 a provider that would decline the payment is never paid a lock to.
+For a direct Lightning payment, a wallet that heard the provider's terms
+within the last minute can check the invoice and refresh the hub in parallel.
+It can pay the quoted fee if the live price falls. A higher price or a
+change to payment in notes triggers a fresh terms check before any split
+or lock, within the original payment limit. The live invoice quote does
+not confirm the provider's key or timelock margin: if either changes in
+that minute, funds may need to wait for release or refund. There is no
+automatic second lock to top up a payment already made.
 A source has at most 8 quotes under way at once (a further one is
 answered unavailable), as it has receipts asked and not paid.
 

@@ -107,12 +107,22 @@ impl<T: Transport> Wallet<T> {
         except: i64,
     ) -> Result<Vec<Source>, Error> {
         let held = self.balance()?;
+        let funded = self.hubs()?.into_iter().filter_map(|(url, _)| {
+            let balance = held
+                .iter()
+                .find(|b| b.hub == url && !b.available.is_zero())?;
+            Some((url, balance.available))
+        });
+        let mut asked =
+            crate::each_at_most(4, funded.enumerate(), |(i, (url, available))| async move {
+                let answer = self.refresh_info(&url).await;
+                Ok::<_, Error>((i, url, available, answer))
+            })
+            .await?;
+        asked.sort_unstable_by_key(|(i, ..)| *i);
         let mut sources = Vec::new();
-        for (url, _) in self.hubs()? {
-            let Some(held) = held.iter().find(|b| b.hub == url && !b.available.is_zero()) else {
-                continue;
-            };
-            let Ok((hub, info)) = self.refresh_info(&url).await else {
+        for (_, url, available, answer) in asked {
+            let Ok((hub, info)) = answer else {
                 continue;
             };
             let at = offer.hub(&info.address);
@@ -122,7 +132,7 @@ impl<T: Transport> Wallet<T> {
             let (Some(at), Ok(fees)) = (at, self.agreed_fees(hub, &url, &info)) else {
                 continue;
             };
-            let room = held.available.saturating_sub(fees.locking().due(2));
+            let room = available.saturating_sub(fees.locking().due(2));
             let room = at.takes.map_or(room, |takes| room.min(takes));
             sources.push(Source {
                 url,

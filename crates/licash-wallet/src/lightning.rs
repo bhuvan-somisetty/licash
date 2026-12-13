@@ -551,34 +551,127 @@ impl<T: Transport> Wallet<T> {
         let url = hub_url(url)?;
         let invoice = decode(request)?;
         let msat = self.payable(&invoice)?;
-        // Asked at once, each a round trip over Tor; failed as when asked
-        // in turn, the hub's failure first.
-        crate::progress::stage("Checking Lightning fees");
-        let (said, offer) = crate::both(self.refresh_info(&url), self.fresh_terms(&provider)).await;
-        let (hub, info) = said?;
-        let offer = offer?;
+        let cached = if absorbing {
+            None
+        } else {
+            self.direct_offer(&provider, &url, &invoice, msat, max_fee)?
+        };
+        let (at, offer, checked) = if let Some((offer, from, amount)) = cached {
+            crate::progress::stage("Checking the invoice and hub");
+            let quote = swaps::LightningQuote {
+                from,
+                request: invoice.to_string(),
+            };
+            let (said, checked) = crate::both(
+                self.refresh_info(&url),
+                self.post::<swaps::LightningQuoted>(&provider, swaps::LIGHTNING_QUOTE, &quote),
+            )
+            .await;
+            let at = said?;
+            let checked = checked?;
+            if at.1.address == from
+                && !checked.notes
+                && checked.amount <= amount
+                && checked.amount == Msat::from_msat(msat).saturating_add(checked.fee)
+                && via_terms(&provider, &offer, (&url, &at.1), &invoice, msat, max_fee).is_ok()
+            {
+                (at, offer, true)
+            } else {
+                crate::progress::stage("Refreshing changed payment terms");
+                (at, self.fresh_terms(&provider).await?, false)
+            }
+        } else {
+            crate::progress::stage("Checking the hub and payment terms");
+            let (said, offer) =
+                crate::both(self.refresh_info(&url), self.fresh_terms(&provider)).await;
+            (said?, offer?, false)
+        };
+        self.pay_with_terms(
+            &provider,
+            &url,
+            &invoice,
+            msat,
+            max_fee,
+            (costs, latest),
+            absorbing,
+            at,
+            offer,
+            checked,
+        )
+        .await
+    }
+
+    fn direct_offer(
+        &self,
+        provider: &str,
+        url: &str,
+        invoice: &Bolt11Invoice,
+        msat: u64,
+        max_fee: Msat,
+    ) -> Result<Option<(swaps::Info, Address, Msat)>, Error> {
+        let Some(offer) = self.recent_terms(provider) else {
+            return Ok(None);
+        };
+        let hash = *invoice.payment_hash().as_ref();
+        if !offer
+            .features
+            .iter()
+            .any(|f| f == swaps::FEATURE_LIGHTNING_QUOTE)
+            || offer
+                .lightning
+                .as_ref()
+                .is_none_or(|t| paid_in_notes(t, invoice).is_some())
+            || self.routed_hub(&hash, provider)?.is_some()
+            || self.lock_via(url, &offer.address, &hash)?.is_some()
+        {
+            return Ok(None);
+        }
+        let (_, known) = self.hub(url)?;
+        let Ok((amount, _, _)) = via_terms(provider, &offer, (url, &known), invoice, msat, max_fee)
+        else {
+            return Ok(None);
+        };
+        Ok(Some((offer, known.address, amount)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn pay_with_terms(
+        &self,
+        provider: &str,
+        url: &str,
+        invoice: &Bolt11Invoice,
+        msat: u64,
+        max_fee: Msat,
+        (costs, latest): (Option<Msat>, Option<u32>),
+        absorbing: bool,
+        (hub, info): (i64, licash_api::Info),
+        offer: swaps::Info,
+        checked: bool,
+    ) -> Result<Lock, Error> {
         let hash: [u8; 32] = *invoice.payment_hash().as_ref();
         let request = invoice.to_string();
-        let lock = match self.lock_via(&url, &offer.address, &hash)? {
+        let lock = match self.lock_via(url, &offer.address, &hash)? {
             Some(lock) => self.follow_lock(&lock.id).await?,
             None => {
-                let at = (url.as_str(), &info);
+                let at = (url, &info);
                 // Of a total agreed, the provider's part alone may be more
                 // than quoted if the hub's is less: the total is checked.
                 let most = costs.map_or(max_fee, |costs| costs.max(max_fee));
-                let (amount, fee, expiry) = via_terms(&provider, &offer, at, &invoice, msat, most)?;
+                let (amount, fee, expiry) = via_terms(provider, &offer, at, invoice, msat, most)?;
                 if let Some(latest) = latest.filter(|latest| expiry > *latest) {
                     return Err(Error::Invalid(format!(
                         "provider {provider} pays the invoice for a lock at {url} expiring at \
                          {expiry}, after {latest}"
                     )));
                 }
-                self.quote_provider(&provider, &offer, (&info, amount), &invoice, &request)
-                    .await?;
+                if !checked {
+                    self.quote_provider(provider, &offer, (&info, amount), invoice, &request)
+                        .await?;
+                }
                 tracing::info!(%url, %provider, msat, %amount, expiry, "paying an invoice through a provider");
-                let at = (url.as_str(), hub, &info);
+                let at = (url, hub, &info);
                 let pays = Pays::Via {
-                    provider: &provider,
+                    provider,
                     invoice: &request,
                 };
                 // A provider's split of its own stock is its overhead, not
@@ -593,7 +686,7 @@ impl<T: Transport> Wallet<T> {
                 let asked = fee.saturating_add(prepared.fee);
                 if let Some(agreed) = costs.filter(|most| asked > *most) {
                     return Err(Error::FeeRose {
-                        who: provider.clone(),
+                        who: provider.to_owned(),
                         agreed,
                         asked,
                         reason: format!(
@@ -602,7 +695,7 @@ impl<T: Transport> Wallet<T> {
                     });
                 }
                 self.store.write(|tx| prepared.record(tx))?;
-                self.send_lock(&url, &prepared).await?
+                self.send_lock(url, &prepared).await?
             }
         };
         match lock.state {
@@ -659,11 +752,22 @@ impl<T: Transport> Wallet<T> {
             Some(notes) => notes.pays(paid),
             None => terms.pays(paid),
         };
-        let sources = self.plan_sources(&offer, -1, asks).await?;
-        if let [only] = sources.as_slice() {
-            let first = (None, None);
-            return Box::pin(self.paying_via(&provider, &only.url, request, max_fee, first, false))
-                .await;
+        let mut sources = self.plan_sources(&offer, -1, asks).await?;
+        if sources.len() == 1 {
+            let only = sources.pop().expect("one source");
+            return Box::pin(self.pay_with_terms(
+                &provider,
+                &only.url,
+                &invoice,
+                msat,
+                max_fee,
+                (None, None),
+                false,
+                (only.hub, only.info),
+                offer,
+                false,
+            ))
+            .await;
         }
         let request = invoice.to_string();
         let mut expiries = Vec::new();
@@ -786,6 +890,7 @@ impl<T: Transport> Wallet<T> {
         {
             return Ok(());
         }
+        crate::progress::stage("Checking the invoice with the provider");
         let quote = swaps::LightningQuote {
             from: info.address,
             request: request.to_owned(),

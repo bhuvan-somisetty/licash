@@ -419,6 +419,7 @@ impl<T: Transport> Wallet<T> {
         pays: Pays<'_>,
         most: Option<Msat>,
     ) -> Result<PreparedLock, Error> {
+        crate::progress::stage("Preparing funds to lock");
         if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
         }
@@ -469,6 +470,7 @@ impl<T: Transport> Wallet<T> {
                         (keyset, selected)
                     }
                     _ => {
+                        crate::progress::stage("Separating the payment from your change");
                         tracing::info!(%url, %amount, "making an exact note to lock");
                         // Boxed: this future would else grow every lock's.
                         Box::pin(self.reshape(url, &[want])).await?;
@@ -697,6 +699,7 @@ impl<T: Transport> Wallet<T> {
             self.ask_provider(&url, &provider, id, &invoice).await?;
         }
         let horizon = horizon(secret_terms(signed.proposal())?);
+        crate::progress::stage("Checking the lock at the hub");
         let state: licash_api::LockState = self.get(&url, &licash_api::lock_state(id)).await?;
         let view = state.decode(lookup).map_err(|p| unavailable(&url, p))?;
         if view.proposal.id() != *id {
