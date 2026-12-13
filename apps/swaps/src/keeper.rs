@@ -1307,6 +1307,108 @@ mod tests {
         );
     }
 
+    mod fee_spike {
+        use super::*;
+        use axum::{http::StatusCode, routing::post, Router};
+        use licash::spend::ChainProfile;
+        use licash_wallet::{Response, Wallet};
+        use std::sync::Mutex;
+
+        struct Offline;
+
+        impl Transport for Offline {
+            fn request(
+                &self,
+                _: &str,
+                _: Option<Vec<u8>>,
+            ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+                std::future::ready(Err("offline".into()))
+            }
+        }
+
+        type Reply = (u16, String);
+
+        /// A node's JSON-RPC answering each request with the next reply,
+        /// in order: its URL.
+        async fn node(replies: Vec<Reply>) -> String {
+            let replies = Arc::new(Mutex::new(
+                replies
+                    .into_iter()
+                    .collect::<std::collections::VecDeque<_>>(),
+            ));
+            let app = Router::new().route(
+                "/",
+                post(move || {
+                    let (status, body) = replies.lock().unwrap().pop_front().unwrap();
+                    async move { (StatusCode::from_u16(status).unwrap(), body) }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            url
+        }
+
+        fn estimate(sat_per_vb: f64) -> Reply {
+            let btc_per_kvb = sat_per_vb / 1e5;
+            let body = format!(r#"{{"result":{{"feerate":{btc_per_kvb}}},"error":null}}"#);
+            (200, body)
+        }
+
+        fn none() -> Reply {
+            (200, r#"{"result":{"blocks":6},"error":null}"#.into())
+        }
+
+        fn failing() -> Reply {
+            (
+                500,
+                r#"{"result":null,"error":{"code":-32603,"message":"off"}}"#.into(),
+            )
+        }
+
+        fn gateway() -> Reply {
+            (502, "bad gateway".into())
+        }
+
+        /// A node's estimate rising into a spike, then failing in each way
+        /// it can mid-spike (an error, a bad gateway, none, one above what
+        /// any source sane says), then falling: each round pays the
+        /// estimate if the node gives one, else the last round's, and the
+        /// least relayed before any.
+        #[tokio::test]
+        async fn rounds_through_a_spike_pay_the_last_estimate_while_the_node_gives_none() {
+            let sat = |n| FeeRate::from_sat_per_vb(n).unwrap();
+            let rounds = vec![
+                (failing(), FeeRate::BROADCAST_MIN),
+                (estimate(5.0), sat(5)),
+                (estimate(60.0), sat(60)),
+                (estimate(400.0), sat(400)),
+                (failing(), sat(400)),
+                (gateway(), sat(400)),
+                (none(), sat(400)),
+                (estimate(1500.0), sat(400)),
+                (estimate(1000.0), sat(1000)),
+                (estimate(1001.0), sat(1000)),
+                (estimate(120.0), sat(120)),
+                (estimate(0.0), sat(120)),
+                (estimate(8.0), sat(8)),
+            ];
+            let url = node(rounds.iter().map(|(reply, _)| reply.clone()).collect()).await;
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("wallet.sqlite");
+            let wallet =
+                Wallet::create(&file, &[5; 32], ChainProfile::Core30DefaultRegtest, Offline)
+                    .unwrap();
+            let provider =
+                Arc::new(Provider::create(wallet, licash_swaps::Config::default()).unwrap());
+            let settings = Settings::new(1, 1, String::new());
+            let mut keeper = Keeper::new(provider, Node(url.parse().unwrap()), file, settings);
+            for (round, (_, paid)) in rounds.iter().enumerate() {
+                assert_eq!(keeper.rate().await, *paid, "round {round}");
+            }
+        }
+    }
+
     #[test]
     fn rounds_failing_are_told_and_close_intake_once_failing_in_a_row() {
         let keys = |failed| {
