@@ -5,10 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.HubBackupStatus
+import org.licash.core.HubRestore
 import org.licash.core.Network
 import org.licash.wallet.ui.autoBackupState
 import org.licash.wallet.ui.autoBackupSummary
 import org.licash.wallet.ui.hubBackupLine
+import org.licash.wallet.ui.hubRestoreSummary
 
 class BackupTest {
     @Test fun aWrittenListOfWordsReadsAsTheWordsAlone() {
@@ -66,5 +68,13 @@ class BackupTest {
         assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L)).startsWith("Saved "))
         assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L, ok = true)).endsWith(", last check ok"))
         assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L, ok = false, why = "gone")).endsWith(", last check failed: gone"))
+    }
+
+    @Test fun aLookAtHubsTellsWhatItFoundOrThatItFoundNothing() {
+        val none = HubRestore(null, null, 0u, 0u, 0uL, emptyList(), emptyList())
+        assertEquals("No backup of this wallet found at your hubs.", hubRestoreSummary(none))
+        val found = HubRestore(1_800_000_000uL, "https://hub.example", 1u, 3u, 5_000_000uL, emptyList(), emptyList())
+        assertTrue(hubRestoreSummary(found).startsWith("Found at hub.example, made "))
+        assertTrue(hubRestoreSummary(found).endsWith(": 3 notes taken, 5,000 sat in all."))
     }
 }

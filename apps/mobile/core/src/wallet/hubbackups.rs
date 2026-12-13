@@ -3,6 +3,10 @@
 //! rounds. Each hub has a time of day of its own, so a round is cheap
 //! whenever it is called. A hub frozen is passed over by the wallet itself,
 //! as it spends nothing there.
+//!
+//! The other way, [`Wallet::restore_from_hubs`]: the newest checkpoint the
+//! given hubs keep of the wallet, merged into it, for a wallet made of its
+//! words alone.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,6 +31,27 @@ pub struct HubBackupRound {
     pub audit_failed: u32,
     /// The reasons the failures gave, once each.
     pub reasons: Vec<String>,
+}
+
+/// What [`Wallet::restore_from_hubs`] found and did.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct HubRestore {
+    /// When the checkpoint restored from was made, in Unix seconds: none if
+    /// no hub asked kept one.
+    pub made_at: Option<u64>,
+    /// The hub it was read from.
+    pub from: Option<String>,
+    /// The hubs of the checkpoint the wallet knows now.
+    pub hubs: u32,
+    /// The notes taken from it, not held already.
+    pub notes: u32,
+    /// What the wallet can spend now at its hubs.
+    pub balance_msat: u64,
+    /// The hubs of the checkpoint not reached: a restore again, once they
+    /// answer, takes their notes.
+    pub unreachable: Vec<String>,
+    /// What else went wrong, hub by hub.
+    pub problems: Vec<String>,
 }
 
 /// A hub keeping backups, and where the wallet's stand there.
@@ -67,6 +92,26 @@ impl Wallet {
     /// periodic rounds call. Nothing is done while the backups are off.
     pub fn hub_backup_round(&self) -> Result<HubBackupRound, LicashError> {
         self.hub_backup_round_at(now())
+    }
+
+    /// Restore from the checkpoints the hubs at `urls` keep of this wallet:
+    /// the newest whole one is merged in (its hubs added, its notes taken
+    /// and checked against their hubs, the mailboxes looked through from
+    /// where it was). Run again, it only adds: a hub unreachable at first is
+    /// taken by a later call. Nothing found is no error.
+    pub fn restore_from_hubs(&self, urls: Vec<String>) -> Result<HubRestore, LicashError> {
+        let restored = self
+            .runtime
+            .block_on(self.wallet.restore_from_hubs(&urls, now()))?;
+        Ok(HubRestore {
+            made_at: restored.made_at,
+            from: restored.from,
+            hubs: u32::try_from(restored.hubs).unwrap_or(u32::MAX),
+            notes: u32::try_from(restored.notes).unwrap_or(u32::MAX),
+            balance_msat: restored.balance.msat(),
+            unreachable: restored.unreachable,
+            problems: restored.problems,
+        })
     }
 
     /// The backups at each hub that keeps them, by URL.

@@ -41,6 +41,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.launch
 import org.licash.core.BackupFound
 import org.licash.core.HubBackupStatus
+import org.licash.core.HubRestore
 import org.licash.wallet.AppLog
 import org.licash.wallet.AutoBackup
 import org.licash.wallet.Engine
@@ -50,6 +51,7 @@ import org.licash.wallet.at
 import org.licash.wallet.backupName
 import org.licash.wallet.digits
 import org.licash.wallet.explain
+import org.licash.wallet.msat
 import org.licash.wallet.parsePhrase
 import org.licash.wallet.phraseCopy
 
@@ -108,6 +110,43 @@ internal fun hubBackupLine(status: HubBackupStatus): String {
     return saved + check
 }
 
+/** What a look for backups at hubs found, in a line. */
+internal fun hubRestoreSummary(found: HubRestore): String {
+    val made = found.madeAt ?: return "No backup of this wallet found at your hubs."
+    return "Found at ${name(found.from.orEmpty())}, made ${at(made.toLong())}: " +
+        "${found.notes} notes taken, ${msat(found.balanceMsat)} in all."
+}
+
+/** The look for backups at hubs ([Engine.lookForHubBackups]): its progress, then what it found, and the hubs it did not reach. */
+@Composable
+internal fun HubRestoreSheet(engine: Engine, ui: Ui) {
+    val shown = ui.hubRestore ?: return
+    val scope = rememberCoroutineScope()
+    val found = shown.found
+    Sheet("Hub backups", engine::hubRestoreSeen) {
+        if (shown.looking) {
+            Say("Looking for a backup at your hubs")
+            Say("You can carry on meanwhile: what is found is added when it is.")
+            BigButton("Skip", Modifier.fillMaxWidth().testTag("hub-restore-skip"), quiet = true) { engine.hubRestoreSeen() }
+            return@Sheet
+        }
+        if (found != null) {
+            Say(hubRestoreSummary(found))
+            if (found.unreachable.isNotEmpty()) {
+                Problem("Not reached: ${found.unreachable.joinToString { name(it) }}. Look again once they answer.")
+            }
+            found.problems.forEach { Problem(it) }
+        }
+        shown.problem?.let { Problem(it) }
+        Spacer(Modifier.height(8.dp))
+        BigButton("Look again", Modifier.fillMaxWidth().testTag("hub-restore-again"), quiet = true) {
+            scope.launch { engine.lookForHubBackups() }
+        }
+        Spacer(Modifier.height(8.dp))
+        BigButton("Done", Modifier.fillMaxWidth().testTag("hub-restore-done"), onClick = engine::hubRestoreSeen)
+    }
+}
+
 /**
  * Automatic backups: a folder chosen, written to whenever the wallet changes.
  * `first`, from the page a new wallet is backed up on (which says what a
@@ -143,6 +182,12 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dis
         }
         if (ui.hubBackups) {
             ui.hubBackupStatus.forEach { Line(it.hub.substringAfter("://"), hubBackupLine(it), tag = "hub-backup") }
+        }
+        if (!first) {
+            BigButton("Look for hub backups again", Modifier.fillMaxWidth().testTag("hub-restore"), quiet = true, enabled = !busy) {
+                dismiss()
+                scope.launch { engine.lookForHubBackups() }
+            }
         }
         if (backup != null) {
             Line("Last backup", backup.at?.let { at(it / 1000) } ?: "None yet", tag = "backup-at")
@@ -441,7 +486,7 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
             if (chosen != null) {
                 "Your 24 words open the backups in the folder."
             } else {
-                "Brings back your keys and onchain coins, not money in hubs. Finding coins can take hours."
+                "Brings back your keys and onchain coins, then looks for a backup of your notes at your hubs. Finding coins can take hours."
             },
         )
         OutlinedTextField(

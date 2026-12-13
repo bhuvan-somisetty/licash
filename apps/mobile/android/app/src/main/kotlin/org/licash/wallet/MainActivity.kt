@@ -58,6 +58,7 @@ import kotlinx.coroutines.withContext
 import org.licash.wallet.ui.ActivityDetails
 import org.licash.wallet.ui.Bearers
 import org.licash.wallet.ui.EmptyWallet
+import org.licash.wallet.ui.HubRestoreSheet
 import org.licash.wallet.ui.FundingStage
 import org.licash.wallet.ui.History
 import org.licash.wallet.ui.Home
@@ -492,6 +493,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                         }
                     }
                 }
+                if (ui.wallet) HubRestoreSheet(engine, ui)
                 // Money in not over Receive, which says it itself.
                 ReceivedBanner(
                     arriving && ui.wallet && !(arrivedIn && screen is Screen.Receive),

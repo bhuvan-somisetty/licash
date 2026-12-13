@@ -1331,6 +1331,63 @@ fn a_phone_writes_its_backup_to_a_hub_keeping_them_reads_it_back_and_stops_when_
 }
 
 #[test]
+fn a_phone_made_of_the_words_alone_takes_its_notes_back_from_the_hub_that_kept_its_backup() {
+    let net = Net::backing();
+    let light = Light::new(&net);
+    let old = funded(&net, &light, "old");
+    let round = old.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!(round.written, 1, "{round:?}");
+    let held = notes(&old);
+    assert!(held > 0);
+
+    let new = Wallet::from_phrase(
+        net.dir("new"),
+        old.backup_phrase().unwrap(),
+        Network::Regtest,
+        Some(net.height()),
+        None,
+    )
+    .unwrap();
+    assert!(new.hubs().unwrap().is_empty());
+    assert_eq!(notes(&new), 0);
+    let none = new.restore_from_hubs(vec![]).unwrap();
+    assert_eq!((none.made_at, none.notes), (None, 0));
+
+    let restored = new.restore_from_hubs(vec![net.url.clone()]).unwrap();
+    assert!(restored.made_at.is_some(), "{restored:?}");
+    assert_eq!(restored.from.as_deref(), Some(net.url.as_str()));
+    assert_eq!(
+        (restored.hubs, restored.notes > 0),
+        (1, true),
+        "{restored:?}"
+    );
+    assert_eq!(restored.balance_msat, held);
+    assert!(restored.unreachable.is_empty() && restored.problems.is_empty());
+    assert_eq!(notes(&new), held);
+    assert_eq!(new.hubs().unwrap().len(), 1);
+
+    let again = new.restore_from_hubs(vec![net.url.clone()]).unwrap();
+    assert_eq!((again.notes, again.balance_msat), (0, held), "{again:?}");
+    assert_eq!(notes(&new), held);
+
+    let other = Wallet::from_phrase(
+        net.dir("other"),
+        net.wallet("stranger", net.height())
+            .backup_phrase()
+            .unwrap(),
+        Network::Regtest,
+        Some(net.height()),
+        None,
+    )
+    .unwrap();
+    let nothing = other.restore_from_hubs(vec![net.url.clone()]).unwrap();
+    assert_eq!(
+        (nothing.made_at, nothing.notes, nothing.balance_msat),
+        (None, 0, 0)
+    );
+}
+
+#[test]
 fn a_phone_at_a_hub_keeping_no_backups_has_none_to_show_or_write() {
     let net = Net::new(true);
     let light = Light::new(&net);

@@ -85,7 +85,7 @@ pub use bridges::{
 pub use contacts::Contact;
 pub use devices::{FrozenHub, HubExport};
 pub use dust::{Dust, DustPlace};
-pub use hubbackups::{HubBackupRound, HubBackupStatus};
+pub use hubbackups::{HubBackupRound, HubBackupStatus, HubRestore};
 pub use recoveries::DisputeTrial;
 pub use samples::BalanceSample;
 pub use stats::{BalancePoint, Flow, HubAmount, StatEvent, Stats, Way};

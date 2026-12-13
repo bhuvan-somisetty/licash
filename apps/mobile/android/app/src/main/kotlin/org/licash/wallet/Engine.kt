@@ -82,6 +82,7 @@ import org.licash.core.Holding
 import org.licash.core.Hub
 import org.licash.core.HubBackupStatus
 import org.licash.core.HubExport
+import org.licash.core.HubRestore
 import org.licash.core.HubWays
 import org.licash.core.HubsFound
 import org.licash.core.ImportSource
@@ -242,6 +243,15 @@ data class Ui(
     val addingHubs: Boolean = false,
     /** Why a hub recommended was not added, until another is. In memory only. */
     val hubsProblem: String? = null,
+    /** The look for the wallet's backups at its hubs, while it runs and until it is dismissed. In memory only. */
+    val hubRestore: HubRestoreUi? = null,
+)
+
+/** A look for the wallet's backups at hubs: under way, or what it found, or why it failed. */
+data class HubRestoreUi(
+    val looking: Boolean = true,
+    val found: HubRestore? = null,
+    val problem: String? = null,
 )
 
 /** A line of the history's own key: lines of different kinds can share an id. */
@@ -1659,7 +1669,38 @@ class Engine(context: Context) {
      */
     suspend fun restorePhrase(words: List<String>, birthday: UInt?): Result<Unit> = restored {
         Wallet.fromPhrase(walletDir, words.joinToString(" "), prefs.network, birthday, tor())
+    }.onSuccess { scope.launch { lookForHubBackups(asked = false) } }
+
+    /**
+     * Look for the newest backup the wallet's hubs and the recommended ones keep of it, and merge it
+     * into the wallet: again if asked, only adding. Shown as it goes on and when it ends
+     * ([Ui.hubRestore]); never holds up the rest of the app. Not shown at all, `asked` being false
+     * (after a restore from the words), while there is no hub to ask: its result says so.
+     */
+    suspend fun lookForHubBackups(asked: Boolean = true): Result<HubRestore> {
+        val urls = runCatching {
+            val known = local { it.hubs() }.map { it.url }
+            (known + recommendedHubs(prefs.network).map { it.url }).distinct()
+        }.getOrDefault(emptyList())
+        if (!asked && urls.isEmpty()) return Result.success(HubRestore(null, null, 0u, 0u, 0uL, emptyList(), emptyList()))
+        state.update { it.copy(hubRestore = HubRestoreUi()) }
+        val looked = io { locked { it.restoreFromHubs(urls) } }
+        looked.onSuccess { found ->
+            AppLog.info("hub backups looked for: ${found.notes} notes, ${found.unreachable.size} hubs unreachable")
+            hubsLearned = false
+            // Skipped meanwhile: not shown again.
+            state.update { if (it.hubRestore == null) it else it.copy(hubRestore = HubRestoreUi(looking = false, found = found)) }
+            refresh()
+            poke()
+        }.onFailure { e ->
+            AppLog.warn("looking for hub backups", e)
+            state.update { if (it.hubRestore == null) it else it.copy(hubRestore = HubRestoreUi(looking = false, problem = explain(e))) }
+        }
+        return looked
     }
+
+    /** What the look for backups at hubs said is seen: its sheet goes. */
+    fun hubRestoreSeen() = state.update { it.copy(hubRestore = null) }
 
     /** The block the wallet's coins on Bitcoin are looked for from, once known. */
     suspend fun birthday(): Result<UInt?> = io { local { it.birthday() } }
