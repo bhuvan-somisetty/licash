@@ -40,6 +40,19 @@ export function msat(amount: number): string {
   return `${msatDigits(amount)} sat`;
 }
 
+function rounded(n: bigint, d: bigint): bigint {
+  return (n + d / 2n) / d;
+}
+
+function rateText(n: bigint, d: bigint): string {
+  const ppm = rounded(n, d);
+  if (ppm < 100n) return ppm === 0n ? "<1 ppm" : `${ppm} ppm`;
+  const step = 10n ** BigInt(String(n / d).length - 2);
+  const rate = rounded(n, d * step) * step;
+  const fraction = String(rate % 10_000n).padStart(4, "0").replace(/0+$/, "");
+  return `${rate / 10_000n}${fraction ? `.${fraction}` : ""}%`;
+}
+
 /**
  * A fee's share of `of`: two significant digits, ppm below 0.01% as every rate
  * says it (`3 ppm`, `<1 ppm`), whole numbers from 10%, none for no fee; 100%
@@ -47,12 +60,11 @@ export function msat(amount: number): string {
  */
 export function share(fee: number, of: number): string | null {
   if (fee <= 0 || of <= 0) return null;
-  const percent = (fee / of) * 100;
-  const millionths = Math.round((fee / of) * 1_000_000);
-  if (millionths < 100) return millionths === 0 ? "<1 ppm" : `${millionths} ppm`;
-  if (percent < 10) return `${Number(percent.toPrecision(2))}%`;
-  const whole = Math.round(percent);
-  return whole >= 100 && fee < of ? "99%" : `${digits(whole)}%`;
+  const numerator = BigInt(fee);
+  const denominator = BigInt(of);
+  if (numerator * 10n < denominator) return rateText(numerator * 1_000_000n, denominator);
+  const whole = rounded(numerator * 100n, denominator);
+  return whole >= 100n && fee < of ? "99%" : `${whole.toLocaleString("en-US")}%`;
 }
 
 /** `12 sat · 0.24%`, or `None` for no fee. */
@@ -150,8 +162,7 @@ export function amountText(typed: string, was = ""): string {
 
 /** Parts per million as a rate, the one way every screen says one: a percent to two significant digits (`0.1%`, `2%`, `1.5%`), ppm below 0.01% (`3 ppm`) (Format.kt `percent`). */
 export function percent(ppm: number): string {
-  if (ppm >= 1 && ppm < 100) return `${ppm} ppm`;
-  return `${Number((ppm / 10_000).toPrecision(2))}%`;
+  return ppm === 0 ? "0%" : rateText(BigInt(ppm), 1n);
 }
 
 /** What a rate charges, as Android words it (Words.kt `charge`): `None`, `1 sat`, `0.1%`, `1 sat + 0.1%`. */

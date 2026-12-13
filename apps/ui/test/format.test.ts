@@ -81,6 +81,15 @@ describe("amounts", () => {
 });
 
 describe("fees", () => {
+  test("equivalent shares and rates round half up at two significant digits", () => {
+    for (const [ppm, expected] of [[175, "0.018%"], [255, "0.026%"], [285, "0.029%"], [995, "0.1%"], [1_250, "0.13%"], [99_500, "10%"]] as const) {
+      expect(percent(ppm)).toBe(expected);
+      expect(share(ppm, 1_000_000)).toBe(expected);
+    }
+    expect(share(1_749, 10_000_000)).toBe("0.017%");
+    expect(share(199, 2_000_000)).toBe("0.01%");
+  });
+
   test("a share in two significant digits, ppm below 0.01%, none for none", () => {
     expect(share(24, 10_000)).toBe("0.24%");
     expect(share(12, 1_000)).toBe("1.2%");
