@@ -1684,8 +1684,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 &path,
                 chain,
                 &id,
-                fee_rate,
-                confirm_unused,
+                (fee_rate, confirm_unused),
                 trial,
                 json,
             )

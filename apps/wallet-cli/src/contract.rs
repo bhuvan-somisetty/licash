@@ -781,11 +781,11 @@ pub async fn force_close(
     path: &Path,
     chain: Option<&str>,
     id: &str,
-    fee_rate: Option<u64>,
-    confirm_unused: bool,
+    options: (Option<u64>, bool),
     trial: recovery::Trial,
     json: bool,
 ) -> anyhow::Result<()> {
+    let (fee_rate, confirm_unused) = options;
     let chain = node(chain)?;
     let id = contract_id(path, id)?;
     if confirm_unused {
