@@ -75,6 +75,7 @@ can leave only dust, and never less than the quote's `least_amount`.
 `apps/e2e/docker-compose.yml` caps it) at about twice the rate of the
 wallet's payout claim, then of the provider's deposit claim: Core evicts
 each and refuses it made again until its rate beats the mempool's
-minimum, then mines it before the filler and the deadline. The test mines the
+minimum, then mines it before the filler and the deadline. A spend of the
+wallet's own, evicted, stays its spend until bumped past the minimum. The test mines the
 filler out and lets the minimum decay (`setmocktime`) for the tests after
 it. Run the two app stacks separately, since they share ports by default.
