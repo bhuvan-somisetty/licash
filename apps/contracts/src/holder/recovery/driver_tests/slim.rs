@@ -169,6 +169,15 @@ fn commitment_coins_are_the_smallest_that_pay_and_leave_a_challenge_coin() {
     );
     // Not afforded: nothing, whatever she holds.
     assert_eq!(commit_coins(&many, sat(500_000), None), None);
+    assert_eq!(commit_coins(&many, sat(25_000), Some(sat(100_001))), None);
+    assert_eq!(
+        commit_coins(&many, sat(25_000), Some(sat(100_000))),
+        Some(vec![outpoint(2), outpoint(3)])
+    );
+    assert_eq!(
+        commit_coins(&many, sat(25_000), None),
+        Some(vec![outpoint(1)])
+    );
     assert_eq!(commit_coins(&[], sat(1), None), None);
 }
 

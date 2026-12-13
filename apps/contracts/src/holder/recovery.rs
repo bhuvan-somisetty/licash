@@ -143,7 +143,10 @@ fn commit_coins(
     }
     // Joined: the coin to keep set aside first, the largest of the rest
     // until they hold it.
-    let kept = keep.and_then(|keep| ascending.iter().position(|c| c.1 >= keep));
+    let kept = match keep {
+        Some(keep) => Some(ascending.iter().position(|c| c.1 >= keep)?),
+        None => None,
+    };
     let mut chosen = Vec::new();
     let mut held = 0u64;
     for (i, coin) in ascending.iter().enumerate().rev() {

@@ -1221,9 +1221,7 @@ async fn an_unfolded_close_stays_held_through_a_fee_spike_and_starts_at_the_rate
                 .unwrap()
         }
     };
-    // The highest rate her coins pay for, found by trying: not every lower
-    // one is paid (a challenge's coin is capped at what it can win, so a
-    // rate may be refused that a higher one is not), none above is.
+    // A higher rate cannot make an unaffordable close affordable again.
     let mut afforded = vec![];
     for sat in 1..=20 {
         if run_at(sat).await.coins_afford_close().is_ok() {
@@ -1231,6 +1229,7 @@ async fn an_unfolded_close_stays_held_through_a_fee_spike_and_starts_at_the_rate
         }
     }
     let most = *afforded.last().unwrap();
+    assert_eq!(afforded, (1..=most).collect::<Vec<_>>());
     assert!(afforded.contains(&2) && most < 20, "{afforded:?}");
     let force_at = run_at(most).await.force_at(0).unwrap();
     w.chain.to(force_at);
