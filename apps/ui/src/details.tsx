@@ -25,6 +25,8 @@ import { digits, middle, msat, msatDigits, msatGroup, sat, shortHost } from "./f
 import { useAdvanced } from "./prefs";
 import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step, TopBar, Value } from "./parts";
 import { useRouter } from "./router";
+import { SpeedUpSheet } from "./speed-up";
+import { canSpeedUp } from "./speed-up-logic";
 import type { Activity, Contract, Details, NotesOf, PayoutSteps } from "./types";
 
 /** How long `blocks` take, `secs` each, as a clock says it: `6 days`. Never a block's height. */
@@ -209,6 +211,7 @@ export function DetailsPage() {
   const contract = kind === "contract" ? (contracts?.find((c) => c.id === id) ?? null) : null;
   const revision = state?.revision ?? -1;
   const [exporting, setExporting] = useState(false);
+  const [speeding, setSpeeding] = useState(false);
   useEffect(() => {
     let current = true;
     core.call<Details>("details", { kind, id }).then(
@@ -276,6 +279,8 @@ export function DetailsPage() {
       </Group>
       {activity.kind === "received" && activity.from && core.caps.contacts ? <SaveContact code={activity.from} payer /> : null}
       {activity.kind === "sent" && activity.state === "done" && core.caps.details ? <HandOver id={activity.id} /> : null}
+      {!isComing && canSpeedUp(activity) ? <Button label="Speed up" kind="quiet" onClick={() => setSpeeding(true)} testid="speed-up" /> : null}
+      {speeding ? <SpeedUpSheet activity={activity} close={() => setSpeeding(false)} done={back} /> : null}
       {details?.type === "payout" ? (
         <More label="Steps">
           <PayoutTimeline activity={activity} payout={details} secs={secs} />

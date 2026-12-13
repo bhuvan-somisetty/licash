@@ -431,6 +431,22 @@ Object.assign(scenarios, {
     script: toActivity,
   },
   "details-sent": { state: open, answers: everyday, script: openRow(2) },
+  // A coin sent onchain that no block has taken: Speed up shows its cost before anything is asked of the wallet.
+  "details-speed-up": {
+    state: open,
+    answers: {
+      ...everyday,
+      history: [activity({ id: "ab".repeat(32), kind: "sent_onchain", state: "pending", amount_msat: 120_000_000, fee_msat: 1_200_000, detail: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", at: null })],
+      details: { type: "sent_onchain", to: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", tx: { txid: "ab".repeat(32), fee: 1_200, height: null, confirmations: 0 } },
+      speed_up_quote: { amount: 118_800, fee: 2_400, paid_fee: 1_200, fee_rate: 12.5 },
+      speed_up: { txid: "cd".repeat(32), sent: true },
+    },
+    script: async (page: Page) => {
+      await openRow(0)(page);
+      await page.getByTestId("speed-up").click();
+      await page.getByTestId("speed-up-fee").waitFor();
+    },
+  },
   "details-received-pending": {
     state: { ...open, incoming: [{ ...many[0]!, id: "c2", kind: "onchain", amount_msat: 75_000_000, memo: null, state: "pending", from: null }] },
     answers: { ...everyday, details: { type: "coin", tx: { txid: "ef".repeat(32), fee: 150, height: null, confirmations: 0 }, vout: 0, change: false, moving: null } },

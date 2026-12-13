@@ -995,6 +995,11 @@ impl Host {
                 chain().and_then(|c| w.move_coin_to_licash(c, coin, hub));
             "move_coin_fee" false (coin: String, hub: Option<String>) =>
                 chain().and_then(|c| w.move_coin_fee(c, coin, hub));
+            // A send or a deposit's refund in no block yet, made again at a
+            // higher rate: what it costs, and doing it at the rate quoted.
+            "speed_up_quote" false (id: String) => chain().and_then(|c| w.speed_up_quote(c, id));
+            "speed_up" true (id: String, fee_rate: f64) =>
+                chain().and_then(|c| w.speed_up(c, id, fee_rate));
             // One coin on Bitcoin sent whole to an address, no hub asked: the
             // coins free to send, what sending one costs, and the send. A
             // send not broadcast answers `sent: false` and goes out again

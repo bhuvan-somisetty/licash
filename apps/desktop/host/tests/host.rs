@@ -424,6 +424,47 @@ fn a_coin_is_sent_whole_through_calls_without_a_hub() {
         .as_str()
         .unwrap()
         .contains("already being spent"));
+
+    // Speeding it up shows its cost first: what arrives and the fee make
+    // the coin, and nothing is broadcast until it is asked at that rate.
+    let id = sent["txid"].as_str().unwrap();
+    let wrong = refused(&host, "speed_up_quote", json!({"id": "no such send"}));
+    assert_eq!(wrong["kind"], "invalid", "{wrong}");
+    assert_eq!(wrong["message"], "That is no send of this wallet.");
+    let speed = call(&host, "speed_up_quote", json!({"id": id}));
+    let (amount, total) = (
+        speed["amount"].as_u64().unwrap(),
+        speed["fee"].as_u64().unwrap(),
+    );
+    assert_eq!(amount + total, 50_000, "{speed}");
+    assert_eq!(speed["paid_fee"], fee, "{speed}");
+    assert!(total > fee && amount < pays, "{speed}");
+    assert!(speed["fee_rate"].as_f64().unwrap() >= quote["fee_rate"].as_f64().unwrap());
+    assert_eq!(net.backend.lock().unwrap().mempool, mempool);
+    let faster = call(
+        &host,
+        "speed_up",
+        json!({"id": id, "fee_rate": speed["fee_rate"]}),
+    );
+    assert_eq!(faster["sent"], true, "{faster}");
+    let pool = net.backend.lock().unwrap().mempool.clone();
+    let bump = pool
+        .iter()
+        .find(|tx| tx.compute_txid().to_string() == faster["txid"].as_str().unwrap())
+        .expect("the speed up broadcast");
+    assert_eq!(
+        bump.input[0].previous_output,
+        mempool[0].input[0].previous_output
+    );
+    assert_eq!(bump.output[0].value.to_sat(), amount);
+    let history = call(&host, "history", Value::Null);
+    let line = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "sent_onchain")
+        .expect("the send in the history");
+    assert_eq!(line["id"], faster["txid"], "{line}");
 }
 
 /// The coin quoted, sent and refused through the host's calls while the

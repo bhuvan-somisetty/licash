@@ -1140,6 +1140,14 @@ export interface CoinSendQuote {
   fee_rate: number;
 }
 
+/** What speeding up a pending send or a refund on its way costs (`speed_up_quote`), in sat: `amount` arrives after `fee`, the total fee once sped up, which `paid_fee` is now; `fee_rate` in sat/vB is what `speed_up` is asked at. */
+export interface SpeedUpQuote {
+  amount: number;
+  fee: number;
+  paid_fee: number;
+  fee_rate: number;
+}
+
 /** A coin sent (`send_coin`): `sent` false while the network has not taken it, which the wallet's rounds keep trying. */
 export interface CoinSent {
   txid: string;
