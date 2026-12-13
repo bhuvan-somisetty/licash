@@ -770,6 +770,10 @@ enum ContractCommand {
         /// The chain to read and broadcast to.
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
+        /// After restoring a backup, confirm no other copy closed this
+        /// contract. A close of a stale copy can retire newer notes.
+        #[arg(long)]
+        confirm_unused: bool,
     },
     /// Force a contract closed when its hub stopped answering.
     ///
@@ -1689,9 +1693,21 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             return contract::approve_fees(&wallet, &path, &url, yes, json).await;
         }
         Command::Contract {
-            command: ContractCommand::Close { id, chain },
+            command:
+                ContractCommand::Close {
+                    id,
+                    chain,
+                    confirm_unused,
+                },
         } => {
-            return contract::close(&wallet, &path, chain.as_deref(), &id, json).await;
+            return contract::close(
+                &wallet,
+                &path,
+                chain.as_deref(),
+                (&id, confirm_unused),
+                json,
+            )
+            .await;
         }
         Command::Contract {
             command:

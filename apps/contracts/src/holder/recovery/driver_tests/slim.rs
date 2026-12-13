@@ -335,6 +335,33 @@ async fn a_forced_close_without_coins_of_hers_is_refused_before_anything_is_made
     assert!(w.chain.sent.lock().unwrap().is_empty());
 }
 
+/// A contract restored from a backup is not closed with its hub, as it is
+/// not forced closed, before its owner confirms the old copy is unused: the
+/// stale copy would ask a fold of notes it does not know of.
+#[tokio::test]
+async fn a_restored_contract_is_not_closed_before_its_copy_is_confirmed_unused() {
+    let w = World::slim();
+    let file = w.file();
+    let c = licash_store::open(&file, licash_store::Kind::Wallet).unwrap();
+    Store::guard_restored(&c).unwrap();
+    drop(c);
+    let refused = crate::holder::close(&w.wallet, &w.chain, &file, &w.id)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("Restored backup"),
+        "{refused:#}"
+    );
+    assert!(w.store.recovery(&w.id).unwrap().is_none());
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+
+    w.store.confirm_unused(&w.id).unwrap();
+    let past = crate::holder::close(&w.wallet, &w.chain, &file, &w.id)
+        .await
+        .unwrap_err();
+    assert!(!format!("{past:#}").contains("Restored backup"), "{past:#}");
+}
+
 /// A contract ending (the tip at its request deadline) is forced closed by
 /// no one: refused before her recovery is kept or anything is sent, so the
 /// apps offer no forced close of it, and its reserve comes back at its close.

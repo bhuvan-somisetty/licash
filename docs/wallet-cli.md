@@ -747,13 +747,16 @@ reserve back (none from graph 18) and no more. The contract protects nothing fro
 (`contract list` shows it `closed early`); `contract recoveries` shows the close as
 `folding` until the fold is in a block, then `done`. Hubs that do not yet
 take a claim with their fold refuse `contract close`: `contract force-close` stays.
+A backup installed by an app holds `contract close` as it holds a forced close, until
+the owner confirms no other copy closed that contract (`--confirm-unused`): a stale
+copy asks a fold of notes it does not know of, and the hub retires those received since.
 
 `contract force-close <id> --chain <url>` forces a live contract closed when its hub
 stopped answering (`<id>` is the contract's id, or its start): its share
 of the wallet's notes at that hub (as `contract list --chain` shows it) leaves
 its balance and is claimed on Bitcoin for their value, the contract's cap
-at most. A backup installed by an app refuses until its Force close
-confirmation says no other copy started recovering that contract. A copied
+at most. A backup installed by an app refuses until its confirmation
+says no other copy started recovering that contract (one confirmation lifts both holds). A copied
 CLI wallet file has no way to tell it is a copy: before signing, it checks
 the node or Esplora for a pending request, but cannot find one that left
 that source. `--confirm-unused` clears an app-installed hold only after the

@@ -857,11 +857,14 @@ pub async fn close(
     wallet: &Wallet<Http>,
     path: &Path,
     chain: Option<&str>,
-    id: &str,
+    (id, confirm_unused): (&str, bool),
     json: bool,
 ) -> anyhow::Result<()> {
     let chain = node(chain)?;
     let id = contract_id(path, id)?;
+    if confirm_unused {
+        recovery::confirm_unused(path, &id)?;
+    }
     let txid = licash_contracts::holder::close(wallet, &chain, path, &id).await?;
     let hex = licash_contracts::hex_id(&id);
     show(

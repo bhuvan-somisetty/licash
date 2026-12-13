@@ -837,6 +837,8 @@ pub fn confirm_unused(wallet_file: &std::path::Path, id: &[u8; 32]) -> Result<()
 
 const RESTORED: &str = "Restored backup: check that no other copy started recovery for this contract before confirming Force close (CLI: --confirm-unused). Otherwise resume on the original wallet or a newer backup. A different claim can lose the entire payout.";
 
+pub(super) const RESTORED_CLOSE: &str = "Restored backup: check that no other copy closed this contract with the hub or started its recovery before confirming the backup unused (CLI: --confirm-unused). Otherwise resume on the original wallet or a newer backup. A close of a stale copy can retire notes received since the backup.";
+
 pub async fn force_close<T: Transport, C: Chain>(
     wallet: &Wallet<T>,
     chain: &C,

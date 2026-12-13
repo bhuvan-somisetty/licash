@@ -33,7 +33,7 @@ use lichen_btc::musig::PubNonce;
 
 use super::driver::{failed, Refusal};
 use super::recovery::{self, Stage};
-use super::store::Store;
+use super::store::{RequestGuard, Store};
 use super::{activation, Chain, Fate};
 use crate::{FoldAsk, FoldOffer, FOLD, FOLD_CLAIM, FOLD_SIGN};
 
@@ -135,6 +135,10 @@ async fn close_once<T: Transport, C: Chain>(
         .into_iter()
         .find(|c| &c.id == id)
         .context("no such contract")?;
+    ensure!(
+        store.request_guard(id)? != Some(RequestGuard::Restored),
+        recovery::RESTORED_CLOSE
+    );
     let resuming = match store.recovery(id)? {
         Some(row) => {
             ensure!(
