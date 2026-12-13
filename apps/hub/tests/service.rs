@@ -300,6 +300,186 @@ async fn a_spend_that_pays_the_hub_beyond_its_fee_pays_for_a_setup() {
     assert_eq!(short.status, StatusCode::PAYMENT_REQUIRED, "{short:?}");
 }
 
+mod backups {
+    use licash_api::backups::{self, Kept, Payment, Put, Stored, Terms};
+
+    use super::*;
+
+    fn with_backups(service: &mut Service, terms: Terms, most: u64) {
+        let path = service.dir.path().join("backups.sqlite");
+        let kept = licash_hub_service::backups::Backups::open(&path, terms, most).unwrap();
+        let services = licash_hub_service::Services {
+            backups: Some(Arc::new(kept)),
+            ..Default::default()
+        };
+        service.app = licash_hub_service::router(service.hub.clone(), services);
+    }
+
+    /// A spend of a new note of 8 sat paying the hub `fee` sat in all (it
+    /// owes 2 itself), offered and signed through the API: and the note.
+    async fn spend_paying(service: &Service, fee: u64) -> (Release, [u8; 32], Coin) {
+        let coin = service.mint(&owner(1), 8);
+        let paying = spend(
+            &service.keyset,
+            &coin,
+            &[(owner(2).address(), 8 - fee)],
+            fee,
+        );
+        let signed = service.granted(&coin, &paying).await;
+        let release = Release::new(&signed, &paying.witness);
+        (release, *paying.proposal.id().as_bytes(), coin)
+    }
+
+    fn retired(service: &Service, coin: &Coin) -> bool {
+        let y = [coin.note.message().clone()];
+        service.hub.spent(&y).unwrap()[0]
+    }
+
+    async fn write(
+        service: &Service,
+        id: u8,
+        release: &Release,
+        object: Vec<u8>,
+    ) -> (StatusCode, Vec<u8>) {
+        let put = Put {
+            payment: Payment::Spend(release.clone()),
+            object: Hex(object),
+        };
+        let path = backups::path(&[id; 32]);
+        service.call(Method::POST, &path, Some(json(&put))).await
+    }
+
+    fn object(n: u8) -> Vec<u8> {
+        vec![n; backups::OBJECT]
+    }
+
+    fn code(body: &[u8]) -> Code {
+        serde_json::from_slice::<Problem>(body).unwrap().code
+    }
+
+    fn kept(answer: (StatusCode, Vec<u8>)) -> i64 {
+        let (status, body) = answer;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        serde_json::from_slice::<Kept>(&body).unwrap().kept_until
+    }
+
+    #[tokio::test]
+    async fn info_tells_the_terms_only_of_a_hub_keeping_backups() {
+        let mut service = service(2);
+        assert_eq!(service.info().await.backups, None);
+        let (status, _) = service
+            .call(Method::GET, &backups::path(&[1; 32]), None)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        with_backups(&mut service, Terms::default(), 10);
+        let told = service.info().await;
+        assert_eq!(told.backups, Some(Terms::default()));
+        let mut bare = told.clone();
+        bare.backups = None;
+        let signet = ChainProfile::Core30Signet;
+        assert_eq!(told.identity(signet), bare.identity(signet));
+    }
+
+    #[tokio::test]
+    async fn an_object_paid_for_is_kept_read_and_written_again_with_the_same_answer() {
+        let mut service = service(2);
+        with_backups(&mut service, Terms::default(), 10);
+        let path = backups::path(&[1; 32]);
+        let (status, body) = service.call(Method::GET, &path, None).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::NOT_FOUND, Code::UnknownObject)
+        );
+        let (status, body) = service.call(Method::GET, "/v1/backups/zz", None).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::BAD_REQUEST, Code::Invalid)
+        );
+
+        // Of another size, or underpaying: refused, nothing released.
+        let (release, _, coin) = spend_paying(&service, 4).await;
+        let (status, body) = write(&service, 1, &release, vec![1; backups::OBJECT - 1]).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::BAD_REQUEST, Code::Invalid)
+        );
+        assert!(!retired(&service, &coin));
+        let (short, _, short_coin) = spend_paying(&service, 3).await;
+        let (status, body) = write(&service, 1, &short, object(1)).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::PAYMENT_REQUIRED, Code::Unpaid)
+        );
+        assert!(!retired(&service, &short_coin));
+
+        // Paying 2 sat beyond its fee: kept, and its spend released.
+        let until = kept(write(&service, 1, &release, object(1)).await);
+        assert!(until > licash_store_now());
+        assert!(retired(&service, &coin));
+        let (status, body) = service.call(Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let stored: Stored = serde_json::from_slice(&body).unwrap();
+        assert_eq!((stored.object.0, stored.kept_until), (object(1), until));
+        // Asked again, as when its answer was lost: the same.
+        assert_eq!(kept(write(&service, 1, &release, object(1)).await), until);
+
+        // The same spend for another id, or another object under it: taken.
+        let (status, body) = write(&service, 2, &release, object(1)).await;
+        assert_eq!((status, code(&body)), (StatusCode::CONFLICT, Code::Taken));
+        let (status, _) = service
+            .call(Method::GET, &backups::path(&[2; 32]), None)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (fresh, _, fresh_coin) = spend_paying(&service, 4).await;
+        let (status, body) = write(&service, 1, &fresh, object(2)).await;
+        assert_eq!((status, code(&body)), (StatusCode::CONFLICT, Code::Taken));
+        assert!(
+            !retired(&service, &fresh_coin),
+            "a refused write takes no spend"
+        );
+
+        // A fresh payment for the same object renews it.
+        let renewed = kept(write(&service, 1, &fresh, object(1)).await);
+        assert!(renewed >= until);
+        assert!(retired(&service, &fresh_coin));
+    }
+
+    #[tokio::test]
+    async fn a_full_hub_refuses_new_objects_and_an_expired_one_is_gone() {
+        let mut service = service(2);
+        let terms = Terms {
+            kept_for: 1,
+            ..Default::default()
+        };
+        with_backups(&mut service, terms, 1);
+        let (first, _, _) = spend_paying(&service, 4).await;
+        kept(write(&service, 1, &first, object(1)).await);
+        let (second, _, coin) = spend_paying(&service, 4).await;
+        let (status, body) = write(&service, 2, &second, object(2)).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::INSUFFICIENT_STORAGE, Code::Full)
+        );
+        assert!(!retired(&service, &coin), "a refused write takes no spend");
+
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let (status, _) = service
+            .call(Method::GET, &backups::path(&[1; 32]), None)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // Its place is free again.
+        kept(write(&service, 2, &second, object(2)).await);
+        assert!(retired(&service, &coin));
+    }
+
+    fn licash_store_now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+}
+
 #[tokio::test]
 async fn a_wallet_spends_through_the_api() {
     let service = service(2);

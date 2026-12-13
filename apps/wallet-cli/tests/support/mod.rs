@@ -360,6 +360,7 @@ impl Server {
                         licash_hub_service::Services {
                             tweaks,
                             inbox,
+                            backups: None,
                             relays,
                             contracts: None,
                             urls: Default::default(),

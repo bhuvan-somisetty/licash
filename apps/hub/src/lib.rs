@@ -3,6 +3,7 @@
 
 pub mod admission;
 pub mod announce;
+pub mod backups;
 pub mod dashboard;
 pub mod inbox;
 pub mod minting;
@@ -38,6 +39,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use backups::Backups;
 use inbox::Inbox;
 use licash::spend::TimedTerms;
 use licash_api::{
@@ -143,31 +145,60 @@ pub fn pay_setup(
     release: &licash_api::Release,
     sat: u64,
 ) -> Result<[u8; 32], licash_contracts::hub::Refused> {
-    use axum::http::StatusCode;
-    let refused = |status, reason: String| licash_contracts::hub::Refused { status, reason };
-    let (signed, notes) = (release.decode(|id| hub.keyset(id)))
+    let (signed, witness) = priced(hub, release, licash::Msat::sats(sat))?;
+    release_paid(hub, &signed, &witness)
+}
+
+fn refused(status: StatusCode, reason: String) -> licash_contracts::hub::Refused {
+    licash_contracts::hub::Refused { status, reason }
+}
+
+/// The spend `release` decodes to, if it pays the hub `price` beyond its
+/// fee for the spend itself. Nothing is released: refused if it pays less,
+/// or is not a spend the hub knows the keyset of.
+fn priced(
+    hub: &Hub,
+    release: &licash_api::Release,
+    price: licash::Msat,
+) -> Result<
+    (
+        licash::authorization::SignedProposal,
+        licash::spend::SpendWitness,
+    ),
+    licash_contracts::hub::Refused,
+> {
+    let (signed, witness) = (release.decode(|id| hub.keyset(id)))
         .map_err(|p| refused(StatusCode::BAD_REQUEST, p.to_string()))?;
-    let proposal = signed.proposal();
-    let beyond = hub.paid_beyond_fee(proposal).map_err(|e| {
-        tracing::error!("a setup's payment: {e:#}");
+    let beyond = hub.paid_beyond_fee(signed.proposal()).map_err(|e| {
+        tracing::error!("a payment's price: {e:#}");
         refused(
             StatusCode::SERVICE_UNAVAILABLE,
             "the hub cannot serve now".into(),
         )
     })?;
-    if beyond < licash::Msat::sats(sat) {
+    if beyond < price {
         return Err(refused(
             StatusCode::PAYMENT_REQUIRED,
-            format!("the spend pays the hub {beyond} beyond its fee, the setup costs {sat} sat"),
+            format!("the spend pays the hub {beyond} beyond its fee, {price} is asked"),
         ));
     }
-    match hub.release(&signed, &notes) {
-        Ok(_) => Ok(*proposal.id().as_bytes()),
+    Ok((signed, witness))
+}
+
+/// The spend `signed` released on `hub`'s ledger, as the same spend
+/// released already: its proposal's id.
+fn release_paid(
+    hub: &Hub,
+    signed: &licash::authorization::SignedProposal,
+    witness: &licash::spend::SpendWitness,
+) -> Result<[u8; 32], licash_contracts::hub::Refused> {
+    match hub.release(signed, witness) {
+        Ok(_) => Ok(*signed.proposal().id().as_bytes()),
         Err(e @ (Error::Refused(_) | Error::Invalid(_))) => {
             Err(refused(StatusCode::BAD_REQUEST, e.to_string()))
         }
         Err(e) => {
-            tracing::error!("a setup's payment: {e:#}");
+            tracing::error!("a payment's release: {e:#}");
             Err(refused(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "the hub cannot serve now".into(),
@@ -302,6 +333,8 @@ pub struct Services {
     pub tweaks: Option<Arc<Tweaks>>,
     /// The payments it keeps for their payees, as their payers ask.
     pub inbox: Option<Arc<Inbox>>,
+    /// The backup objects it keeps for wallets, as they pay for them.
+    pub backups: Option<Arc<Backups>>,
     /// The Nostr relays of its wallets' mailboxes, named in its info.
     pub relays: Vec<String>,
     /// The recovery contracts it opens, funded by its node's wallet.
@@ -330,6 +363,7 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
     let Services {
         tweaks,
         inbox,
+        backups,
         contracts,
         ingress,
         ..
@@ -340,6 +374,7 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
     let release_of = Router::new()
         .route(licash_api::RELEASE, post(release))
         .with_state((hub.clone(), inbox.clone()));
+    let hub_of_backups = hub.clone();
     let mut api = Router::new()
         .route(licash_api::OFFER, post(offer))
         .route(licash_api::INQUIRE, post(inquire))
@@ -361,6 +396,16 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
                 .route(licash_api::inbox::ACK, post(inbox_ack))
                 .route(licash_api::inbox::ACKS, post(inbox_acks))
                 .with_state(inbox),
+        );
+    }
+    if let Some(backups) = backups {
+        api = api.merge(
+            Router::new()
+                .route(
+                    licash_api::backups::BACKUP,
+                    get(backup_read).post(backup_write),
+                )
+                .with_state((hub_of_backups, backups)),
         );
     }
     if let Some(index) = tweaks {
@@ -483,6 +528,7 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
         info.features.push(licash_api::inbox::FEATURE_NOTE.into());
         info.keeping = Some(inbox.terms());
     }
+    info.backups = services.backups.as_ref().map(|backups| backups.terms());
     info.features
         .push(licash_api::FEATURE_REFUND_RELEASED.into());
     if (services.contracts.as_ref()).is_some_and(|openings| openings.disputes_on_request()) {
@@ -855,6 +901,89 @@ async fn inbox_acks(
             .map(|ack| ack.map(|ack| licash_api::Hex(ack.to_vec())))
             .collect();
         Ok(licash_api::inbox::Acks { acks })
+    })
+    .await
+}
+
+/// A refusal of a payment, answered as the [`Problem`] its status says.
+fn payment_refused(refused: licash_contracts::hub::Refused) -> Failure {
+    let code = match refused.status {
+        StatusCode::BAD_REQUEST => Code::Invalid,
+        StatusCode::PAYMENT_REQUIRED => Code::Unpaid,
+        _ => Code::Unavailable,
+    };
+    Failure(Problem::new(code, refused.reason))
+}
+
+/// Run `op` on the backups off the async workers: it waits on fsyncs.
+async fn backed_up<T: Send + 'static>(
+    backups: Arc<Backups>,
+    op: impl FnOnce(&Backups) -> Result<T, Failure> + Send + 'static,
+) -> Answer<T> {
+    tokio::task::spawn_blocking(move || op(&backups))
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "backups task failed");
+            Failure(Problem::new(Code::Unavailable, "the hub cannot serve now"))
+        })?
+        .map(Json)
+}
+
+fn backups_failed(e: anyhow::Error) -> Failure {
+    tracing::error!("the backups: {e:#}");
+    Failure(Problem::new(Code::Unavailable, "the hub cannot serve now"))
+}
+
+async fn backup_read(
+    State((_, backups)): State<(Arc<Hub>, Arc<Backups>)>,
+    Path(id): Path<String>,
+) -> Answer<licash_api::backups::Stored> {
+    let id = licash_api::backups::id(&id)?;
+    backed_up(backups, move |backups| {
+        match backups.get(&id).map_err(backups_failed)? {
+            Some((object, kept_until)) => Ok(licash_api::backups::Stored {
+                object: licash_api::Hex(object),
+                kept_until,
+            }),
+            None => Err(Problem::new(Code::UnknownObject, "no such object").into()),
+        }
+    })
+    .await
+}
+
+/// An object written under `id`, kept if the spend paying for it pays the
+/// price beyond its fee: that spend is released only once the object is
+/// certain to be kept ([`Backups::put`]), and never recorded against it.
+async fn backup_write(
+    State((hub, backups)): State<(Arc<Hub>, Arc<Backups>)>,
+    Path(id): Path<String>,
+    body: Result<Json<licash_api::backups::Put>, JsonRejection>,
+) -> Answer<licash_api::backups::Kept> {
+    use crate::backups::Put;
+    let Json(body) = body?;
+    let id = licash_api::backups::id(&id)?;
+    body.object()?;
+    backed_up(backups, move |backups| {
+        let licash_api::backups::Payment::Spend(release) = &body.payment;
+        let (signed, witness) =
+            priced(&hub, release, backups.terms().price).map_err(payment_refused)?;
+        let proposal = *signed.proposal().id().as_bytes();
+        let pay = || release_paid(&hub, &signed, &witness).map(|_| ());
+        match backups
+            .put(&id, &proposal, &body.object.0, pay)
+            .map_err(backups_failed)?
+        {
+            Put::Kept(kept_until) => Ok(licash_api::backups::Kept { kept_until }),
+            Put::Unpaid(refused) => Err(payment_refused(refused)),
+            Put::Taken => Err(Problem::new(
+                Code::Taken,
+                "the id holds another object, or the spend paid for another",
+            )
+            .into()),
+            Put::Full => {
+                Err(Problem::new(Code::Full, "the hub keeps all the objects it will").into())
+            }
+        }
     })
     .await
 }

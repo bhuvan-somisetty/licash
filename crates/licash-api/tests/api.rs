@@ -279,6 +279,10 @@ fn problems_and_their_statuses_are_the_wire_contract() {
         (Code::Activated, "activated", 409),
         (Code::Unavailable, "unavailable", 503),
         (Code::Declined, "declined", 409),
+        (Code::Unpaid, "unpaid", 402),
+        (Code::Taken, "taken", 409),
+        (Code::Full, "full", 507),
+        (Code::UnknownObject, "unknown_object", 404),
     ] {
         assert_eq!(serde_json::to_string(&code).unwrap(), format!("\"{name}\""));
         assert_eq!(code.status(), status);
@@ -1418,6 +1422,77 @@ fn an_older_hubs_lightning_gateway_in_its_info_is_ignored() {
     let refusal: Problem =
         serde_json::from_str(r#"{"code":"forward","message":"not by this hub"}"#).unwrap();
     assert_eq!(refusal.code, Code::Unknown);
+}
+
+/// A hub's backups on the wire: terms in its info, left out of its
+/// identity, and a write paid by a tagged spend.
+#[test]
+fn backups_have_their_wire_shape_and_stay_out_of_a_hubs_identity() {
+    use licash_api::backups::{self, Kept, Payment, Put, Stored, Terms};
+    let f = fixture();
+    let mut info = Info::new(
+        std::slice::from_ref(&f.keyset),
+        f.owner.address(),
+        Fees::default(),
+        None,
+    );
+    let network = ChainProfile::Core30DefaultRegtest;
+    let bare = serde_json::to_value(&info).unwrap();
+    assert!(bare.get("backups").is_none());
+    let identity = info.identity(network).unwrap();
+    info.backups = Some(Terms::default());
+    assert_eq!(info.identity(network).unwrap(), identity);
+    let told = serde_json::to_value(&info).unwrap();
+    assert_eq!(
+        told["backups"],
+        serde_json::json!({"price_msat": 2000, "kept_for_secs": 7_776_000})
+    );
+    assert_eq!(json(&info).backups, Some(Terms::default()));
+    let older: Info = serde_json::from_value(bare).unwrap();
+    assert_eq!(older.backups, None);
+
+    let release = Release {
+        keyset: Hex(vec![1; 32]),
+        signed: Hex(vec![2]),
+        witness: Hex(vec![3]),
+    };
+    let put = Put {
+        payment: Payment::Spend(release),
+        object: Hex(vec![7; backups::OBJECT]),
+    };
+    let wire = serde_json::to_value(&put).unwrap();
+    assert_eq!(wire["payment"].as_object().unwrap().len(), 1);
+    assert_eq!(wire["payment"]["spend"]["signed"], "02");
+    let read: Put = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.object(), put.object());
+    assert!(read.object().is_ok());
+    let short = Put {
+        object: Hex(vec![7; backups::OBJECT - 1]),
+        ..put
+    };
+    assert_eq!(short.object().unwrap_err().code, Code::Invalid);
+
+    assert_eq!(
+        serde_json::to_string(&Kept { kept_until: 5 }).unwrap(),
+        r#"{"kept_until":5}"#
+    );
+    let stored = Stored {
+        object: Hex(vec![1, 2]),
+        kept_until: 9,
+    };
+    assert_eq!(
+        serde_json::to_string(&stored).unwrap(),
+        r#"{"object":"0102","kept_until":9}"#
+    );
+    let id = [0xab; 32];
+    let path = backups::path(&id);
+    assert_eq!(path, format!("/v1/backups/{}", "ab".repeat(32)));
+    assert_eq!(
+        backups::id(&path[backups::BACKUPS.len() + 1..]).unwrap(),
+        id
+    );
+    assert_eq!(backups::id("ab").unwrap_err().code, Code::Invalid);
+    assert_eq!(backups::id("zz").unwrap_err().code, Code::Invalid);
 }
 
 #[test]

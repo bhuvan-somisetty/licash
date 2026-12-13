@@ -124,6 +124,7 @@ impl Hubs {
             let services = Services {
                 tweaks: None,
                 inbox: None,
+                backups: None,
                 relays: relays.clone(),
                 contracts: None,
                 urls: Default::default(),

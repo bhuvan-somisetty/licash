@@ -417,6 +417,12 @@ A payment kept may carry a note its payer sealed for its payee: always
 of it; the hub names the `note` feature in `/v1/info` and refuses a note
 of any other size. Payers ask a hub not naming it to keep none.
 
+The hub also keeps backups for wallets, on by default: sealed objects of exactly 32 KiB each, which wallets write and read at `/v1/backups/{id}` (the id is 32 bytes in lowercase hex, which the wallet makes up). `POST /v1/backups/{id}` takes a JSON `{"payment": {"spend": <Release>}, "object": <hex>}` and answers `{"kept_until": <unix seconds>}`; `GET /v1/backups/{id}` answers `{"object": <hex>, "kept_until": <unix seconds>}` to anyone who asks, with no authentication, since only the wallet that sealed an object can open it. A write is a POST, not a PUT, because wallets' transports only get and post JSON. It is paid by ecash: the spend, released by the hub as it releases any spend, pays the hub `--backup-price` (2 sat by default) in its public fee beyond what the spend itself owes, the rule of a contract setup's payment, and keeps the object for `--backup-days` (90 by default, at least 1) from its write. A write of the same object under a fresh spend renews it. `payment` is tagged (`spend`) so that a provider of backups apart from hubs can take another way to pay without changing ids, objects or reads. `/v1/info` tells the terms as `backups` (`price_msat`, `kept_for_secs`), not part of the hub's identity, and only while it keeps backups: `--no-backups` (`LICASH_HUB_NO_BACKUPS`) turns it off, and the paths are then not served.
+
+The refusals are problems like the others: 400 `invalid` for an object of another size, 402 `unpaid` for a spend paying less than the price (nothing is released), 409 `taken` for an id that holds another object or a spend that paid for another object (nothing is released), 507 `full` for a new id when the hub keeps `--backup-max-gb` (10 by default, 32 KiB each) already, and 404 `unknown_object` for a read of an id that holds nothing now. The same spend and object written again, as when the answer was lost, is answered the same with the object's current `kept_until`. The release of the spend is idempotent, so a wallet may release it itself first.
+
+The hub keeps the objects in `<data>/backups.sqlite`, apart from `hub.sqlite`: it holds bulk data and losing it loses only the backups, which wallets then write again. It has two tables that are not joined: the objects (id, body, expiry) and the spends that paid, so that none pays twice. Nothing records which spend paid for which object, so the store links no payment to an object. The hub still sees when and from where each request arrives. The spends recorded are kept for good, 32 bytes each, because a forgotten one could be replayed to pay again. Expired objects are forgotten at the next write. For the disk: 32 KiB per object means 90 days of 1,000 writes a day take about 3 GB, and `--backup-max-gb` bounds the objects whatever is written.
+
 The hub takes no deposits on Bitcoin and runs no Lightning gateway: it
 converts nothing. Coins become notes, and notes pay and receive over
 Lightning, through swap providers ([swaps](swaps.md)), which ask the hub
@@ -1045,8 +1051,8 @@ SAT more than its fee each, unsurcharged: what keeping and checking hers
 costs. The check costs the hub hours and tens of gigabytes before any
 contract is opened, so it is paid for first: she posts a spend of her notes
 to `POST /v1/contracts/setups/{digest}/paid` (a `Release`, as `/v1/release`
-takes), paying SAT to the hub's own address beside the fee of the spend
-itself. The hub refuses one that pays less (402) before releasing it,
+takes), paying SAT in its public fee beyond what the spend itself owes.
+The hub refuses one that pays less (402) before releasing it,
 releases it, and records the spend, before it answers, as the payment for
 that setup. A spend pays one setup (409 for another), and the same one
 again is told the setup is paid, nothing more taken. Only then does it take

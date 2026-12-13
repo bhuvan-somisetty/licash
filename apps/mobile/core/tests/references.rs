@@ -67,6 +67,7 @@ impl Hubbed {
             inbox: keeps.then(|| {
                 Arc::new(licash_hub_service::inbox::Inbox::open(&db, Default::default()).unwrap())
             }),
+            backups: None,
             relays: Vec::new(),
             contracts: None,
             urls: Default::default(),

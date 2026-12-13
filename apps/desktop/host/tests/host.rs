@@ -93,6 +93,7 @@ impl Net {
         let services = Services {
             tweaks: Some(net.tweaks.clone()),
             inbox: None,
+            backups: None,
             relays: Vec::new(),
             contracts: None,
             urls: Default::default(),

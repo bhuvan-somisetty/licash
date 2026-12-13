@@ -135,6 +135,7 @@ impl Net {
                 let path = net.dir.path().join("hub.sqlite");
                 Arc::new(licash_hub_service::inbox::Inbox::open(&path, Default::default()).unwrap())
             }),
+            backups: None,
             relays,
             contracts: None,
             urls: Default::default(),

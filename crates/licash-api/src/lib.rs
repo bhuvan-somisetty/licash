@@ -35,6 +35,7 @@
 //!
 //! Swap providers serve the API of [`swaps`].
 
+pub mod backups;
 pub mod bridge;
 pub mod host;
 pub mod inbox;
@@ -565,6 +566,11 @@ pub struct Info {
     /// with [`Info::outputs_allowed`]. Not part of its [`Info::identity`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_outputs: Option<u32>,
+    /// What the hub asks to keep a wallet's backup objects
+    /// ([`backups::Terms`]). None from a hub keeping none, and from hubs
+    /// older than its telling. Not part of its [`Info::identity`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backups: Option<backups::Terms>,
 }
 
 impl Info {
@@ -595,6 +601,7 @@ impl Info {
             features: Vec::new(),
             keeping: None,
             max_outputs: None,
+            backups: None,
         }
     }
 
@@ -994,6 +1001,15 @@ pub enum Code {
     /// A swap provider takes no such swap: outside its limits, its hubs or
     /// what it holds.
     Declined,
+    /// A spend pays less than the request costs ([`backups::Terms`]): 402.
+    Unpaid,
+    /// An object's id or its payment is used for another object
+    /// ([`backups`]).
+    Taken,
+    /// The hub keeps all the objects it will ([`backups`]): 507.
+    Full,
+    /// No object is kept under the id, or none now: 404.
+    UnknownObject,
     /// A code of a later version of the protocol: a refusal, read by its
     /// message alone.
     #[serde(other)]
@@ -1005,8 +1021,14 @@ impl Code {
     pub fn status(self) -> u16 {
         match self {
             Self::Invalid => 400,
-            Self::UnknownKeyset | Self::UnknownOffer | Self::NotIssued | Self::UnknownLock => 404,
+            Self::UnknownKeyset
+            | Self::UnknownOffer
+            | Self::NotIssued
+            | Self::UnknownLock
+            | Self::UnknownObject => 404,
+            Self::Unpaid => 402,
             Self::Unavailable => 503,
+            Self::Full => 507,
             _ => 409,
         }
     }

@@ -13,11 +13,13 @@ use anyhow::Context;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use licash::amount::Msat;
 use licash::spend::ChainProfile;
+use licash_api::backups;
 use licash_chain_client::Source;
 use licash_contracts::hub::Openings;
 use licash_hub::{generation::Serving, Hub, Ledger, Policy, SpendFee, Timing};
 use licash_hub_service::{
     announce::announce,
+    backups::Backups,
     dashboard,
     inbox::Inbox,
     notify::{self, Notifier},
@@ -803,6 +805,8 @@ const OUTPUT_FEE_MSAT: u64 = 100;
 const KEEP_MIN_FEE: Msat = Msat::sats(2);
 /// The days a payment is kept in the inbox by default: four years.
 const KEEP_DAYS: u32 = (licash_api::inbox::DEFAULT_KEPT_FOR / (24 * 60 * 60)) as u32;
+/// The days a backup object is kept by default: 90.
+const BACKUP_DAYS: u32 = (backups::DEFAULT_KEPT_FOR / (24 * 60 * 60)) as u32;
 
 /// An amount given in satoshis, with up to three decimals for the
 /// millisatoshis below one: `0.1` is 100 msat.
@@ -858,6 +862,35 @@ struct PolicyArgs {
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     keep_days: u32,
+    /// What a write of a backup object pays the hub beyond the fee of the
+    /// spend itself, in satoshis, of up to three decimals: wallets keep
+    /// their sealed backups at the hub for --backup-days each, paid by
+    /// ecash, and the hub learns neither whose nor what.
+    #[arg(long, env = "LICASH_HUB_BACKUP_PRICE", default_value_t = Sat(backups::DEFAULT_PRICE))]
+    backup_price: Sat,
+    /// How long the hub keeps a backup object, in days, from its write or
+    /// renewal.
+    #[arg(
+        long,
+        env = "LICASH_HUB_BACKUP_DAYS",
+        default_value_t = BACKUP_DAYS,
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
+    backup_days: u32,
+    /// The most gigabytes of backup objects the hub keeps at once: it
+    /// refuses a new one past it. Each is 32 KiB.
+    #[arg(
+        long,
+        env = "LICASH_HUB_BACKUP_MAX_GB",
+        default_value_t = 10,
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
+    backup_max_gb: u32,
+    /// Keep no backup objects: the hub answers none, and tells none in
+    /// its info.
+    #[arg(long, env = "LICASH_HUB_NO_BACKUPS",
+          value_parser = clap::builder::BoolishValueParser::new())]
+    no_backups: bool,
     /// A lock's expiry, depth and reaction fit within this many blocks of
     /// the scanned tip: how long a lock lives at most. Swap providers read
     /// it as the hub's response window too: with --contracts, the hub
@@ -888,6 +921,17 @@ struct PolicyArgs {
 }
 
 impl PolicyArgs {
+    /// What it asks to keep a backup object and the most it keeps, none
+    /// if it keeps none.
+    fn backups(&self) -> Option<(backups::Terms, u64)> {
+        let terms = backups::Terms {
+            price: self.backup_price.0,
+            kept_for: i64::from(self.backup_days) * 24 * 60 * 60,
+        };
+        let most = u64::from(self.backup_max_gb) * (1 << 30) / backups::OBJECT as u64;
+        (!self.no_backups).then_some((terms, most))
+    }
+
     fn policy(&self) -> Policy {
         let fee = |base: Sat| SpendFee { base: base.0 };
         Policy {
@@ -1200,6 +1244,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 min_fee: policy.keep_min_fee.0,
                 kept_for: i64::from(policy.keep_days) * 24 * 60 * 60,
             };
+            let backing = policy.backups();
             let policy = policy.policy();
             let lock_window = policy.timing.window;
             let (indexing, tweaks_from) = (chain.tweaks, chain.tweaks_from);
@@ -1295,6 +1340,14 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             };
             let inbox = Inbox::open(&db, keeping).context("open the inbox")?;
             let inbox = Some(Arc::new(inbox));
+            let backups = match backing {
+                Some((terms, most)) => {
+                    let path = cli.data.join("backups.sqlite");
+                    let kept = Backups::open(&path, terms, most).context("open the backups")?;
+                    Some(Arc::new(kept))
+                }
+                None => None,
+            };
             let runtime = tokio::runtime::Runtime::new()?;
             let _entered = runtime.enter();
             let contracts = match (contracting, &chain) {
@@ -1451,6 +1504,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let services = Services {
                 tweaks: tweaks.clone(),
                 inbox,
+                backups,
                 relays,
                 contracts,
                 urls: urls.clone(),
@@ -2153,6 +2207,40 @@ mod tests {
         for zero in ["0", "-1"] {
             let refused = Cli::try_parse_from(["licash-hub", "run", "--keep-days", zero]);
             assert!(refused.is_err(), "{zero}");
+        }
+    }
+
+    /// Backups are kept by default, at 2 sat each for 90 days, 10 GB at
+    /// most; the operator chooses each, or none.
+    #[test]
+    fn backups_are_kept_for_two_sat_ninety_days_unless_chosen() {
+        let backups = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["licash-hub", "run"], args].concat()).unwrap();
+            match cli.command {
+                Command::Run { policy, .. } => policy.backups(),
+                _ => unreachable!(),
+            }
+        };
+        let (terms, most) = backups(&[]).unwrap();
+        assert_eq!(terms.price, licash::amount::Msat::sats(2));
+        assert_eq!(terms.kept_for, 90 * 24 * 60 * 60);
+        assert_eq!(most, 10 * 32 * 1024);
+        let (terms, most) = backups(&[
+            "--backup-price",
+            "0.5",
+            "--backup-days",
+            "7",
+            "--backup-max-gb",
+            "1",
+        ])
+        .unwrap();
+        assert_eq!(terms.price, licash::amount::Msat::from_msat(500));
+        assert_eq!(terms.kept_for, 7 * 24 * 60 * 60);
+        assert_eq!(most, 32 * 1024);
+        assert!(backups(&["--no-backups"]).is_none());
+        for zero in [["--backup-days", "0"], ["--backup-max-gb", "0"]] {
+            let refused = Cli::try_parse_from(["licash-hub", "run", zero[0], zero[1]]);
+            assert!(refused.is_err(), "{zero:?}");
         }
     }
 
