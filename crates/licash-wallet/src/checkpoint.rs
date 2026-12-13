@@ -44,6 +44,19 @@
 //! A hub asking more than [`MOST_PRICE`] an object, or a wallet holding less
 //! than [`BALANCE_PER_PRICE`] prices there, is passed over.
 //!
+//! [`Wallet::restore_from_hubs`] restores a wallet made of the seed alone:
+//! from the hubs it is given it reads, for each that keeps backups, the
+//! newest day (back as far as the hub keeps objects) holding a write of
+//! the seed's, its newest whole slot, and takes the newest of all hubs'
+//! that opens and decodes (an object that does not open counts as absent).
+//! It adds the hubs the checkpoint names (each at the first URL that proves
+//! the identity it carries), keeps its notes and raises the counters (never
+//! lowering what the wallet holds, so that it may be run again once a hub
+//! unreachable answers), then checks the notes against their hubs until
+//! they ask no more, and looks through the inboxes from the cursors it
+//! carries. It records the slots it found taken today, so that the next
+//! write goes past them and is made another day, not paid for an id taken.
+//!
 //! Its own component of the wallet's file, which a wallet that never wrote
 //! one has not made: the writes, the audits and the last reason a hub was
 //! passed over or refused.
@@ -65,6 +78,10 @@ use crate::{
     bridges::stored, code::HubId, codes, exports, in_lane, invalid, receive_owners, Error, Lane,
     Transport, Wallet,
 };
+
+mod restore;
+
+pub use restore::Restored;
 
 /// The most objects one checkpoint is kept in.
 pub const MOST_PARTS: usize = 16;

@@ -9,7 +9,7 @@ use std::{collections::HashSet, sync::Arc};
 use licash::{crypto::tagged_hash, spend::ChainProfile};
 use licash_api::backups::{Terms, OBJECT};
 use licash_wallet::{
-    open_backup, AuditOutcome, BackupOutcome, BackupRound, HubId, Msat, State, Wallet,
+    open_backup, AuditOutcome, BackupOutcome, BackupRound, HubId, Msat, Restored, State, Wallet,
 };
 use net::{Link, Lost, Net, HUB};
 
@@ -200,13 +200,29 @@ async fn nothing_is_written_twice_and_a_change_goes_under_new_ids() {
     assert!(ids.contains(&object_id(&wallet, D + 2, 0, 0)));
 }
 
+/// The second of `day` the wallet's turn at `hub` comes, as the id key
+/// and the hub's identity make it.
+fn turn(wallet: &Wallet<Link>, day: u64) -> u64 {
+    let parts: [&[u8]; 2] = [&SEED, b"regtest"];
+    let id_key = tagged_hash("licash/checkpoint/id", &parts);
+    let hub = HubId::of(&wallet.hubs().unwrap()[0].1.address);
+    let hash = tagged_hash(
+        "licash/checkpoint/time",
+        &[&id_key, &hub.0, &(day as u32).to_be_bytes()],
+    );
+    u64::from(u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]])) % DAY
+}
+
 /// A hub's turn comes at its own time of the day, not before.
 #[tokio::test]
 async fn a_hub_is_written_at_its_own_time_of_the_day() {
     let (_net, _dir, wallet) = one_hub(2, 3).await;
-    let round = wallet.backup_round(D * DAY).await.unwrap();
-    assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue);
-    let round = wallet.backup_round(late(D)).await.unwrap();
+    let turn = turn(&wallet, D);
+    if turn > 0 {
+        let round = wallet.backup_round(D * DAY + turn - 1).await.unwrap();
+        assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue);
+    }
+    let round = wallet.backup_round(D * DAY + turn).await.unwrap();
     assert!(matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }));
 }
 
@@ -435,4 +451,265 @@ async fn a_checkpoint_of_many_notes_is_written_in_several_objects() {
     assert_eq!(wallet.backup_status().unwrap()[0].parts, 2);
     let round = wallet.backup_round(late(D + 1)).await.unwrap();
     assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue);
+}
+
+const HUB2: &str = "http://hub2.test";
+
+fn urls() -> Vec<String> {
+    vec![HUB.into(), HUB2.into()]
+}
+
+async fn two_hubs() -> (Arc<Net>, tempfile::TempDir, Wallet<Link>) {
+    let net = Net::new();
+    for hub in [HUB, HUB2] {
+        net.start(hub, FEE);
+        net.keep_backups(hub, terms(2), (D * DAY) as i64);
+    }
+    let (dir, wallet) = wallet_with(&net, &[HUB, HUB2], 3).await;
+    (net, dir, wallet)
+}
+
+fn held(wallet: &Wallet<Link>) -> Vec<(String, Msat, bool)> {
+    let mut held: Vec<_> = wallet
+        .notes()
+        .unwrap()
+        .into_iter()
+        .map(|n| (n.hub, n.amount, n.known_to_hub))
+        .collect();
+    held.sort();
+    held
+}
+
+fn balances(wallet: &Wallet<Link>) -> Vec<(String, Msat, Msat)> {
+    (wallet.balance().unwrap().into_iter())
+        .map(|b| (b.hub, b.available, b.pending))
+        .collect()
+}
+
+fn hub_urls(wallet: &Wallet<Link>) -> Vec<String> {
+    wallet.hubs().unwrap().into_iter().map(|h| h.0).collect()
+}
+
+async fn from_seed(net: &Arc<Net>) -> (tempfile::TempDir, Wallet<Link>) {
+    wallet_with(net, &[], 0).await
+}
+
+fn id_at(wallet: &Wallet<Link>, url: &str, day: u64, slot: u8) -> [u8; 32] {
+    let parts: [&[u8]; 2] = [&SEED, b"regtest"];
+    let id_key = tagged_hash("licash/checkpoint/id", &parts);
+    let info = &wallet
+        .hubs()
+        .unwrap()
+        .into_iter()
+        .find(|h| h.0 == url)
+        .unwrap()
+        .1;
+    let hub = HubId::of(&info.address);
+    tagged_hash(
+        "licash/checkpoint/object",
+        &[&id_key, &hub.0, &(day as u32).to_be_bytes(), &[slot], &[0]],
+    )
+}
+
+/// A wallet of the same seed, with nothing else, restores the notes, the
+/// hubs as they were trusted, and the extra codes of the wallet that wrote
+/// its checkpoint at two hubs.
+#[tokio::test]
+async fn a_wallet_of_the_seed_restores_what_a_checkpoint_holds() {
+    let (net, _dir, a) = two_hubs().await;
+    a.add_code("shop").await.unwrap();
+    a.backup_round(late(D)).await.unwrap();
+    let (_dir_b, b) = from_seed(&net).await;
+    assert!(b.hubs().unwrap().is_empty());
+
+    let restored = b.restore_from_hubs(&urls(), late(D)).await.unwrap();
+    assert_eq!(restored.made_at, Some(late(D)));
+    assert_eq!((restored.hubs, restored.notes), (2, 6));
+    assert!(restored.unreachable.is_empty(), "{restored:?}");
+    assert!(restored.problems.is_empty(), "{restored:?}");
+    assert_eq!(held(&b), held(&a));
+    assert_eq!(balances(&b), balances(&a));
+    assert_eq!(hub_urls(&b), [HUB, HUB2]);
+    let available = a
+        .balance()
+        .unwrap()
+        .iter()
+        .map(|b| b.available)
+        .sum::<Msat>();
+    assert_eq!(restored.balance, available);
+    let labels: Vec<_> = b.codes().unwrap().into_iter().map(|c| c.label).collect();
+    assert_eq!(labels, ["shop"]);
+
+    let again = b.restore_from_hubs(&urls(), late(D)).await.unwrap();
+    assert_eq!((again.hubs, again.notes), (2, 0), "merged, nothing twice");
+    assert_eq!(held(&b), held(&a));
+}
+
+/// A note spent after the checkpoint is dropped by the restore, and the
+/// change of that spend recovered: the restored wallet is what the wallet
+/// is now.
+#[tokio::test]
+async fn a_note_spent_since_the_checkpoint_is_dropped_and_its_change_recovered() {
+    let (net, dir, a) = one_hub(2, 3).await;
+    a.backup_round(late(D)).await.unwrap();
+    let bob = Wallet::create(
+        &dir.path().join("bob.sqlite"),
+        &[2; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Link(net.clone()),
+    )
+    .unwrap();
+    a.send(HUB, &bob.address(), Msat::sats(1000)).await.unwrap();
+    let (_dir_b, b) = from_seed(&net).await;
+
+    let restored = b.restore_from_hubs(&[HUB.into()], late(D)).await.unwrap();
+    assert!(restored.problems.is_empty(), "{restored:?}");
+    assert_eq!(held(&b), held(&a));
+    assert_eq!(balances(&b), balances(&a));
+    assert_eq!(restored.balance, a.balance().unwrap()[0].available);
+    let again = b.restore_from_hubs(&[HUB.into()], late(D)).await.unwrap();
+    assert_eq!(held(&b), held(&a));
+    assert_eq!(again.notes, 0);
+}
+
+/// Of several days' writes, the newest is the one restored.
+#[tokio::test]
+async fn the_newest_of_several_days_is_restored() {
+    let (net, _dir, a) = one_hub(2, 3).await;
+    a.backup_round(late(D)).await.unwrap();
+    a.receive(&net.pay(HUB, &a.address(), 4000)).unwrap();
+    at(&net, HUB, late(D + 1));
+    a.backup_round(late(D + 1)).await.unwrap();
+    let newest = held(&a);
+    a.receive(&net.pay(HUB, &a.address(), 4001)).unwrap();
+    at(&net, HUB, late(D + 2));
+    let (_dir_b, b) = from_seed(&net).await;
+    let restored = b
+        .restore_from_hubs(&[HUB.into()], late(D + 2))
+        .await
+        .unwrap();
+    assert_eq!(restored.made_at, Some(late(D + 1)));
+    assert_eq!(restored.from.as_deref(), Some(HUB));
+    assert_eq!(held(&b), newest);
+}
+
+/// An object altered at the hub with the newest copy is not believed: the
+/// other hub's copy is taken, or an older day's at that hub alone.
+#[tokio::test]
+async fn an_altered_object_falls_back_to_another_copy_or_an_older_day() {
+    let (net, _dir, a) = two_hubs().await;
+    a.backup_round(late(D)).await.unwrap();
+    a.receive(&net.pay(HUB, &a.address(), 4000)).unwrap();
+    for hub in [HUB, HUB2] {
+        at(&net, hub, late(D + 1));
+    }
+    let round = a.backup_round(late(D + 1)).await.unwrap();
+    assert!(matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }));
+    assert!(matches!(outcome(&round, HUB2), BackupOutcome::Wrote { .. }));
+    let newest = held(&a);
+    let id = id_at(&a, HUB, D + 1, 0);
+    net.backups(HUB)
+        .lock()
+        .unwrap()
+        .objects
+        .get_mut(&id)
+        .unwrap()
+        .body[100] ^= 1;
+
+    let (_dir_b, b) = from_seed(&net).await;
+    let restored = b.restore_from_hubs(&urls(), late(D + 1)).await.unwrap();
+    assert_eq!(restored.made_at, Some(late(D + 1)));
+    assert_eq!(restored.from.as_deref(), Some(HUB2));
+    assert_eq!(held(&b), newest);
+
+    let (_dir_c, c) = from_seed(&net).await;
+    let restored = c
+        .restore_from_hubs(&[HUB.into()], late(D + 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        restored.made_at,
+        Some(late(D)),
+        "the day before, at that hub"
+    );
+}
+
+/// A hub of the checkpoint that does not answer is reported and its notes
+/// left; a restore again, once it answers, takes them, none twice.
+#[tokio::test]
+async fn an_unreachable_hub_is_reported_and_a_later_restore_takes_its_notes() {
+    let (net, _dir, a) = two_hubs().await;
+    a.backup_round(late(D)).await.unwrap();
+    net.stop(HUB2);
+    let (_dir_b, b) = from_seed(&net).await;
+
+    let restored = b.restore_from_hubs(&urls(), late(D)).await.unwrap();
+    assert_eq!(restored.made_at, Some(late(D)));
+    assert_eq!((restored.hubs, restored.notes), (1, 3));
+    assert_eq!(restored.unreachable, [HUB2]);
+    assert_eq!(hub_urls(&b), [HUB]);
+    let at_hub: Vec<_> = held(&a).into_iter().filter(|n| n.0 == HUB).collect();
+    assert_eq!(held(&b), at_hub);
+
+    net.restart(HUB2);
+    let restored = b.restore_from_hubs(&urls(), late(D)).await.unwrap();
+    assert!(restored.unreachable.is_empty(), "{restored:?}");
+    assert_eq!((restored.hubs, restored.notes), (2, 3));
+    assert_eq!(held(&b), held(&a));
+    assert_eq!(hub_urls(&b), [HUB, HUB2]);
+    let restored = b.restore_from_hubs(&urls(), late(D)).await.unwrap();
+    assert_eq!(restored.notes, 0);
+    assert_eq!(held(&b), held(&a));
+}
+
+/// No hub keeps a checkpoint of the seed: nothing is imported, and a hub is
+/// asked a bounded number of times.
+#[tokio::test]
+async fn no_checkpoint_anywhere_imports_nothing() {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    net.keep_backups(HUB, terms(2), (D * DAY) as i64);
+    net.start(HUB2, FEE);
+    let (_dir, b) = from_seed(&net).await;
+    let restored = b.restore_from_hubs(&urls(), late(D)).await.unwrap();
+    assert_eq!(restored, Restored::default());
+    assert!(b.hubs().unwrap().is_empty() && b.notes().unwrap().is_empty());
+    let asked = net.asked.lock().unwrap();
+    let reads = asked
+        .iter()
+        .filter(|(u, _)| u.contains("/v1/backups/"))
+        .count();
+    assert!(reads > 0 && reads <= 100, "{reads}");
+}
+
+/// A restored wallet writes its next checkpoint to a free id: no 409, no
+/// payment wasted, whether it restored the day the checkpoint was written
+/// (when it writes the day after) or later.
+#[tokio::test]
+async fn a_restored_wallets_next_write_meets_no_taken_id() {
+    let (net, _dir, a) = one_hub(2, 3).await;
+    a.backup_round(late(D)).await.unwrap();
+    let (_dir_b, b) = from_seed(&net).await;
+    b.restore_from_hubs(&[HUB.into()], late(D)).await.unwrap();
+    let round = b.backup_round(late(D)).await.unwrap();
+    assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue);
+    assert!(round.warnings.is_empty(), "{round:?}");
+    at(&net, HUB, late(D + 1));
+    let round = b.backup_round(late(D + 1)).await.unwrap();
+    assert!(matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }));
+    assert!(round.warnings.is_empty(), "{round:?}");
+    assert_eq!(payments(&b), 1);
+    assert_eq!(kept(&net, HUB).len(), 2);
+
+    let (_dir_c, c) = from_seed(&net).await;
+    c.restore_from_hubs(&[HUB.into()], late(D + 1))
+        .await
+        .unwrap();
+    let round = c.backup_round(late(D + 1)).await.unwrap();
+    assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue, "{round:?}");
+    assert!(round.warnings.is_empty(), "{round:?}");
+    at(&net, HUB, late(D + 2));
+    let round = c.backup_round(late(D + 2)).await.unwrap();
+    assert!(matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }));
+    assert!(round.warnings.is_empty(), "{round:?}");
 }

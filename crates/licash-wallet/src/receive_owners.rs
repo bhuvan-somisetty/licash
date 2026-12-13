@@ -97,6 +97,38 @@ fn owner_in(c: &Connection, table: &str, key: &str, id: &[u8]) -> Result<Option<
     .optional()?)
 }
 
+/// Make the tables of one-time owners in `tx`, if none.
+pub(crate) fn ensure(tx: &Transaction<'_>) -> Result<(), Error> {
+    licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA)
+        .map_err(|e| Error::Setup(e.to_string()))
+}
+
+/// Make the next one-time owner's number at least `next`, as a request
+/// never answered by a provider would: a wallet restored from a checkpoint
+/// takes no number the wallet it restores used.
+pub(crate) fn raise_next(tx: &Transaction<'_>, next: u32) -> Result<(), Error> {
+    if next == 0 {
+        return Ok(());
+    }
+    ensure(tx)?;
+    let current: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(owner) + 1, 0) FROM request_owners",
+        [],
+        |r| r.get(0),
+    )?;
+    if i64::from(next) > current {
+        tx.execute(
+            "INSERT INTO request_owners (request, owner, created_at) VALUES (?1, ?2, ?3)",
+            params![
+                tagged_hash("licash/checkpoint/owners", &[&next.to_be_bytes()]),
+                next - 1,
+                crate::now()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 /// Record the lock `id` claimed under `owner`, if one-time.
 pub(crate) fn record_lock(
     tx: &Transaction<'_>,
@@ -172,5 +204,35 @@ impl<T: Transport> Wallet<T> {
         let keys = OwnerKeys::from_seed(&seed)?;
         kept.insert(number, keys.clone());
         Ok(Cow::Owned(keys))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use licash::spend::ChainProfile;
+
+    use super::*;
+    use crate::Response;
+
+    struct Offline;
+
+    impl Transport for Offline {
+        async fn request(&self, _: &str, _: Option<Vec<u8>>) -> Result<Response, String> {
+            Err("offline".into())
+        }
+    }
+
+    #[test]
+    fn the_next_owner_is_raised_never_lowered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("w.sqlite");
+        let wallet =
+            Wallet::create(&path, &[1; 32], ChainProfile::Core30DefaultRegtest, Offline).unwrap();
+        let next = |wallet: &Wallet<Offline>| wallet.store.read(next_owner).unwrap();
+        assert_eq!(next(&wallet), 0);
+        for (raise, expected) in [(0, 0), (5, 5), (3, 5), (5, 5), (9, 9)] {
+            wallet.store.write(|tx| raise_next(tx, raise)).unwrap();
+            assert_eq!(next(&wallet), expected);
+        }
     }
 }

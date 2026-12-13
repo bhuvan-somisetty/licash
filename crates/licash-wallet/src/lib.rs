@@ -110,6 +110,7 @@ pub use bridges::{
 };
 pub use checkpoint::{
     open_backup, AuditOutcome, BackupOutcome, BackupRound, BackupView, HubAudit, HubBackup,
+    Restored,
 };
 pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
 pub use code::{

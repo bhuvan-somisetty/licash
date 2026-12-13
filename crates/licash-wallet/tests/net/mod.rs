@@ -317,6 +317,14 @@ impl Net {
         site.hub = Some(Arc::new(hub));
     }
 
+    /// Stop the hub at `url`, its files kept: requests to it fail until
+    /// [`Net::restart`] starts it again.
+    #[allow(dead_code)]
+    pub fn stop(&self, url: &str) {
+        let mut sites = self.sites.lock().unwrap();
+        drop(sites.get_mut(url).unwrap().hub.take());
+    }
+
     /// Restart the hub at `url` with a second keyset of its seed beside
     /// its first, which it then proves its own with it: as a hub showing
     /// those who ask it later another list than it showed before.

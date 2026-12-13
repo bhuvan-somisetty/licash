@@ -101,6 +101,26 @@ pub(crate) fn listed(c: &Connection) -> Result<Vec<(u32, String)>, Error> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Add to `tx` the extra codes `codes` (number and label) it has not: none
+/// is changed. Refused if the file keeps codes as a later version does.
+pub(crate) fn restore(tx: &Transaction<'_>, codes: &[(u32, String)]) -> Result<(), Error> {
+    if codes.is_empty() {
+        return Ok(());
+    }
+    if !writable(tx)? {
+        return Err(Error::Invalid(
+            "extra codes, the wallet's file keeping them as a later version does".into(),
+        ));
+    }
+    for (index, label) in codes {
+        tx.execute(
+            "INSERT INTO codes (idx, label, created_at) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            params![index, code_label(label)?, licash_store::now()],
+        )?;
+    }
+    Ok(())
+}
+
 impl<T: Transport> Wallet<T> {
     /// The wallet's extra codes, by number.
     pub fn codes(&self) -> Result<Vec<ExtraCode>, Error> {
