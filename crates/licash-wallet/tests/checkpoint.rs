@@ -226,6 +226,54 @@ async fn a_hub_is_written_at_its_own_time_of_the_day() {
     assert!(matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }));
 }
 
+/// A round and an audit asked for now do not wait for the hub's time of the
+/// day, record the time they are given, and keep the rules of the day: one
+/// write, one audit.
+#[tokio::test]
+async fn a_round_and_an_audit_asked_for_now_skip_the_time_of_the_day_only() {
+    let (net, _dir, wallet) = one_hub(2, 3).await;
+    let turn = turn(&wallet, D);
+    let now = D * DAY + turn.saturating_sub(1);
+    if turn > 0 {
+        let round = wallet.backup_round(now).await.unwrap();
+        assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue);
+    }
+    let round = wallet.backup_round_now(now).await.unwrap();
+    assert!(
+        matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }),
+        "{round:?}"
+    );
+    let round = wallet.backup_round_now(now).await.unwrap();
+    assert_eq!(outcome(&round, HUB), BackupOutcome::NotDue);
+    assert_eq!(net.backups(HUB).lock().unwrap().writes, 1);
+    assert_eq!(
+        wallet.backup_status().unwrap()[0].last_write,
+        Some(now as i64)
+    );
+
+    let audits = wallet.backup_audit_now(now).await.unwrap();
+    assert_eq!(audits[0].1, AuditOutcome::Passed);
+    assert_eq!(
+        wallet.backup_status().unwrap()[0]
+            .last_audit
+            .as_ref()
+            .unwrap()
+            .at,
+        now as i64
+    );
+    let audits = wallet.backup_audit_now(now).await.unwrap();
+    assert_eq!(audits[0].1, AuditOutcome::NotDue);
+
+    wallet.set_hub_backups(false).unwrap();
+    assert!(wallet
+        .backup_round_now(now + 1)
+        .await
+        .unwrap()
+        .hubs
+        .is_empty());
+    assert!(wallet.backup_audit_now(now + 1).await.unwrap().is_empty());
+}
+
 /// A hub asking too much, a wallet holding too little there, and a wallet
 /// that turned backups off write nothing, and say why.
 #[tokio::test]

@@ -40,6 +40,9 @@
 //! checkpoint changed ignores the payments that wrote it, which would
 //! change it for ever.
 //!
+//! [`Wallet::backup_round_now`] and [`Wallet::backup_audit_now`] do the same
+//! without waiting for a hub's time of the day.
+//!
 //! The writes are on unless [`Wallet::set_hub_backups`] turns them off.
 //! A hub asking more than [`MOST_PRICE`] an object, or a wallet holding less
 //! than [`BALANCE_PER_PRICE`] prices there, is passed over.
@@ -763,6 +766,15 @@ pub struct HubBackup {
     pub reason: Option<String>,
 }
 
+/// Whose time of the day a round or an audit waits for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// The hub's own, random from the id key.
+    Hub,
+    /// None: any time of the day will do.
+    Any,
+}
+
 /// A hub the wallet may write backups to.
 struct Candidate {
     id: HubId,
@@ -898,6 +910,17 @@ impl<T: Transport> Wallet<T> {
     /// at `now`, in unix seconds: see the module's rules. One hub failing
     /// does not stop the others.
     pub async fn backup_round(&self, now: u64) -> Result<BackupRound, Error> {
+        self.round(now, Turn::Hub).await
+    }
+
+    /// [`Wallet::backup_round`] without waiting for each hub's time of the
+    /// day, for a wallet's owner asking for one: a hub written to today
+    /// whose checkpoint did not change is left alone, as at any time.
+    pub async fn backup_round_now(&self, now: u64) -> Result<BackupRound, Error> {
+        self.round(now, Turn::Any).await
+    }
+
+    async fn round(&self, now: u64, turn: Turn) -> Result<BackupRound, Error> {
         let mut round = BackupRound::default();
         if !self.hub_backups()? {
             return Ok(round);
@@ -912,7 +935,7 @@ impl<T: Transport> Wallet<T> {
         for hub in shuffled(self.backup_hubs()?) {
             let outcome = in_lane(
                 Lane::Fresh,
-                self.backup_at(&keys, &hub, now, &mut round.warnings),
+                self.backup_at(&keys, &hub, (now, turn), &mut round.warnings),
             )
             .await;
             let outcome = match outcome {
@@ -936,7 +959,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         keys: &Keys,
         hub: &Candidate,
-        now: u64,
+        (now, turn): (u64, Turn),
         warnings: &mut Vec<String>,
     ) -> Result<BackupOutcome, Error> {
         let price = hub.terms.price;
@@ -964,7 +987,7 @@ impl<T: Transport> Wallet<T> {
         let group = match group {
             Some(group) => group,
             None => {
-                if !self.backup_due(keys, hub, now)? {
+                if !self.backup_due(keys, hub, now, turn)? {
                     return Ok(BackupOutcome::NotDue);
                 }
                 self.begin_group(keys, hub, now)?
@@ -1110,9 +1133,15 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    fn backup_due(&self, keys: &Keys, hub: &Candidate, now: u64) -> Result<bool, Error> {
+    fn backup_due(
+        &self,
+        keys: &Keys,
+        hub: &Candidate,
+        now: u64,
+        turn: Turn,
+    ) -> Result<bool, Error> {
         let day = day_of(now);
-        if now % DAY < keys.offset("licash/checkpoint/time", &hub.id, day) {
+        if turn == Turn::Hub && now % DAY < keys.offset("licash/checkpoint/time", &hub.id, day) {
             return Ok(false);
         }
         let written_today: bool = self.store.read(|c| {
@@ -1386,6 +1415,16 @@ impl<T: Transport> Wallet<T> {
     /// audited a day: at `now`. A missing or altered one fails the audit,
     /// which the next [`Wallet::backup_round`] answers by writing again.
     pub async fn backup_audit(&self, now: u64) -> Result<Vec<(String, AuditOutcome)>, Error> {
+        self.audit(now, Turn::Hub).await
+    }
+
+    /// [`Wallet::backup_audit`] without waiting for each hub's time of the
+    /// day: a hub audited today is left alone, as at any time.
+    pub async fn backup_audit_now(&self, now: u64) -> Result<Vec<(String, AuditOutcome)>, Error> {
+        self.audit(now, Turn::Any).await
+    }
+
+    async fn audit(&self, now: u64, turn: Turn) -> Result<Vec<(String, AuditOutcome)>, Error> {
         let mut audited = Vec::new();
         if !self.hub_backups()? {
             return Ok(audited);
@@ -1394,7 +1433,7 @@ impl<T: Transport> Wallet<T> {
             return Ok(audited);
         };
         for hub in shuffled(self.backup_hubs()?) {
-            let outcome = in_lane(Lane::Fresh, self.audit_at(&keys, &hub, now)).await?;
+            let outcome = in_lane(Lane::Fresh, self.audit_at(&keys, &hub, now, turn)).await?;
             audited.push((hub.url, outcome));
         }
         Ok(audited)
@@ -1405,9 +1444,10 @@ impl<T: Transport> Wallet<T> {
         keys: &Keys,
         hub: &Candidate,
         now: u64,
+        turn: Turn,
     ) -> Result<AuditOutcome, Error> {
         let day = day_of(now);
-        if now % DAY < keys.offset("licash/checkpoint/audit", &hub.id, day) {
+        if turn == Turn::Hub && now % DAY < keys.offset("licash/checkpoint/audit", &hub.id, day) {
             return Ok(AuditOutcome::NotDue);
         }
         let today =
