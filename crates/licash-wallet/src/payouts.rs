@@ -605,8 +605,8 @@ impl<T: Transport> Wallet<T> {
         if info.hub(&from_info.address).is_none() || info.address == from_info.address {
             return Ok(None);
         }
-        let (_, most, _) = claim_span(&script, &chain, rate)?;
-        Ok((most > 0 && chain.max >= chain.min).then_some(most))
+        let (least, most, _) = claim_span(&script, &chain, rate)?;
+        Ok((most >= least && chain.max >= chain.min).then_some(most))
     }
 
     /// The least the provider saying `info` of itself pays out to `to`
@@ -1897,8 +1897,8 @@ impl Terms<'_> {
         }
         let budget = claim_budget(self.script, self.amount, &chain, self.rate)?;
         let value = self.amount.saturating_add(budget);
-        if value < chain.min || value > chain.max {
-            let (least, most, _) = claim_span(self.script, &chain, self.rate)?;
+        let (least, most, _) = claim_span(self.script, &chain, self.rate)?;
+        if self.amount < least || value > chain.max {
             return Err(Error::OutsideRange {
                 provider: provider.into(),
                 least,
@@ -1978,9 +1978,11 @@ fn least_paid(script: &ScriptBuf, amount: u64, budget: u64) -> u64 {
 }
 
 /// What a provider of `chain` pays out to `script` as it says: the least
-/// (its smallest coin less its claim's fee, and no dust), the most (its
-/// largest coin less the same), and the fee the claim is budgeted at. A
-/// claim's size is the same whatever it pays.
+/// (its smallest coin less its claim's fee, and enough for the claim, made
+/// again, to pay twice its budget with no dust left: one paying less could
+/// never rise to its deadline), the most (its largest coin less the same),
+/// and the fee the claim is budgeted at. A claim's size is the same
+/// whatever it pays.
 fn claim_span(
     script: &ScriptBuf,
     chain: &swaps::Chain,
@@ -1989,7 +1991,10 @@ fn claim_span(
     let budget = claim_budget(script, chain.max, chain, rate)?;
     let most = chain.max.saturating_sub(budget);
     let dust = script.minimal_non_dust().to_sat();
-    let least = chain.min.saturating_sub(budget).max(dust);
+    let least = chain
+        .min
+        .saturating_sub(budget)
+        .max(budget.saturating_add(dust));
     Ok((least, most, budget))
 }
 
@@ -2359,5 +2364,29 @@ mod tests {
         assert_eq!(least_paid(&script, 15_000, 1_000), dust);
         assert_eq!(least_paid(&script, 100, 1_000), 100);
         assert_eq!(least_paid(&script, 100_000, 0), 100_000);
+    }
+
+    #[test]
+    fn a_payout_pays_enough_for_its_claim_to_pay_twice_its_budget() {
+        let script = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::all_zeros());
+        let dust = script.minimal_non_dust().to_sat();
+        let chain = |min, rate| swaps::Chain {
+            min,
+            max: 1_000_000,
+            rate,
+            fee: licash_api::Fee::default(),
+            miner: 0,
+            margin: 36,
+        };
+        let rate = FeeRate::from_sat_per_vb_u32(1);
+        let (least, _, budget) = claim_span(&script, &chain(500, 1_000), rate).unwrap();
+        assert_eq!(least, budget + dust);
+        // A provider's smallest coin above that.
+        let (least, _, budget) = claim_span(&script, &chain(100_000, 1_000), rate).unwrap();
+        assert_eq!(least, 100_000 - budget);
+        // A provider paying at a higher rate holds more for the claim.
+        let (high, _, more) = claim_span(&script, &chain(500, 10_000), rate).unwrap();
+        assert!(more > budget);
+        assert_eq!(high, more + dust);
     }
 }

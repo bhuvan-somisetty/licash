@@ -1462,7 +1462,7 @@ async fn payouts_never_claimed_are_bounded_at_once_and_by_their_hub() {
     assert!(eco.provider().info().unwrap().chain.is_some());
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 800, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let declined = eco.client.payout(&quote).await;
