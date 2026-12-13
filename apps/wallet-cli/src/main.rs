@@ -2418,6 +2418,12 @@ async fn pay(
     } else {
         format!("Paying {} at {}", say::sat(plan.amount), plan.hub)
     };
+    if let Some(memo) = &code.memo {
+        eprintln!("memo        {}", licash_api::text::terminal(memo));
+    }
+    if let Some(reference) = &code.reference {
+        eprintln!("reference   {}", licash_api::text::terminal(reference));
+    }
     let limit = max_fee.unwrap_or(SwapLimits::usual(plan.amount).fee);
     let what = format!("{what}; fee up to {}", say::fee_of(fees, plan.amount));
     crate::pay::go_ahead(&what, fees, limit, ask, json)?;
@@ -2441,6 +2447,11 @@ async fn pay(
         false => String::new(),
     };
     let mailbox = code.licash.as_ref().is_some_and(|c| c.mailbox.is_some());
+    let with_code = |mut paid: serde_json::Value| {
+        paid["memo"] = json!(code.memo);
+        paid["reference"] = json!(code.reference);
+        paid
+    };
     // Not kept at its hub: to the payee's mailbox at once, the payer waiting.
     let mailed = match mailbox && !kept {
         true => Some(
@@ -2453,10 +2464,10 @@ async fn pay(
     match (&mailed, kept) {
         (Some(Ok(relays)), _) => show(
             json,
-            json!({
+            with_code(json!({
                 "id": id, "hub": hub, "amount": say::json_sat(amount), "kept": false,
                 "relays": relays,
-            }),
+            })),
             format!(
                 "sent to mailbox  {}\nfee              {fee}{hub_line}",
                 say::sat(amount)
@@ -2465,7 +2476,9 @@ async fn pay(
         (None, true) => {
             show(
                 json,
-                json!({ "id": id, "hub": hub, "amount": say::json_sat(amount), "kept": true }),
+                with_code(
+                    json!({ "id": id, "hub": hub, "amount": say::json_sat(amount), "kept": true }),
+                ),
                 format!(
                     "kept at hub      {}\nfee              {fee}{hub_line}",
                     say::sat(amount)

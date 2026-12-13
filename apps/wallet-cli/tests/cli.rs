@@ -2591,6 +2591,103 @@ fn a_payment_to_a_code_tells_its_payee_a_note_and_who_paid() {
 }
 
 #[test]
+fn a_code_with_a_reference_and_a_memo_is_paid_with_the_reference_as_its_note() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let hub = Server::keeping(FEE, vec![relay]);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+
+    let made = json(
+        &bob,
+        &[
+            "receive",
+            "30",
+            "--ref",
+            "Order-7",
+            "--memo",
+            "Two  pizzas & tea",
+        ],
+    );
+    let code = made["code"].as_str().unwrap().to_owned();
+    let parsed: licash_wallet::PaymentCode = code.parse().unwrap();
+    assert_eq!(parsed.reference.as_deref(), Some("order-7"));
+    assert_eq!(parsed.memo.as_deref(), Some("Two pizzas & tea"));
+    assert_eq!(parsed.amount, Some(Msat::sats(30)));
+    assert!(
+        code.contains("&ref=order-7&memo=Two+pizzas+%26+tea"),
+        "{code}"
+    );
+
+    // Nothing paid when the payer's note says otherwise, or the payment
+    // would not be kept at the hub.
+    failed(
+        wallet(&alice, &["pay", &code, "--note", "other"], None),
+        1,
+        "sets the note to its reference",
+    );
+    failed(
+        wallet(&alice, &["pay", &code, "--no-keep"], None),
+        1,
+        "--no-keep",
+    );
+    assert_eq!(available(&alice), (100, 0));
+
+    let shown = wallet(&alice, &["pay", &code, "--note", " order-7 "], None);
+    assert!(shown.status.success(), "{shown:?}");
+    let stderr = String::from_utf8_lossy(&shown.stderr);
+    assert!(stderr.contains("memo        Two pizzas & tea"), "{stderr}");
+    assert!(stderr.contains("reference   order-7"), "{stderr}");
+    assert_eq!(available(&bob), (0, 0));
+
+    let got = json(&bob, &["notes", "collect"]);
+    assert_eq!(got["received"][0]["note"], "order-7");
+    assert_eq!(json(&alice, &["history"])[0]["note"], "order-7");
+
+    let again = json(&alice, &["pay", &code]);
+    assert_eq!(again["kept"], true);
+    assert_eq!(again["reference"], "order-7");
+    assert_eq!(again["memo"], "Two pizzas & tea");
+    let got = json(&bob, &["notes", "collect"]);
+    assert_eq!(got["received"][0]["note"], "order-7");
+    let listed = ok(wallet(&bob, &["history", "--kind", "received"], None));
+    assert!(listed.contains("\"order-7\""), "{listed}");
+}
+
+#[test]
+fn receive_refuses_a_reference_or_memo_where_a_code_has_no_use_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Server::with_relays(FEE, vec![]);
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let conflicts: [&[&str]; 5] = [
+        &["receive", "5", "--lightning", "--ref", "a"],
+        &["receive", "--onchain", "--ref", "a"],
+        &["receive", "--onchain", "--memo", "a"],
+        &["receive", "5", "--deposit", "--memo", "a"],
+        &["receive", "--address", "--ref", "a"],
+    ];
+    for args in conflicts {
+        let output = wallet(&bob, args, None);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
+    failed(
+        wallet(&bob, &["receive", "--ref", "no spaces"], None),
+        1,
+        "reference",
+    );
+    failed(
+        wallet(&bob, &["receive", "--memo", "a\u{202e}b"], None),
+        1,
+        "memo",
+    );
+    let plain = json(&bob, &["receive", "--memo", "hi"]);
+    assert!(plain["code"].as_str().unwrap().ends_with("?memo=hi"));
+}
+
+#[test]
 fn an_extra_code_is_paid_apart_from_the_wallets_own_and_paid_on_to_it() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (_relay, relay) = support::relay(&runtime);

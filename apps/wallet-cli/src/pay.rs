@@ -64,7 +64,8 @@ pub struct Args {
     #[arg(long)]
     details: bool,
     /// A few words for the payee, sealed for it alone: refused at a hub
-    /// that would not keep them with the payment. Payment codes only.
+    /// that would not keep them with the payment. Payment codes only; a
+    /// code with a reference sends it, and refuses any other note.
     #[arg(long)]
     pub note: Option<String>,
     /// Tell the payee this wallet's payment code, as `receive` writes it,
@@ -79,7 +80,8 @@ pub struct Args {
     /// Pay a payment code without what its hub asks to keep the payment
     /// for the payee (2 sat in all by default), for micropayments: one
     /// paying less is not kept, but mailed at once to the code's mailbox,
-    /// or written out to hand over. Payment codes only.
+    /// or written out to hand over. Payment codes only; refused for one
+    /// with a reference.
     #[arg(long)]
     no_keep: bool,
     /// Lightning: seconds to wait for the payment to end; `resume` follows
@@ -118,9 +120,15 @@ pub async fn run(
         Ok(())
     };
     match target {
-        Target::Code { .. } | Target::Visit { .. } => {
+        Target::Code { code, .. } | Target::Visit { code } => {
             if args.from.is_some() || args.via.is_some() {
                 bail!("--from and --via: a payment code is paid at a hub it names");
+            }
+            if code.reference.is_some() {
+                if args.no_keep {
+                    bail!("--no-keep: a payment code with a reference is kept at its hub for the payee");
+                }
+                code.note(note)?;
             }
             wallet.skip_keeping(args.no_keep);
             let how = Paying {

@@ -270,6 +270,11 @@ payment to a code at a hub naming the `note` feature in its info carries
 one, empty if nothing is said; a note is asked only of such a hub, its info
 fetched again first if it named none (so the first note after a hub's
 upgrade may stand out), and another refuses the payment, nothing paid.
+A code with a reference (`licash:<code>?ref=<reference>`, see `receive`)
+is paid with the reference as its note, so `pay` refuses a `--note` saying
+otherwise, and `--no-keep`, before paying anything. The code's memo, if it
+has one, is shown with its reference before paying, and in `--json` as
+`memo` and `reference`; it is not sent.
 `history` shows sends and collected receipts together, newest first, in
 local time. Scripts can use `--json history` for sends and `--json history --kind
 received` for receipts, both with Unix timestamps. `history --kind` lists
@@ -409,7 +414,14 @@ fail, the provider claims by the script, as before.
 
 `receive` prints `licash:<code>`, naming the wallet's mailbox and at most three
 of its hubs: by default those whose contracts have the most room to protect
-more than is held there, then those holding the least. `receive
+more than is held there, then those holding the least. `receive --ref REF`
+adds `ref=REF` to it (1 to 64 characters of a-z, 0-9, `-`, `.` and `_`, in
+lower case): a payer sends it as the note of its payment, which the payee
+reads in `history`. `receive --memo TEXT` adds `memo=TEXT` (at most 100
+characters, percent-encoded, a space as `+`): what the payer is shown before
+paying. The full form is `licash:<code>[?amount=<sat>][&ref=<reference>][&memo=<memo>]`.
+Neither is for `--onchain`, `--address` or `--deposit`, and `--ref` is not for
+`--lightning`. `receive
 --onchain` prints instead `bitcoin:<address>?sp=<address>`, the wallet's silent payment
 address and a fallback address any wallet pays. `onchain --chain <url> scan` finds what
 they pay with the tweaks of every hub trusted serving them, asked at once,

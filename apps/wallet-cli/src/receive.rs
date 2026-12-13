@@ -15,7 +15,7 @@ use licash_nostr::{
     Route,
 };
 use licash_transport::Http;
-use licash_wallet::{DepositState, Error, Msat, Wallet};
+use licash_wallet::{payment_memo, payment_reference, DepositState, Error, Msat, Wallet};
 use serde_json::json;
 
 use crate::{say, show, show_qr};
@@ -76,10 +76,17 @@ pub struct Args {
     /// which a QR code holds in fewer modules.
     #[arg(long)]
     qr: bool,
-    /// What an invoice says to its payer, up to 100 characters: the
-    /// provider and its Lightning node read it too.
-    #[arg(long, requires = "lightning")]
+    /// What an invoice or a code says to its payer, up to 100 characters:
+    /// for an invoice, the provider and its Lightning node read it too.
+    /// Not for the code on Bitcoin, an address or a deposit.
+    #[arg(long, conflicts_with_all = ["onchain", "address", "deposit"])]
     memo: Option<String>,
+    /// A reference for a code, 1 to 64 characters of a-z, 0-9, -, . and _,
+    /// in lower case: a payer sends it as the note of its payment, so that
+    /// the payee reads it with the payment. Only for a Licash code.
+    #[arg(long = "ref", value_name = "REF",
+          conflicts_with_all = ["onchain", "address", "lightning", "deposit"])]
+    reference: Option<String>,
     /// Taking a payment or a bearer note, trust the hub it names if it is
     /// not trusted yet.
     #[arg(long)]
@@ -101,6 +108,9 @@ pub async fn run(
             Err(_) => {
                 if args.lightning || args.deposit || args.onchain || args.address {
                     bail!("{what}: an AMOUNT in sat");
+                }
+                if args.memo.is_some() || args.reference.is_some() {
+                    bail!("--memo and --ref are for what is asked, not what is taken");
                 }
                 return take(wallet, &route, what, args.trust, json).await;
             }
@@ -153,6 +163,12 @@ pub async fn run(
         None => wallet.payment_code(&hubs)?,
     };
     code.amount = amount;
+    code.reference = args
+        .reference
+        .as_deref()
+        .map(payment_reference)
+        .transpose()?;
+    code.memo = args.memo.as_deref().map(payment_memo).transpose()?;
     let licash = code.licash.as_ref().expect("a Licash code");
     let mailbox = licash.mailbox.is_some();
     let text = if args.qr { code.qr() } else { code.to_string() };
