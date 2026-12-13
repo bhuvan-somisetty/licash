@@ -1,6 +1,8 @@
 //! One real mock opening shared by lifecycle fixtures. Its snapshots are
 //! built through the public protocol, never hand-edited into funded state.
-use std::{collections::VecDeque, sync::OnceLock};
+use std::collections::VecDeque;
+#[cfg(test)]
+use std::sync::OnceLock;
 
 use bitcoin::{
     absolute,
@@ -10,15 +12,19 @@ use bitcoin::{
     sighash::{Prevouts, SighashCache, TapSighashType},
     transaction, Amount, OutPoint, ScriptBuf, Transaction, TxIn, TxOut, Txid, Witness,
 };
+#[cfg(test)]
 use licash::spend::ChainProfile;
 use licash_contract::{
     opening::{self, Context, Holder, Hub, Input, Out, Quote, Start, Trust},
     wire::{Envelope, Instance, Kind, Wanted},
 };
-use licash_wallet::{Response, Transport, Wallet};
+#[cfg(test)]
+use licash_wallet::Wallet;
+use licash_wallet::{Response, Transport};
 
 /// A hub's data directory `dir`: its database made, holding no component
 /// yet, for the hub's tables to be made in: made once.
+#[cfg(test)]
 pub(crate) fn hub_data(dir: &std::path::Path) -> std::path::PathBuf {
     let file = crate::hub_db(dir);
     if !file.exists() {
@@ -29,6 +35,7 @@ pub(crate) fn hub_data(dir: &std::path::Path) -> std::path::PathBuf {
 
 /// A file of a wallet's kind in `dir`, holding no wallet and no contracts
 /// yet, for the holder's tables to be made in: made once.
+#[cfg(test)]
 pub(crate) fn wallet_file(dir: &std::path::Path) -> std::path::PathBuf {
     let file = dir.join("wallet.sqlite");
     if !file.exists() {
@@ -43,6 +50,7 @@ impl Transport for Offline {
         Err("no network in a protocol fixture".into())
     }
 }
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Opened {
     pub seed: [u8; 32],
     pub holder: Vec<u8>,
@@ -54,6 +62,7 @@ pub(crate) struct Opened {
 }
 /// An opening of the first graph Licash builds, whose `assert` carries π1
 /// alone ([`licash::recovery::PI1_ALONE_FROM`]).
+#[cfg(test)]
 pub(crate) fn opened() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::PI1_ALONE_FROM))
@@ -61,6 +70,7 @@ pub(crate) fn opened() -> &'static Opened {
 /// As [`opened`], of a graph whose statement counts the hub's
 /// disclosure only within the publication window after its response
 /// ([`licash::recovery::DISCLOSE_BY_FROM`]).
+#[cfg(test)]
 pub(crate) fn opened_disclose_by() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::DISCLOSE_BY_FROM))
@@ -80,23 +90,27 @@ fn sign(tx: &mut Transaction, prevouts: &[TxOut], inputs: &[usize], key: &Keypai
 }
 /// As [`opened_disclose_by`], of the slim graph, whose holder has no
 /// reserve ([`licash::recovery::SLIM_FROM`]).
+#[cfg(test)]
 pub(crate) fn opened_slim() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::SLIM_FROM))
 }
 /// As [`opened_slim`], of the first graph wide enough for spends of 64
 /// outputs a branch ([`licash::recovery::WIDE_FROM`]).
+#[cfg(test)]
 pub(crate) fn opened_wide() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::WIDE_FROM))
 }
 /// As [`opened_wide`], of the first graph that reads point locks
 /// ([`licash::recovery::POINT_LOCKS_FROM`]).
+#[cfg(test)]
 pub(crate) fn opened_points() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::POINT_LOCKS_FROM))
 }
-/// An opening of graph id `id`.
+/// An opening of graph id `id`, of a wallet of seed `[7; 32]`.
+#[cfg(test)]
 fn build(id: u32) -> Opened {
     let dir = tempfile::tempdir().unwrap();
     let wallet = Wallet::create(
@@ -106,7 +120,10 @@ fn build(id: u32) -> Opened {
         Offline,
     )
     .unwrap();
-    let seed = wallet.contract_secrets().seed;
+    build_for(id, wallet.contract_secrets().seed)
+}
+/// An opening of graph id `id` of the contract seed `seed`.
+pub(crate) fn build_for(id: u32, seed: [u8; 32]) -> Opened {
     let mut quote = Quote::from_base(&opening::testing::base(&[3; 32]));
     quote.cap = 131_071;
     quote.graph.id = id;

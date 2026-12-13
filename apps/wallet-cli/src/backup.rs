@@ -2,10 +2,10 @@
 //! hubs it trusts, which keep them, and the audits that read them back.
 
 use clap::Subcommand;
-use licash_contracts::holder::backup::{ContractRecord, Import};
+use licash_contracts::holder::backup::import_restored;
 use licash_nostr::Route;
 use licash_transport::Http;
-use licash_wallet::{AuditOutcome, BackupOutcome, BackupRecord, HubBackup, RestoredRecord, Wallet};
+use licash_wallet::{AuditOutcome, BackupOutcome, HubBackup, Wallet};
 use serde_json::{json, Value};
 
 use crate::{background::Collection, restore, say, show};
@@ -114,7 +114,7 @@ pub async fn run(
             let _turn = background.wait_for_turn().await;
             let urls = restore::sources(hubs, *discover, wallet, route).await?;
             let restored = wallet.restore_from_hubs(&urls, now()).await?;
-            let brought = import_contract_records(wallet, &restored.records);
+            let brought = import_restored(wallet, &restored.records);
             let (told, said) = restore::told(&restored, &brought);
             show(json, told, said);
         }
@@ -183,83 +183,15 @@ fn warn(message: &str) {
 /// the last set as it was.
 fn set_contract_records(wallet: &Wallet<Http>) {
     let sent = (|| -> anyhow::Result<()> {
-        if !wallet.hub_backups()? || licash_contracts::holder::list(wallet.path())?.is_empty() {
-            return Ok(());
+        if wallet.hub_backups()? {
+            let tip = crate::contract::hub_tip(wallet)?;
+            licash_contracts::holder::backup::publish(wallet, tip)?;
         }
-        let tip = crate::contract::hub_tip(wallet)?;
-        let records = licash_contracts::holder::backup::backup_records(wallet, tip)?
-            .into_iter()
-            .map(|r| BackupRecord {
-                key: r.key,
-                body: r.body,
-                status: r.status,
-                urgent: r.urgent,
-            })
-            .collect();
-        Ok(wallet.set_backup_records(records)?)
+        Ok(())
     })();
     if let Err(e) = sent {
         warn(&format!("contract backups not set ({e:#})"));
     }
-}
-
-/// What importing a restore's contract records came to.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Brought {
-    pub contracts: u32,
-    pub recoveries: u32,
-    pub problems: Vec<String>,
-}
-
-impl Brought {
-    fn tally(&mut self, imports: &[Import]) {
-        for import in imports {
-            match import {
-                Import::Imported(_) => self.contracts += 1,
-                Import::RecoveryImported(_) => self.recoveries += 1,
-                Import::AlreadyHeld(_) | Import::RecoveryAlreadyHeld(_) => {}
-                Import::Refused { key, reason } => {
-                    self.problems
-                        .push(format!("contract record {}: {reason}", short(key)));
-                }
-            }
-        }
-    }
-}
-
-/// Import the contract records a restore found, making the wallet's
-/// contracts store only if there is one to import. A failure is a problem
-/// told: the restore ran, and runs again.
-pub fn import_contract_records(wallet: &Wallet<Http>, found: &[RestoredRecord]) -> Brought {
-    let mut brought = Brought::default();
-    let mut records = Vec::new();
-    for r in found {
-        match &r.body {
-            Some(body) => records.push(ContractRecord {
-                key: r.key,
-                body: body.clone(),
-                status: r.status.clone(),
-                urgent: false,
-            }),
-            None => brought.problems.push(format!(
-                "contract record {}: no hub holds its body",
-                short(&r.key)
-            )),
-        }
-    }
-    if !records.is_empty() {
-        match licash_contracts::holder::backup::import_records(wallet, &records) {
-            Ok(imports) => brought.tally(&imports),
-            Err(e) => brought
-                .problems
-                .push(format!("contract records not imported: {e:#}")),
-        }
-    }
-    brought
-}
-
-fn short(key: &[u8; 32]) -> String {
-    hex::encode(&key[..4])
 }
 
 fn status(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {

@@ -4,6 +4,8 @@
 //! turned off, written and read back by the page's rounds, each hub having
 //! a time of day of its own, so a round is cheap whenever it is called.
 
+#[cfg(feature = "vaults")]
+use licash_contracts::holder::backup::Brought;
 use licash_wallet::{AuditOutcome, BackupOutcome, RestoredRecord, Transport, Wallet};
 use serde::Serialize;
 
@@ -99,22 +101,9 @@ pub fn status<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<Status>, Failure> 
 /// carried by the backups until their objects expire.
 #[cfg(feature = "vaults")]
 pub fn publish_contracts<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<(), Failure> {
-    let failed = |error: &dyn std::fmt::Display| Failure::failed(format!("{error:#}"));
-    let held = licash_contracts::holder::list(wallet.path()).map_err(|e| failed(&e))?;
-    if held.is_empty() {
-        return Ok(());
-    }
-    let records = licash_contracts::holder::backup::backup_records(wallet, tip)
-        .map_err(|e| failed(&e))?
-        .into_iter()
-        .map(|r| licash_wallet::BackupRecord {
-            key: r.key,
-            body: r.body,
-            status: r.status,
-            urgent: r.urgent,
-        })
-        .collect();
-    Ok(wallet.set_backup_records(records)?)
+    licash_contracts::holder::backup::publish(wallet, tip)
+        .map(drop)
+        .map_err(|e| Failure::failed(format!("{e:#}")))
 }
 
 /// A build without vaults has no contracts to hand over.
@@ -123,8 +112,16 @@ pub fn publish_contracts<T: Transport>(_: &Wallet<T>, _: u32) -> Result<(), Fail
     Ok(())
 }
 
+/// Keep the contracts the restore's `records` carry. The wallet's contracts
+/// are not opened where no record has a body.
+#[cfg(feature = "vaults")]
+fn bring_back<T: Transport>(wallet: &Wallet<T>, records: &[RestoredRecord]) -> Brought {
+    licash_contracts::holder::backup::import_restored(wallet, records)
+}
+
 /// What importing the records of a restore came to: the contracts and
 /// recoveries kept, and what was not.
+#[cfg(not(feature = "vaults"))]
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Brought {
     contracts: u32,
@@ -132,59 +129,17 @@ struct Brought {
     problems: Vec<String>,
 }
 
-fn short(key: &[u8; 32]) -> String {
-    key.iter().take(4).map(|b| format!("{b:02x}")).collect()
-}
-
-/// Keep the contracts the restore's `records` carry. The wallet's contracts
-/// are not opened where no record has a body.
-#[cfg(feature = "vaults")]
-fn bring_back<T: Transport>(wallet: &Wallet<T>, records: &[RestoredRecord]) -> Brought {
-    use licash_contracts::holder::backup::{import_records, ContractRecord, Import};
-
-    let mut brought = Brought::default();
-    let mut found = Vec::new();
-    for record in records {
-        match &record.body {
-            Some(body) => found.push(ContractRecord {
-                key: record.key,
-                body: body.clone(),
-                status: record.status.clone(),
-                urgent: false,
-            }),
-            None => brought.problems.push(format!(
-                "record {}: no hub gave its body",
-                short(&record.key)
-            )),
-        }
-    }
-    if found.is_empty() {
-        return brought;
-    }
-    match import_records(wallet, &found) {
-        Ok(imports) => {
-            for import in imports {
-                match import {
-                    Import::Imported(_) => brought.contracts += 1,
-                    Import::RecoveryImported(_) => brought.recoveries += 1,
-                    Import::AlreadyHeld(_) | Import::RecoveryAlreadyHeld(_) => {}
-                    Import::Refused { key, reason } => brought
-                        .problems
-                        .push(format!("record {}: {reason}", short(&key))),
-                }
-            }
-        }
-        Err(e) => brought.problems.push(format!("contracts not kept: {e:#}")),
-    }
-    brought
-}
-
 #[cfg(not(feature = "vaults"))]
 fn bring_back<T: Transport>(_: &Wallet<T>, records: &[RestoredRecord]) -> Brought {
     Brought {
         problems: records
             .iter()
-            .map(|r| format!("record {}: this build keeps no contracts", short(&r.key)))
+            .map(|r| {
+                format!(
+                    "contract record {}: this build keeps no contracts",
+                    hex::encode(&r.key[..4])
+                )
+            })
             .collect(),
         ..Brought::default()
     }
@@ -322,7 +277,7 @@ mod tests {
             (
                 0,
                 0,
-                vec!["record abababab: no hub gave its body".to_owned()]
+                vec!["contract record abababab: no hub holds its body".to_owned()]
             )
         );
         assert!(licash_contracts::holder::list(wallet.path())
@@ -335,7 +290,7 @@ mod tests {
         let brought = bring_back(&wallet, &[garbage]);
         assert_eq!((brought.contracts, brought.recoveries), (0, 0));
         assert_eq!(brought.problems.len(), 1, "{:?}", brought.problems);
-        assert!(brought.problems[0].starts_with("record abababab: "));
+        assert!(brought.problems[0].starts_with("contract record abababab: "));
     }
 
     #[tokio::test]

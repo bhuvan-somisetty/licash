@@ -1416,6 +1416,65 @@ fn a_phone_made_of_the_words_alone_takes_its_notes_back_from_the_hub_that_kept_i
     );
 }
 
+/// A funded contract of the wallet in `dir`, opened under its own seed with
+/// the mock authority, its signed graph and the hub's signatures kept: its
+/// id, hex.
+fn funded_contract_under(dir: &str, hub: &str) -> String {
+    let wallet = std::path::Path::new(dir).join("wallet.sqlite");
+    hex::encode(licash_contracts::holder::seed_funded_contract(&wallet, hub).unwrap())
+}
+
+#[test]
+fn a_phone_made_of_the_words_alone_takes_its_funded_contract_back_held_from_the_hub_that_kept_its_record(
+) {
+    let net = Net::backing();
+    let light = Light::new(&net);
+    let old = funded(&net, &light, "old");
+    let id = funded_contract_under(&net.dir("old"), &net.url);
+    let before = notes(&old);
+    let round = old.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!((round.written, round.failed), (1, 0), "{round:?}");
+    let status = old.hub_backup_status().unwrap();
+    assert_eq!(status[0].last_reason, None);
+    let paid = before - notes(&old);
+    assert!(
+        paid > 4_000,
+        "the checkpoint alone costs 3000 msat, with a fee: the record's body's objects were paid too ({paid})"
+    );
+
+    let new = Wallet::from_phrase(
+        net.dir("new"),
+        old.backup_phrase().unwrap(),
+        Network::Regtest,
+        Some(net.height()),
+        None,
+    )
+    .unwrap();
+    assert!(!holds_contracts(std::path::Path::new(&net.dir("new"))));
+    let restored = new.restore_from_hubs(vec![net.url.clone()]).unwrap();
+    assert_eq!(
+        (
+            restored.contracts,
+            restored.recoveries,
+            &restored.contract_problems
+        ),
+        (1, 0, &Vec::new()),
+        "{restored:?}"
+    );
+    assert!(holds_contracts(std::path::Path::new(&net.dir("new"))));
+    let held = new
+        .close_contract(light.clone(), id.clone(), false)
+        .unwrap_err()
+        .to_string();
+    assert!(held.contains("Restored backup"), "{held}");
+
+    let again = new.restore_from_hubs(vec![net.url.clone()]).unwrap();
+    assert_eq!(
+        (again.contracts, again.recoveries, again.contract_problems),
+        (0, 0, Vec::new())
+    );
+}
+
 #[test]
 fn a_phone_at_a_hub_keeping_no_backups_has_none_to_show_or_write() {
     let net = Net::new(true);

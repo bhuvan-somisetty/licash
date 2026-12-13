@@ -68,8 +68,8 @@ describe("what a look did with contracts", () => {
     expect(hubRestoreContractLines({ ...found, contracts: 2, recoveries: 2 })).toEqual(["2 contracts brought back"]);
   });
   test("each problem is listed, with or without contracts", () => {
-    const lines = hubRestoreContractLines({ ...found, contracts: 1, recoveries: 1, contract_problems: ["record ab: refused", "record cd: no hub gave its body"] });
-    expect(lines).toEqual(["1 contract brought back", "record ab: refused", "record cd: no hub gave its body"]);
+    const lines = hubRestoreContractLines({ ...found, contracts: 1, recoveries: 1, contract_problems: ["contract record ab: refused", "contract record cd: no hub holds its body"] });
+    expect(lines).toEqual(["1 contract brought back", "contract record ab: refused", "contract record cd: no hub holds its body"]);
     expect(hubRestoreContractLines({ ...found, contract_problems: ["x"] })).toEqual(["x"]);
   });
 });

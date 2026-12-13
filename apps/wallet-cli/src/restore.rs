@@ -10,15 +10,13 @@ use std::{
 use anyhow::{bail, Context};
 use bip39::{Language, Mnemonic};
 use licash::spend::ChainProfile;
+use licash_contracts::holder::backup::{import_restored, Brought};
 use licash_nostr::{Role, Route};
 use licash_transport::Http;
 use licash_wallet::{Restored, Wallet};
 use serde_json::{json, Value};
 
-use crate::{
-    backup::{import_contract_records, now, Brought},
-    discovery_relays, encode, recommended_hubs_env, say, show,
-};
+use crate::{backup::now, discovery_relays, encode, recommended_hubs_env, say, show};
 
 /// The most bytes of recovery words read: 24 words are under 300.
 const WORDS_MOST: u64 = 4096;
@@ -125,7 +123,7 @@ pub async fn init(
     let wallet = Wallet::create(path, &seed, network, transport)?;
     let urls = sources(&given, discover, &wallet, &route).await?;
     let restored = wallet.restore_from_hubs(&urls, now()).await?;
-    let brought = import_contract_records(&wallet, &restored.records);
+    let brought = import_restored(&wallet, &restored.records);
     let (told, said) = told(&restored, &brought);
     let address = encode(&wallet.address());
     show(

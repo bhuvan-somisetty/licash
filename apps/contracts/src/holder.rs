@@ -823,6 +823,66 @@ pub fn seed_contract(wallet_file: &Path, hub: &str, fees: &licash_api::Fees) -> 
     store.settle_fate(&new.id, Fate::Live, None)
 }
 
+/// A funded contract of `saved` kept in `store` as opening it leaves it:
+/// live, `funded` sat of it hers, its hub `hub`. Its id.
+#[cfg(any(test, feature = "testing"))]
+fn keep_funded(
+    store: &Store,
+    saved: &crate::testing::Opened,
+    hub: &str,
+    funded: u64,
+) -> Result<[u8; 32]> {
+    use bitcoin::hashes::Hash as _;
+    use licash_contract::opening::{Context, Fate, Phase, Trust};
+    let ctx = Context {
+        tip: 0,
+        trust: Trust::mock(),
+    };
+    let holder = Holder::load(&saved.holder, &saved.seed, &ctx)?;
+    let id = holder.id();
+    let o = holder.signed()?;
+    let deposit = o.base.deposit_outpoint();
+    let new = New {
+        id,
+        hub,
+        mock: true,
+        deposit: OutPoint {
+            txid: bitcoin::Txid::from_byte_array(deposit.txid),
+            vout: deposit.index,
+        },
+        value: 60_000,
+        price: 23_000,
+        cap: o.base.parts().cap,
+        assert_height: o.base.parts().graph.request_height,
+        close_height: o.base.parts().graph.close_height,
+        since: 7,
+        state: &saved.holder,
+    };
+    store.insert_under(&new, &licash_api::Fees::default(), funded)?;
+    store.save(
+        &id,
+        Phase::Funded,
+        Some(o.funding.compute_txid()),
+        &saved.holder,
+    )?;
+    store.settle_fate(&id, Fate::Live, None)?;
+    Ok(id)
+}
+
+/// A live contract of hers at `hub` in the wallet's file `wallet_file`, as
+/// [`seed_contract`] leaves one, but a real one: opened with the mock
+/// authority under the wallet's contract seed, funded, its signed
+/// transaction graph and the hub's signatures kept, so that a backup record
+/// is made of it. The wallet must keep its own seed. Its id.
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub fn seed_funded_contract(wallet_file: &Path, hub: &str) -> Result<[u8; 32]> {
+    let wallet = Wallet::open(wallet_file, crate::testing::Offline)?;
+    let saved =
+        crate::testing::build_for(licash::recovery::SLIM_FROM, wallet.contract_secrets().seed);
+    keep_funded(&Store::open(wallet_file)?, &saved, hub, 5_000)
+}
+
 /// Check a restored store before installing it, without advancing a driver
 /// or touching the chain: every recovery row must be one this build carries
 /// on, and every signed opening it can read must have the instances its

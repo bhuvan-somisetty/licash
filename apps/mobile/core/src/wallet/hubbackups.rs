@@ -10,8 +10,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use licash_contracts::holder::backup::{ContractRecord, Import};
-use licash_wallet::{AuditOutcome, BackupOutcome, BackupRecord, RestoredRecord};
+use licash_wallet::{AuditOutcome, BackupOutcome};
 
 use super::Wallet;
 use crate::LicashError;
@@ -114,7 +113,8 @@ impl Wallet {
         let restored = self
             .runtime
             .block_on(self.wallet.restore_from_hubs(&urls, now()))?;
-        let brought = self.import_contract_records(&restored.records);
+        let brought =
+            licash_contracts::holder::backup::import_restored(&self.wallet, &restored.records);
         Ok(HubRestore {
             contracts: brought.contracts,
             recoveries: brought.recoveries,
@@ -197,164 +197,19 @@ impl Wallet {
     /// store is not made for it); a failure leaves the last set as it was.
     fn set_contract_records(&self) {
         let sent = (|| -> anyhow::Result<()> {
-            if !self.wallet.hub_backups()?
-                || licash_contracts::holder::list(self.wallet.path())?.is_empty()
-            {
-                return Ok(());
+            if self.wallet.hub_backups()? {
+                licash_contracts::holder::backup::publish(&self.wallet, self.tip())?;
             }
-            let records =
-                licash_contracts::holder::backup::backup_records(&self.wallet, self.tip())?
-                    .into_iter()
-                    .map(|r| BackupRecord {
-                        key: r.key,
-                        body: r.body,
-                        status: r.status,
-                        urgent: r.urgent,
-                    })
-                    .collect();
-            Ok(self.wallet.set_backup_records(records)?)
+            Ok(())
         })();
         if let Err(e) = sent {
             tracing::warn!("contract backup records not set: {e:#}");
         }
     }
-
-    /// Import the contract records a restore found, making her contracts
-    /// store only if there is one to import. A failure is a problem told:
-    /// the restore ran, and runs again.
-    fn import_contract_records(&self, found: &[RestoredRecord]) -> Brought {
-        let (records, problems) = readable(found);
-        let mut brought = Brought {
-            problems,
-            ..Brought::default()
-        };
-        if !records.is_empty() {
-            match licash_contracts::holder::backup::import_records(&self.wallet, &records) {
-                Ok(imports) => brought.tally(&imports),
-                Err(e) => brought
-                    .problems
-                    .push(format!("contract records not imported: {e:#}")),
-            }
-        }
-        brought
-    }
-}
-
-/// What importing a restore's contract records came to.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Brought {
-    contracts: u32,
-    recoveries: u32,
-    problems: Vec<String>,
-}
-
-impl Brought {
-    fn tally(&mut self, imports: &[Import]) {
-        for import in imports {
-            match import {
-                Import::Imported(_) => self.contracts += 1,
-                Import::RecoveryImported(_) => self.recoveries += 1,
-                Import::AlreadyHeld(_) | Import::RecoveryAlreadyHeld(_) => {}
-                Import::Refused { key, reason } => {
-                    self.problems
-                        .push(format!("contract record {}: {reason}", short(key)));
-                }
-            }
-        }
-    }
-}
-
-/// The records of `found` whose body was read, and a problem for each whose
-/// body no hub holds.
-fn readable(found: &[RestoredRecord]) -> (Vec<ContractRecord>, Vec<String>) {
-    let mut records = Vec::new();
-    let mut problems = Vec::new();
-    for r in found {
-        match &r.body {
-            Some(body) => records.push(ContractRecord {
-                key: r.key,
-                body: body.clone(),
-                status: r.status.clone(),
-                urgent: false,
-            }),
-            None => problems.push(format!(
-                "contract record {}: no hub holds its body",
-                short(&r.key)
-            )),
-        }
-    }
-    (records, problems)
-}
-
-fn short(key: &[u8; 32]) -> String {
-    hex::encode(&key[..4])
 }
 
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Records without a body are problems, not imports; the rest are
-    /// handed on as found, never urgent.
-    #[test]
-    fn a_record_without_a_body_is_a_problem_and_the_rest_are_read() {
-        let found = [
-            RestoredRecord {
-                key: [1; 32],
-                status: vec![9],
-                body: Some(vec![7, 7]),
-            },
-            RestoredRecord {
-                key: [2; 32],
-                status: vec![],
-                body: None,
-            },
-        ];
-        let (records, problems) = readable(&found);
-        assert_eq!(
-            records,
-            vec![ContractRecord {
-                key: [1; 32],
-                body: vec![7, 7],
-                status: vec![9],
-                urgent: false,
-            }]
-        );
-        assert_eq!(
-            problems,
-            vec!["contract record 02020202: no hub holds its body".to_owned()]
-        );
-    }
-
-    /// Contracts and recoveries imported are counted, those held already
-    /// are not, and a refusal is a problem with its reason.
-    #[test]
-    fn imports_are_counted_and_refusals_told() {
-        let mut brought = Brought::default();
-        brought.tally(&[
-            Import::Imported([1; 32]),
-            Import::Imported([2; 32]),
-            Import::AlreadyHeld([3; 32]),
-            Import::RecoveryImported([1; 32]),
-            Import::RecoveryAlreadyHeld([2; 32]),
-            Import::Refused {
-                key: [4; 32],
-                reason: "its body".into(),
-            },
-        ]);
-        assert_eq!(
-            brought,
-            Brought {
-                contracts: 2,
-                recoveries: 1,
-                problems: vec!["contract record 04040404: its body".into()],
-            }
-        );
-    }
 }

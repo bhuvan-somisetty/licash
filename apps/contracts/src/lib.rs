@@ -46,7 +46,7 @@ pub mod holder;
 #[cfg(feature = "node")]
 pub mod hub;
 pub mod setup;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 mod testing;
 
 /// GET: the hub's [`Offer`].

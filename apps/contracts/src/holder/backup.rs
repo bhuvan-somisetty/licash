@@ -35,7 +35,7 @@ use bitcoin::hashes::{sha256, Hash as _};
 use bitcoin::{OutPoint, Txid};
 use licash_api::Fees;
 use licash_contract::opening::{Context, Fate, Holder, Phase};
-use licash_wallet::{Transport, Wallet};
+use licash_wallet::{BackupRecord, RestoredRecord, Transport, Wallet};
 
 use super::recovery::{self, Stage};
 use super::store::{Contract, New, RecoveryRow, Restoring, Store};
@@ -158,6 +158,91 @@ pub fn backup_records<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<Vec<
         }
     }
     Ok(records)
+}
+
+/// Hand `wallet` the records of its contracts as of `tip` to back up, as the
+/// whole current set: how many. None where it has no contract, and its
+/// contracts store is not made for it; a restore's records, not yet held
+/// again, are then carried by the backups until their objects expire.
+pub fn publish<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<usize> {
+    if super::list(wallet.path())?.is_empty() {
+        return Ok(0);
+    }
+    let records: Vec<BackupRecord> = backup_records(wallet, tip)?
+        .into_iter()
+        .map(|r| BackupRecord {
+            key: r.key,
+            body: r.body,
+            status: r.status,
+            urgent: r.urgent,
+        })
+        .collect();
+    let set = records.len();
+    wallet.set_backup_records(records)?;
+    Ok(set)
+}
+
+/// What importing a restore's contract records came to.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Brought {
+    /// Contracts kept, held until their owner confirms.
+    pub contracts: u32,
+    /// Recoveries kept.
+    pub recoveries: u32,
+    /// A record refused, with its reason, or whose body no hub holds: told,
+    /// not failed, for the restore ran and runs again.
+    pub problems: Vec<String>,
+}
+
+/// Import the contract records a restore of `wallet` found. Its contracts
+/// store is made only if a record has a body.
+pub fn import_restored<T: Transport>(wallet: &Wallet<T>, found: &[RestoredRecord]) -> Brought {
+    let mut brought = Brought::default();
+    let mut records = Vec::new();
+    for r in found {
+        match &r.body {
+            Some(body) => records.push(ContractRecord {
+                key: r.key,
+                body: body.clone(),
+                status: r.status.clone(),
+                urgent: false,
+            }),
+            None => brought.problems.push(format!(
+                "contract record {}: no hub holds its body",
+                short(&r.key)
+            )),
+        }
+    }
+    if records.is_empty() {
+        return brought;
+    }
+    match import_records(wallet, &records) {
+        Ok(imports) => brought.tally(&imports),
+        Err(e) => brought
+            .problems
+            .push(format!("contract records not imported: {e:#}")),
+    }
+    brought
+}
+
+impl Brought {
+    fn tally(&mut self, imports: &[Import]) {
+        for import in imports {
+            match import {
+                Import::Imported(_) => self.contracts += 1,
+                Import::RecoveryImported(_) => self.recoveries += 1,
+                Import::AlreadyHeld(_) | Import::RecoveryAlreadyHeld(_) => {}
+                Import::Refused { key, reason } => {
+                    self.problems
+                        .push(format!("contract record {}: {reason}", short(key)));
+                }
+            }
+        }
+    }
+}
+
+fn short(key: &[u8; 32]) -> String {
+    hex::encode(&key[..4])
 }
 
 /// Contract `c`'s body, made once for this process: it does not change.
@@ -582,38 +667,7 @@ mod tests {
         }
 
         fn keep(&self, saved: &Opened, funded: u64) -> [u8; 32] {
-            let ctx = Context {
-                tip: 0,
-                trust: Trust::mock(),
-            };
-            let holder = Holder::load(&saved.holder, &saved.seed, &ctx).unwrap();
-            let id = holder.id();
-            let o = holder.signed().unwrap();
-            let deposit = o.base.deposit_outpoint();
-            let new = New {
-                id,
-                hub: "http://hub.example",
-                mock: true,
-                deposit: OutPoint {
-                    txid: Txid::from_byte_array(deposit.txid),
-                    vout: deposit.index,
-                },
-                value: 60_000,
-                price: 23_000,
-                cap: o.base.parts().cap,
-                assert_height: o.base.parts().graph.request_height,
-                close_height: o.base.parts().graph.close_height,
-                since: 7,
-                state: &saved.holder,
-            };
-            let fees = Fees::default();
-            self.store.insert_under(&new, &fees, funded).unwrap();
-            let funding = Some(o.funding.compute_txid());
-            self.store
-                .save(&id, Phase::Funded, funding, &saved.holder)
-                .unwrap();
-            self.store.set_fate(&id, Fate::Live).unwrap();
-            id
+            crate::holder::keep_funded(&self.store, saved, "http://hub.example", funded).unwrap()
         }
 
         fn records(&self) -> Vec<ContractRecord> {
@@ -1046,5 +1100,105 @@ mod tests {
         there.import(&records);
         assert_eq!(owed(&there).unwrap(), 0);
         assert!(there.contract(&id).unwrap().funded_received);
+    }
+
+    fn bare_wallet(dir: &tempfile::TempDir) -> Wallet<Offline> {
+        Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Offline,
+        )
+        .unwrap()
+    }
+
+    fn restored(r: &ContractRecord) -> RestoredRecord {
+        RestoredRecord {
+            key: r.key,
+            status: r.status.clone(),
+            body: Some(r.body.clone()),
+        }
+    }
+
+    #[test]
+    fn records_are_published_only_where_the_wallet_has_contracts() {
+        let dir = tempfile::tempdir().unwrap();
+        let bare = bare_wallet(&dir);
+        assert_eq!(publish(&bare, TIP).unwrap(), 0);
+        assert!(Store::existing(bare.path()).unwrap().is_none());
+        let (home, _) = Home::funded(opened_slim(), 0);
+        assert_eq!(publish(&home.wallet, TIP).unwrap(), 1);
+        assert_eq!(publish(&home.wallet, 504).unwrap(), 0);
+    }
+
+    #[test]
+    fn restored_records_are_imported_or_told_and_no_store_is_made_for_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = bare_wallet(&dir);
+        assert_eq!(import_restored(&wallet, &[]), Brought::default());
+        let lost = RestoredRecord {
+            key: [2; 32],
+            status: Vec::new(),
+            body: None,
+        };
+        let brought = import_restored(&wallet, std::slice::from_ref(&lost));
+        assert_eq!(
+            brought,
+            Brought {
+                problems: vec!["contract record 02020202: no hub holds its body".to_owned()],
+                ..Brought::default()
+            }
+        );
+        assert!(Store::existing(wallet.path()).unwrap().is_none());
+        let garbage = RestoredRecord {
+            body: Some(vec![9; 40]),
+            ..lost
+        };
+        let brought = import_restored(&wallet, &[garbage]);
+        assert_eq!((brought.contracts, brought.recoveries), (0, 0));
+        assert_eq!(brought.problems.len(), 1, "{:?}", brought.problems);
+        assert!(brought.problems[0].starts_with("contract record 02020202: "));
+    }
+
+    #[test]
+    fn a_funded_contract_restored_is_one_contract_held_and_again_none() {
+        let (home, id) = Home::funded(opened_slim(), 5_000);
+        let found: Vec<_> = home.records().iter().map(restored).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let there = bare_wallet(&dir);
+        let brought = import_restored(&there, &found);
+        assert_eq!(
+            brought,
+            Brought {
+                contracts: 1,
+                ..Brought::default()
+            }
+        );
+        assert_eq!(super::super::list(there.path()).unwrap()[0].id, id);
+        assert_eq!(import_restored(&there, &found), Brought::default());
+    }
+
+    #[test]
+    fn imports_are_counted_and_refusals_told() {
+        let mut brought = Brought::default();
+        brought.tally(&[
+            Import::Imported([1; 32]),
+            Import::Imported([2; 32]),
+            Import::AlreadyHeld([3; 32]),
+            Import::RecoveryImported([1; 32]),
+            Import::RecoveryAlreadyHeld([2; 32]),
+            Import::Refused {
+                key: [4; 32],
+                reason: "its body".into(),
+            },
+        ]);
+        assert_eq!(
+            brought,
+            Brought {
+                contracts: 2,
+                recoveries: 1,
+                problems: vec!["contract record 04040404: its body".into()],
+            }
+        );
     }
 }
