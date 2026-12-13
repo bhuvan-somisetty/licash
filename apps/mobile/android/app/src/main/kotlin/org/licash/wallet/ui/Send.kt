@@ -222,6 +222,8 @@ fun Send(
     var typed by rememberSaveable { mutableStateOf("") }
     // Opened with a link: no camera to start.
     var step by remember { mutableStateOf<Step>(if (link == null) Step.Looking else Step.Busy(READING)) }
+    // What the core waits on, as it comes to it, while a step does.
+    val stages = rememberActionProgress()
     var empty by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
@@ -304,12 +306,12 @@ fun Send(
 
     fun take(payment: String, trust: Boolean) {
         step = Step.Busy("Receiving it")
-        scope.launch { step = taking(payment, trust) }
+        scope.launch(stages.begin()) { step = taking(payment, trust) }
     }
 
     fun makeBearer(amount: ULong) {
         step = Step.Busy("Making the note")
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.makeBearer(null, amount).fold(
                 { Step.BearerMade(it) },
                 { e -> if (e is LicashException.Pending) Step.Later() else tooLittle(e, "Couldn't make it") },
@@ -320,7 +322,7 @@ fun Send(
     // Trusting its hub, if it is not: said in the step, and agreed to by tapping.
     fun takeBearer(note: Scanned.Bearer) {
         step = Step.Busy("Taking the note")
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.takeBearer(note.text, !note.trusted).fold(
                 { Step.Received(it.amountMsat, if (note.madeHere) "Taken back" else "Received", it.feeMsat) },
                 { e -> Step.Failed(explain(e), "Couldn't take it") },
@@ -331,7 +333,7 @@ fun Send(
     // Fetched from the relays only once agreed to, then taken as any bearer note read.
     fun fetchBearer(drop: Step.BearerDrop) {
         step = Step.Busy("Fetching the note")
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.openBearerDrop(drop.text).fold(
                 { if (it is Scanned.Bearer) Step.TakeBearer(it) else Step.Failed("This is not a bearer note.", "Not a bearer note") },
                 { Step.Failed(explain(it), "Couldn't fetch it") },
@@ -362,7 +364,7 @@ fun Send(
     }
 
     fun quote(address: String, amount: ULong?) {
-        scope.launch { step = quoting(address, amount) }
+        scope.launch(stages.begin()) { step = quoting(address, amount) }
     }
 
     // An invoice of `amount` asked of the payee's service, then quoted as any.
@@ -380,7 +382,7 @@ fun Send(
 
     fun read(text: String) {
         step = Step.Busy(READING)
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.scanned(text).fold(
                 { scanned ->
                     when {
@@ -442,7 +444,7 @@ fun Send(
                     is LicashException.NoteUnkept -> Step.NoNote(code, amount, e.hub)
                     else -> unpaid(e, { step = Step.Paying(code, amount) }) {
                         step = Step.Busy(PAYING)
-                        scope.launch { step = paying(code, amount) }
+                        scope.launch(stages.begin()) { step = paying(code, amount) }
                     }
                 }
             },
@@ -450,7 +452,7 @@ fun Send(
 
     fun pay(code: String, amount: ULong?) {
         step = Step.Busy(PAYING)
-        scope.launch { step = paying(code, amount) }
+        scope.launch(stages.begin()) { step = paying(code, amount) }
     }
 
     // Quoted first: paid at once at a hub trusted holding enough for no
@@ -458,7 +460,7 @@ fun Send(
     // a fee risen in the way.
     fun plan(s: Step.Paying, amount: ULong?, shown: ULong?) {
         step = Step.Planning
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.payQuote(s.code, amount).fold(
                 { quote ->
                     if (quote.trusted && quote.swapFrom == null && shown != null && quote.feeMsat <= shown) {
@@ -477,7 +479,7 @@ fun Send(
     // quoted: the payment is held to it, refused if the notes changed.
     fun planAll(s: Step.Paying) {
         step = Step.Planning
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.payAllQuote(s.code).fold(
                 { quote -> Step.Review(s.code, quote.amountMsat, quote, all = true) },
                 { e -> tooLittle(e) },
@@ -487,14 +489,14 @@ fun Send(
 
     fun requoteInvoice(text: String) {
         step = Step.Busy("Getting a price")
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.invoiceQuote(text).fold({ Step.Invoice(text, it) }, { Step.Failed(explain(it)) })
         }
     }
 
     fun payInvoice(text: String, quote: InvoiceQuote) {
         step = Step.Busy(PAYING)
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.payInvoice(text, quote).fold(
                 { if (it.state == State.DONE) Step.Paid(it.amountMsat, it.feeMsat) else Step.Later(it) },
                 { e -> unpaid(e, { requoteInvoice(text) }) { payInvoice(text, quote) } },
@@ -504,7 +506,7 @@ fun Send(
 
     fun payOut(quote: PayoutQuote, asked: ULong?) {
         step = Step.Busy("Setting it up with the provider")
-        scope.launch {
+        scope.launch(stages.begin()) {
             step = engine.payOut(quote, asked).fold(
                 { Step.PayingOut(it.amountMsat, quote.depth, it) },
                 { e ->
@@ -534,7 +536,7 @@ fun Send(
             back,
         )
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
-            CompositionLocalProvider(LocalWait provides wait) {
+            CompositionLocalProvider(LocalWait provides wait, LocalActionProgress provides stages) {
                 // Each step fades into the next; one that only changes what it shows does not.
                 AnimatedContent(
                     targetState = step,
@@ -674,7 +676,7 @@ fun Send(
                                                     provider == current,
                                                 ) {
                                                     step = Step.Planning
-                                                    scope.launch {
+                                                    scope.launch(stages.begin()) {
                                                         step = engine.choosePayOffer(s.code, s.amount, provider).fold(
                                                             { Step.Review(s.code, s.amount, it, provider, name, s.all) },
                                                             { Step.Failed(explain(it)) },
@@ -714,7 +716,7 @@ fun Send(
                                     }
                                 }
                             }
-                            is Step.Lnurl -> ToLnurl(s.pay) { amount -> scope.launch { step = invoicing(s.pay, amount) } }
+                            is Step.Lnurl -> ToLnurl(s.pay) { amount -> scope.launch(stages.begin()) { step = invoicing(s.pay, amount) } }
                             is Step.Address -> ToAddress(
                                 s.address,
                                 own = s.address == own,
@@ -805,7 +807,7 @@ fun Send(
                                 "Approve and pay",
                                 {
                                     step = Step.Busy("Approving the new fee")
-                                    scope.launch {
+                                    scope.launch(stages.begin()) {
                                         engine.approveFees(s.raised).fold({ s.again() }, { step = Step.Failed(explain(it)) })
                                     }
                                 },

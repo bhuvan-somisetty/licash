@@ -253,6 +253,12 @@ opens the chooser for the coin she chooses, the largest at first; a coin still o
 nothing held, Receive. While protection is being set up, Home says
 so instead of how much is protected.
 
+Send shows the current step and the two most recent ones as the wallet
+works. Advanced mode adds the time spent on each. A wait for other wallet
+work counts toward the total. The hub's confirmation ends a direct payment;
+mailbox delivery, when needed, continues in the background. Older payments
+are checked on the regular rounds, not as part of paying again.
+
 Every tap answers. A button doing work shows it, with the seconds; a wait
 that knows its stage says it beside a spinner with the seconds, and says "You
 can leave this screen" where the work goes on without it (closing a

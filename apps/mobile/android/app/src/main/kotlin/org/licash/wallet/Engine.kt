@@ -12,6 +12,8 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -20,7 +22,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -117,6 +121,7 @@ import org.licash.core.explorer
 import org.licash.core.findBackup
 import org.licash.core.giveUpNotes
 import org.licash.core.setLogger
+import org.licash.core.setProgress
 import org.licash.core.stateBundleMost
 import org.licash.core.upgradeSummary
 import org.licash.core.walletExists
@@ -316,6 +321,13 @@ class Engine(context: Context) {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+
+    /**
+     * Who watches the action whose coroutine runs on this thread, set by [io]
+     * for the coroutine, whichever thread it resumes on: the core's stages
+     * are told to it for the length of each call.
+     */
+    private val watching = ThreadLocal<Observing?>()
     private val lightLock = Mutex()
     private val state = MutableStateFlow(
         Ui(developer = prefs.developer, network = prefs.network, caughtUp = prefs.caughtUp, guideSince = prefs.guideSince),
@@ -2028,11 +2040,11 @@ class Engine(context: Context) {
      */
     suspend fun pay(code: String, amountMsat: ULong?, note: String? = null, share: UInt? = null): Result<Paid> = io {
         val asked = System.nanoTime()
-        val paid = mutex.withLock {
+        val paid = locked {
             val waited = (System.nanoTime() - asked) / 1_000_000
             // What a payment waits for before it starts: a round under way.
             if (waited >= 500) AppLog.info("paying waited $waited ms for the wallet")
-            local { it.payNow(code, amountMsat, note, share) }
+            it.payNow(code, amountMsat, note, share)
         }
         AppLog.info("paid in ${(System.nanoTime() - asked) / 1_000_000} ms")
         refresh()
@@ -2177,7 +2189,7 @@ class Engine(context: Context) {
      * it waits on, as it comes to it.
      */
     suspend fun moveCoin(coin: String, hub: String? = null, stage: (String) -> Unit = {}): Result<Activity> =
-        scope.async {
+        scope.async(currentCoroutineContext()[Observing] ?: EmptyCoroutineContext) {
             io {
                 // Caught up first, however long: whoever asked waits, or leaves.
                 val light = caughtUp(waits = { stage(MOVE_CATCHING_UP) }) ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
@@ -2742,20 +2754,48 @@ class Engine(context: Context) {
         refresh()
     }
 
-    /** A call reaching the network or changing what the wallet holds. */
-    private suspend fun <T> locked(call: (Wallet) -> T): T = mutex.withLock { local(call) }
+    /**
+     * A call reaching the network or changing what the wallet holds. Said to
+     * whoever watches the action ([Observing]) when it must wait its turn.
+     */
+    private suspend fun <T> locked(call: (Wallet) -> T): T {
+        val observing = currentCoroutineContext()[Observing]
+        if (observing == null || !mutex.tryLock()) {
+            observing?.say(WALLET_BUSY)
+            mutex.lock()
+        }
+        try {
+            return local(call)
+        } finally {
+            mutex.unlock()
+        }
+    }
 
     /** A call reading what the wallet holds, alongside any other. */
-    private fun <T> local(call: (Wallet) -> T): T =
-        call(wallet ?: throw LicashException.Invalid("there is no wallet yet"))
+    private fun <T> local(call: (Wallet) -> T): T {
+        val w = wallet ?: throw LicashException.Invalid("there is no wallet yet")
+        val observing = watching.get() ?: return call(w)
+        setProgress(observing.listener)
+        try {
+            return call(w)
+        } finally {
+            setProgress(null)
+        }
+    }
 
-    private suspend fun <T> io(call: suspend () -> T): Result<T> =
-        withContext(Dispatchers.IO) { runCatching { call() } }
+    private suspend fun <T> io(call: suspend () -> T): Result<T> {
+        val observing = currentCoroutineContext()[Observing]
+        val on: CoroutineContext = if (observing == null) Dispatchers.IO else Dispatchers.IO + watching.asContextElement(observing)
+        return withContext(on) { runCatching { call() } }
+    }
 
     companion object {
         /** What a move to Licash waits on, as it comes to it ([moveCoin]). */
         const val MOVE_CATCHING_UP = "Waiting for Bitcoin to catch up"
         const val MOVE_SETTING_UP = "Setting it up with the hub"
+
+        /** What an action watched says while another holds the wallet. */
+        const val WALLET_BUSY = "Waiting for the wallet to finish another task"
         private const val ROUND_MS = 20_000L
         private const val OPENING_TICK_MS = 2_000L
         private const val EAGER_MS = 4_000L

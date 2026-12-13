@@ -226,6 +226,7 @@ internal fun SendCoinSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf(target != null) }
     val wait = rememberWait(sending || reading, failed = error != null)
+    val progress = rememberActionProgress()
     // An address typed again is a new one to review: the quote shown was of the last.
     fun edit(text: String) {
         address = text
@@ -235,7 +236,7 @@ internal fun SendCoinSheet(
     fun read(to: String) {
         error = null
         reading = true
-        scope.launch {
+        scope.launch(progress.begin()) {
             engine.coinSendQuote(coin.coin, to)
                 .onSuccess { quote = it }
                 .onFailure { error = explain(it) }
@@ -294,20 +295,20 @@ internal fun SendCoinSheet(
                 ) {
                     sending = true
                     error = null
-                    scope.launch {
+                    scope.launch(progress.begin()) {
                         engine.sendCoin(coin.coin, shown.to, shown.feeRate)
                             .onSuccess { sent = it; feel.confirm() }
                             .onFailure { error = explain(it); feel.reject() }
                         sending = false
                     }
                 }
-                Waited(wait)
+                Waited(wait, progress = progress)
                 if (back != null && !sending) {
                     Spacer(Modifier.height(12.dp))
                     BigButton("Choose another coin", Modifier.fillMaxWidth().testTag("send-coin-another"), quiet = true, onClick = back)
                 }
             } else if (target != null) {
-                Waited(wait)
+                Waited(wait, progress = progress)
                 if (!reading) BigButton("Try again", Modifier.fillMaxWidth().testTag("send-coin-retry")) { read(target.address) }
                 if (back != null) {
                     Spacer(Modifier.height(12.dp))
@@ -316,7 +317,7 @@ internal fun SendCoinSheet(
             } else {
                 BigButton("Review", Modifier.fillMaxWidth().testTag("send-coin-review"), enabled = address.isNotBlank()) {
                     error = null
-                    scope.launch {
+                    scope.launch(progress.begin()) {
                         engine.coinSendQuote(coin.coin, address.trim())
                             .onSuccess { quote = it }
                             .onFailure { error = explain(it) }

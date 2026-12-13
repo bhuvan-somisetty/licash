@@ -1,10 +1,19 @@
 package org.licash.wallet.ui
 
 import android.os.SystemClock
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,6 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -103,6 +117,7 @@ fun Waited(
     center: Boolean = false,
     stage: String? = null,
     leave: Boolean = false,
+    progress: ActionProgress? = LocalActionProgress.current,
 ) {
     wait ?: return
     val developer = LocalDeveloper.current
@@ -116,6 +131,11 @@ fun Waited(
     val says = wait.says(maxOf(now, since ?: 0L), developer) ?: return
     val colors = MaterialTheme.colorScheme
     val align = if (center) TextAlign.Center else null
+    val view = if (since != null && progress != null) actionView(progress.stages, maxOf(now, since), developer) else null
+    if (view?.active != null) {
+        Steps(view, says, leave, modifier, align)
+        return
+    }
     if (since == null || (stage == null && !leave)) {
         Text(
             says,
@@ -133,6 +153,63 @@ fun Waited(
                 Text(
                     line,
                     modifier = if (line == says) Modifier.testTag("elapsed") else Modifier,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = align,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * What the core is waiting on: a dot pulsing by the stage going on, the few
+ * before it dimmed above, then the seconds so far and, `leave`, that the
+ * screen may be left. The stage is read out as it changes, the seconds not.
+ */
+@Composable
+private fun Steps(view: ActionView, seconds: String, leave: Boolean, modifier: Modifier, align: TextAlign?) {
+    val colors = MaterialTheme.colorScheme
+    val pulse by rememberInfiniteTransition(label = "stage").animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    Row(modifier.testTag("waiting").animateContentSize(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(10.dp).clip(CircleShape).background(colors.primary.copy(alpha = pulse))
+                .clearAndSetSemantics {},
+        )
+        Column(Modifier.padding(start = 12.dp)) {
+            for (line in view.prior) {
+                Text(
+                    line.sentence(),
+                    modifier = Modifier.testTag("stage-before"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.outline,
+                    textAlign = align,
+                )
+            }
+            view.active?.let {
+                Text(
+                    it.sentence(),
+                    modifier = Modifier.testTag("stage").semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                    textAlign = align,
+                )
+            }
+            Text(
+                seconds,
+                modifier = Modifier.testTag("elapsed"),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                textAlign = align,
+            )
+            if (leave) {
+                Text(
+                    LEAVE_SCREEN,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     textAlign = align,

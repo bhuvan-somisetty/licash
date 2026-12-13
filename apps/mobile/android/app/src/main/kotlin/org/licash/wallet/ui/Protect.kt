@@ -840,7 +840,7 @@ internal fun paidWaits(value: ULong): String = "Paid from your balance: set up o
  * whom.
  */
 @Composable
-internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: () -> Unit, dismiss: () -> Unit) {
+internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, progress: ActionProgress, pay: () -> Unit, dismiss: () -> Unit) {
     // The coin in whole sat, as on Bitcoin, and its fees in msat of notes.
     val total = satToMsat(q.value) + q.payout.feeMsat
     Sheet("Protect at $hub", dismiss) {
@@ -853,6 +853,7 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: ()
             "Paid from your balance here. The contract opens on the coin once it confirms, and takes " +
                 "${SETUP_TAKES.replaceFirstChar { it.lowercase() }}. Should it not be, the coin stays yours.",
         )
+        Waited(rememberWait(busy), progress = progress)
         BigButton(
             if (busy) "Paying…" else "Pay ${msat(total)}",
             Modifier.fillMaxWidth().testTag("pay-paid"),

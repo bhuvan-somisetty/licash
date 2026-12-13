@@ -56,6 +56,7 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val progress = rememberActionProgress()
     val feel = rememberFeel()
     val shown = offers
     Sheet("Move from ${name(from.hub)}", dismiss = dismiss, dismissable = !busy) {
@@ -103,7 +104,7 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
             Say("If it never arrives, your money comes back once the lock expires.")
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
-        Waited(rememberWait(busy))
+        Waited(rememberWait(busy), progress = progress)
         error?.let { Problem(it) }
         Spacer(Modifier.height(8.dp))
         val target = to
@@ -114,7 +115,7 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
         ) {
             busy = true
             error = null
-            scope.launch {
+            scope.launch(progress.begin()) {
                 if (shown == null && target != null) {
                     val amount = msatOf(text)?.takeIf { it > 0uL }
                     engine.moveOffers(from.hub, target, amount)

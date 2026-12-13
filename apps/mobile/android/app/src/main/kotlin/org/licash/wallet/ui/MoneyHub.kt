@@ -362,13 +362,15 @@ internal fun HubPage(
         }
     }
     paidQuote?.let { q ->
+        val progress = rememberActionProgress()
         PaidSheet(
             q,
             engine.called(q.hub),
             busy = paying,
+            progress = progress,
             pay = {
                 paying = true
-                scope.launch {
+                scope.launch(progress.begin()) {
                     val paid = engine.openPaidContract(q)
                     paidQuote = null
                     paying = false

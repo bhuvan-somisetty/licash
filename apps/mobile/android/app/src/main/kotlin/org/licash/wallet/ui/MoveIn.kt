@@ -156,7 +156,7 @@ internal fun MoveCoinSheet(
     var hubUrl by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<MoveWay?>(null) }
     var moving by remember { mutableStateOf(false) }
-    var stage by remember { mutableStateOf<String?>(null) }
+    val progress = rememberActionProgress()
     var error by remember { mutableStateOf<String?>(null) }
     var unprotected by remember { mutableStateOf(false) }
     var fee by remember { mutableStateOf<ULong?>(null) }
@@ -272,9 +272,9 @@ internal fun MoveCoinSheet(
                 moving = true
                 error = null
                 unprotected = false
-                stage = null
-                scope.launch {
-                    engine.moveCoin(coin.coin, hub?.url) { stage = it }
+                val observing = progress.begin()
+                scope.launch(observing) {
+                    engine.moveCoin(coin.coin, hub?.url) { observing.say(it) }
                         .onSuccess {
                             feel.confirm()
                             moved(it)
@@ -287,7 +287,7 @@ internal fun MoveCoinSheet(
                     moving = false
                 }
             }
-            Waited(wait, Modifier.padding(top = 12.dp), stage = stage, leave = true)
+            Waited(wait, Modifier.padding(top = 12.dp), leave = true, progress = progress)
         }
     }
 }
