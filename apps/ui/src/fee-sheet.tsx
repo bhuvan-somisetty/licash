@@ -4,14 +4,14 @@
 
 import { useState } from "preact/hooks";
 import { breakdown, moreLines, type FeeBreakdown } from "./fees";
-import { msat, msatGroup, share } from "./format";
+import { compared, msatGroup, share } from "./format";
 import { Breakdown, feePart } from "./breakdown";
 import { Line, More, Say, Sheet, Value } from "./parts";
 
 /** The fee `fee` of `amount` (msat) as a row: `value` if not its amount; a tap opens `parts`. */
 export function FeeLine(props: { label: string; fee: number; amount: number; value?: string; parts?: FeeBreakdown; testid?: string }) {
   const [showing, setShowing] = useState(false);
-  const value = props.value ?? (props.fee === 0 ? "None" : msat(props.fee));
+  const value = props.value ?? (props.fee === 0 ? "None" : compared(props.fee));
   return (
     <>
       <button class="line fee-line" onClick={() => setShowing(true)} data-testid={props.testid ?? "fee"} aria-haspopup="dialog">
@@ -36,9 +36,15 @@ export function FeeSheet(props: { fee: FeeBreakdown; close: () => void }) {
   return (
     <Sheet title={fee.title} close={props.close}>
       <div data-testid="fee-sheet">
-        <Line label={fee.amountLabel} value={msat(fee.amount)} />
+        <Line label={fee.amountLabel} value={compared(fee.amount)} />
         <Breakdown slices={parts.map(([who, amount], i) => ({ label: who, weight: amount, value: said[i]!, part: feePart(who) }))} />
         <Line label={fee.totalLabel} value={said[said.length - 1]!} quiet={share(fee.fee, fee.amount) ?? undefined} />
+        {fee.toProvider !== undefined ? (
+          <>
+            <Line label="To swap provider" value={compared(fee.toProvider)} />
+            <Line label="Total spent" value={compared(fee.amount + fee.fee)} />
+          </>
+        ) : null}
         <Say text={fee.explanation} />
         {more ? (
           <More>

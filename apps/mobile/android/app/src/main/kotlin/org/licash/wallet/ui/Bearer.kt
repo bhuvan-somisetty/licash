@@ -325,7 +325,7 @@ internal fun BearerNote(
     var failure by remember(text) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(16.dp))
-        Text(msat(amount), modifier = Modifier.testTag("bearer-amount"), style = Heading)
+        Text(figureFraction(msat(amount)), modifier = Modifier.testTag("bearer-amount"), style = Heading)
         Spacer(Modifier.height(16.dp))
         val left = code
         if (left != null) {
@@ -436,7 +436,7 @@ fun Bearers(engine: Engine, ui: Ui, id: String, back: () -> Unit) {
             if (said == null) {
                 item?.let {
                     Text(
-                        msat(it.amountMsat),
+                        withFraction(msat(it.amountMsat)),
                         modifier = Modifier.fillMaxWidth().testTag("bearer-gone-amount"),
                         style = MaterialTheme.typography.headlineMedium,
                         textAlign = TextAlign.Center,

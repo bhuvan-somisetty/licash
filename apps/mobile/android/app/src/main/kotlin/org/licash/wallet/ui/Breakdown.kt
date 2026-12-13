@@ -98,7 +98,7 @@ internal fun Breakdown(slices: List<Slice>, modifier: Modifier = Modifier, whole
             Box(Modifier.size(10.dp).clip(CircleShape).background(s.part.color()))
             Spacer(Modifier.width(10.dp))
             Text(s.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(s.value, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            Text(withFraction(s.value), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
     }
 }

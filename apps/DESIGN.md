@@ -84,8 +84,8 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
   parts tell apart. It is still one text, read whole. An amount inside a
   sentence stays plain.
 - **Compared amounts.** Amounts read against each other (the parts of a
-  fee and its total, the lines of one card) all show three decimals when
-  any has a fraction (`12.500`, `2.000`), so their lengths compare. A lone
+  fee and its total, the lines of one card) all show three decimals,
+  even for whole sats (`12.500`, `2.000`), so their lengths compare. A lone
   amount shows a fraction only when it has one (`89,508.5 sat`,
   `55,000 sat`). `msatGroup` says a list of them.
 - **A fee's bar** is as wide as the fee alone, not the amount (its share

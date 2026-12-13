@@ -37,6 +37,7 @@ import org.licash.wallet.explain
 import org.licash.wallet.host
 import org.licash.wallet.msat
 import org.licash.wallet.msatFeeOf
+import org.licash.wallet.msatGroup
 import org.licash.wallet.msatOf
 
 /**
@@ -63,9 +64,10 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
     Sheet("Move from ${name(from.hub)}", dismiss = dismiss, dismissable = !busy) {
         if (shown == null) {
             Group("To") {
+                val available = msatGroup(others.map { it.availableMsat })
                 others.forEachIndexed { i, other ->
                     if (i > 0) Divider()
-                    Choice(to == other.hub, name(other.hub), msat(other.availableMsat)) { to = other.hub }
+                    Choice(to == other.hub, name(other.hub), available[i]) { to = other.hub }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -160,6 +162,6 @@ private fun Choice(on: Boolean, title: String, value: String, sub: String? = nul
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text(value, style = Amounts, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(withFraction(value), style = Amounts, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

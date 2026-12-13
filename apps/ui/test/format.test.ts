@@ -128,8 +128,8 @@ describe("fees", () => {
     expect(paying({ ...hub, fee_output_msat: 0 })).toBe("1 sat");
   });
 
-  test("compared amounts all show three decimals when any has a fraction (Format.kt msatGroup)", () => {
-    expect(msatGroup([1_000, 2_000])).toEqual(["1 sat", "2 sat"]);
+  test("compared amounts all show three decimals (Format.kt msatGroup)", () => {
+    expect(msatGroup([1_000, 2_000])).toEqual(["1.000 sat", "2.000 sat"]);
     expect(msatGroup([1_500, 2_000, 1])).toEqual(["1.500 sat", "2.000 sat", "0.001 sat"]);
     expect(msatGroup([12_345_000, 500])).toEqual(["12,345.000 sat", "0.500 sat"]);
     expect(msatGroup([])).toEqual([]);

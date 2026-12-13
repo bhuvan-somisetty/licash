@@ -6,6 +6,7 @@ import org.licash.core.Activity
 import org.licash.core.Kind
 import org.licash.core.State
 import org.licash.wallet.Ui
+import org.licash.wallet.msatGroup
 
 class HistoryTest {
     private fun line(kind: Kind, id: String) =
@@ -50,5 +51,19 @@ class HistoryTest {
         assertEquals("Taken", bearerLineState(State.DONE, "id"))
         assertEquals("Taken back", bearerLineState(State.DONE, "taken back"))
         assertEquals("Failed", bearerLineState(State.FAILED, "why"))
+    }
+
+    @Test
+    fun amounts_listed_together_say_their_decimals_alike() {
+        fun of(kind: Kind, msat: ULong) = line(kind, "x").copy(amountMsat = msat)
+        assertEquals(
+            listOf("1.500 sat", "2.000 sat", "0.001 sat"),
+            amountsSaid(listOf(of(Kind.SENT, 1_500uL), of(Kind.RECEIVED, 2_000uL), of(Kind.RECEIVED, 1uL))),
+        )
+        assertEquals(
+            msatGroup(listOf(0uL, 2_500uL)),
+            amountsSaid(listOf(of(Kind.SENT_TO_SELF, 500uL), of(Kind.SENT, 2_500uL))),
+        )
+        assertEquals(msatGroup(listOf(1_000uL, 2_000uL)), amountsSaid(listOf(of(Kind.SENT, 1_000uL), of(Kind.RECEIVED, 2_000uL))))
     }
 }

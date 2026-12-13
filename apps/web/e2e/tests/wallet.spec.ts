@@ -268,7 +268,7 @@ test("4d. a part of a sat is typed, paid in Licash and received to the millisato
   await expect(a.getByTestId("amount")).toHaveValue("100.5");
   await a.getByTestId("review").click();
   await expect(a.getByTestId("send-review")).toBeVisible({ timeout: MINUTE });
-  await expect(a.getByTestId("review-amount")).toContainText("100.5 sat");
+  await expect(a.getByTestId("review-amount")).toContainText("100.500 sat");
   await a.getByTestId("pay").click();
   await expect(a.getByTestId("send-done")).toBeVisible({ timeout: 2 * MINUTE });
   await expect(a.getByTestId("outcome")).toContainText("Sent");

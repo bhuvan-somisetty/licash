@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import org.licash.core.ContractFee
 import org.licash.core.InvoiceQuote
 import org.licash.core.Rate
+import org.licash.wallet.compared
 import org.licash.wallet.msat
 import org.licash.wallet.msatGroup
 import org.licash.wallet.percent
@@ -30,6 +31,7 @@ internal data class FeeBreakdown(
     val title: String = "Fee breakdown",
     val totalLabel: String = "Total fee",
     val amountLabel: String = "Amount",
+    val toProvider: ULong? = null,
 )
 
 internal fun recordedFee(amount: ULong, fee: ULong, components: List<Pair<String, ULong>> = emptyList()) = FeeBreakdown(
@@ -78,9 +80,16 @@ internal fun payoutFee(amount: ULong, fee: ULong, hub: ULong, provider: ULong, n
  */
 internal fun invoiceFee(quote: InvoiceQuote): FeeBreakdown {
     val provider = quote.provider
-    val parts = feeParts(quote.feeMsat, listOf("Hub" to provider.lockFeeMsat, "Swap provider" to provider.feeMsat))
-    return if (parts.isEmpty()) FeeBreakdown(quote.amountMsat, quote.feeMsat)
-    else FeeBreakdown(quote.amountMsat, quote.feeMsat, parts, explanation = "The swap provider's fee includes Lightning routing.")
+    return lightningFee(quote.amountMsat, quote.feeMsat, provider.lockFeeMsat, provider.feeMsat)
+}
+
+internal fun lightningFee(amount: ULong, fee: ULong, hub: ULong, provider: ULong): FeeBreakdown {
+    val parts = feeParts(fee, listOf("Hub" to hub, "Swap provider" to provider))
+    return if (parts.isEmpty()) FeeBreakdown(amount, fee)
+    else FeeBreakdown(
+        amount, fee, parts, amountLabel = "Invoice amount", toProvider = amount + provider,
+        explanation = "The swap provider receives the invoice amount plus its fee, including Lightning routing. The hub fee is separate.",
+    )
 }
 
 /**
@@ -117,7 +126,7 @@ internal fun FeeLine(
     fee: ULong,
     amount: ULong,
     tag: String = "fee",
-    value: String = if (fee == 0uL) "None" else msat(fee),
+    value: String = if (fee == 0uL) "None" else compared(fee),
     breakdown: FeeBreakdown = FeeBreakdown(amount, fee),
     modifier: Modifier = Modifier,
 ) {
@@ -158,11 +167,15 @@ internal fun moreLines(fee: FeeBreakdown): List<Pair<String, ULong>>? {
 @Composable
 internal fun FeeSheet(fee: FeeBreakdown, dismiss: () -> Unit) {
     Sheet(fee.title, dismiss) {
-        Line(fee.amountLabel, msat(fee.amount))
+        Line(fee.amountLabel, compared(fee.amount))
         val parts = fee.components.ifEmpty { listOf(fee.totalLabel to fee.fee) }.filter { it.second > 0uL }
         val said = msatGroup(parts.map { it.second } + fee.fee)
         Breakdown(parts.mapIndexed { i, (who, amount) -> Slice(who, amount, said[i], feePart(who)) })
         Line(fee.totalLabel, said.last(), share = share(fee.fee, fee.amount))
+        fee.toProvider?.let {
+            Line("To swap provider", compared(it))
+            Line("Total spent", compared(fee.amount + fee.fee))
+        }
         Say(fee.explanation)
         moreLines(fee)?.let { lines ->
             val values = msatGroup(lines.map { it.second })

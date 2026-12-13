@@ -3,7 +3,8 @@
 // wider), its amount beside it, and whether its hub knows that amount. Twin
 // of NoteList.kt.
 
-import { msatDigits, shortHost } from "./format";
+import { msatGroup, shortHost } from "./format";
+import { Value } from "./parts";
 import type { Notes } from "./types";
 
 /** Px a note is wide with no steps, and each step (a doubling) adds (NoteList.kt `NOTE_BASE`, `NOTE_STEP`). */
@@ -21,6 +22,7 @@ export const noteWidth = (amountMsat: number): number => Math.min(NOTE_ROOM, NOT
 /** Of the notes held, one row each note, the smallest first; `hubs` names each row's hub too (Settings, where notes of every hub list). */
 export function NoteList(props: { notes: Notes[]; hubs?: boolean }) {
   const sorted = [...props.notes].sort((a, b) => a.hub.localeCompare(b.hub) || a.amount_msat - b.amount_msat);
+  const said = msatGroup(sorted.map((n) => n.amount_msat));
   return (
     <div class="note-list">
       {sorted.map((n, i) => (
@@ -28,7 +30,10 @@ export function NoteList(props: { notes: Notes[]; hubs?: boolean }) {
           <span class="note-room">
             <span class="note" style={{ width: `${noteWidth(n.amount_msat)}px` }} />
           </span>
-          <span class="note-amount">{`${props.hubs ? `${shortHost(n.hub)} · ` : ""}${msatDigits(n.amount_msat)} sat`}</span>
+          <span class="note-amount">
+            {props.hubs ? `${shortHost(n.hub)} · ` : ""}
+            <Value value={said[i]!} />
+          </span>
           <span class="note-count">{n.known_to_hub ? "its hub knows it" : ""}</span>
         </div>
       ))}

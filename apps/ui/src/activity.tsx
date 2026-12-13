@@ -9,7 +9,7 @@ import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
 import { useDonees } from "./dust";
 import { costOnly, day, keyOf, shownHistory, signOf } from "./everyday";
-import { middle, msat, shortHost } from "./format";
+import { middle, msat, msatGroup, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { BearerLine } from "./bearer";
 import { hasWaitingBearer, openLookDue } from "./bearer-logic";
@@ -80,12 +80,16 @@ export function refreshCost(fee: number, failed: boolean): string {
   return failed ? "Not charged" : fee === 0 ? "Free" : `Fee ${msat(fee)}`;
 }
 
+/** The amounts of `rows`, listed together, as their lines say them (`msatGroup`); a line that says its cost only counts as none (History.kt `amountsSaid`). */
+export const amountsSaid = (rows: Item[]): string[] => msatGroup(rows.map((a) => (costOnly(a.kind) ? 0 : a.amount_msat)));
+
 /**
  * One thing that happened, as Android's row: an icon in a circle, what it was,
  * then a line each for whom it was with, what it said it was for, the code it
- * was paid at and where it stands or its day, and the amount at the end.
+ * was paid at and where it stands or its day, and the amount at the end, as
+ * `said` (from `amountsSaid` of the rows listed with it) or alone.
  */
-export function ActivityRow(props: { activity: Item; contact?: string | null; coming?: boolean; open?: () => void; now?: number }) {
+export function ActivityRow(props: { activity: Item; said?: string; contact?: string | null; coming?: boolean; open?: () => void; now?: number }) {
   const a = props.activity;
   const coming = props.coming ?? false;
   const ended = !coming && a.state === "failed";
@@ -101,6 +105,7 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
   const lines: { text: string; testid?: string; tone?: "error" | "pending" }[] = [];
   if (props.contact) lines.push({ text: `${a.kind === "sent" || a.kind === "dust_donation" ? "To" : "From"} ${props.contact}`, testid: "row-contact" });
   else if (a.kind === "dust_donation") lines.push({ text: `To ${shortHost(a.detail)}`, testid: "row-contact" });
+  else if (a.kind === "lightning" && a.to) lines.push({ text: `To ${a.to}`, testid: "row-contact" });
   if (a.memo) lines.push({ text: a.memo, testid: "row-memo" });
   if (a.code) lines.push({ text: `To ${middle(a.code)}`, testid: "row-code" });
   if (ended) lines.push({ text: failedState, tone: failed ? "error" : undefined });
@@ -121,7 +126,7 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
         ))}
       </span>
       <span class={`activity-amount ${amountTone}`}>
-        <Value value={costOnly(a.kind) ? refreshCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`} />
+        <Value value={costOnly(a.kind) ? refreshCost(a.fee_msat, failed) : `${sign}${props.said ?? msat(a.amount_msat)}`} />
       </span>
     </>
   );
@@ -175,6 +180,7 @@ export function Activity() {
   const [pending, setPending] = useState(false);
   const [bearer, setBearer] = useState<string | null>(null);
   const shown = linesOf(shownHistory(history ?? [], advanced), pending);
+  const said = amountsSaid([...incoming, ...shown]);
   return (
     <main class="page" data-testid="activity-page">
       <TopBar title="Activity" back={() => router.pop()}>
@@ -196,13 +202,14 @@ export function Activity() {
       />
       <PullToLook>
         <div class="activity-list">
-          {incoming.map((a) => (
-            <ActivityRow key={`coming-${a.id}`} activity={a} coming open={open(a)} now={now} />
+          {incoming.map((a, i) => (
+            <ActivityRow key={`coming-${a.id}`} activity={a} said={said[i]} coming open={open(a)} now={now} />
           ))}
-          {shown.map((a) => (
+          {shown.map((a, i) => (
             <ActivityRow
               key={keyOf(a)}
               activity={a}
+              said={said[incoming.length + i]}
               contact={names[keyOf(a)]}
               now={now}
               // A bearer note waiting shows its code, to hand over or take back.

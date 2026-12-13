@@ -769,13 +769,13 @@ internal fun Receive(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    when {
+                    withFraction(when {
                         way == Way.SILENT -> "Any amount, onchain"
                         way == Way.ADDRESS -> "Any amount"
                         way == Way.DONATIONS -> donations?.let { "${msat(it.minMsat)} to ${msat(it.maxMsat)}" } ?: "Any amount"
                         way == Way.BITCOIN -> amount?.let { sat(satAsked(it).toULong()) } ?: "Any amount"
                         else -> amount?.let { msat(it.toULong()) } ?: if (lightning) "Choose an amount" else "Any amount"
-                    },
+                    }),
                     modifier = Modifier.testTag("asking"),
                     style = MaterialTheme.typography.titleMedium,
                 )

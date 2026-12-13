@@ -92,7 +92,7 @@ export interface Scenario {
 }
 
 /** Open a top-level page: by Home's gear on a phone, by the rail on a desktop. */
-async function nav(page: Page, to: "settings") {
+export async function nav(page: Page, to: "settings") {
   const phone = page.getByTestId("to-settings");
   if (await phone.count()) await phone.click();
   else await page.getByTestId(`rail-${to}`).click();
@@ -412,7 +412,7 @@ const everyday = {
   notes,
 };
 /** Activity: by Home's handle on a phone, by the rail on a desktop. */
-const toActivity = async (page: Page) => {
+export const toActivity = async (page: Page) => {
   const rail = page.getByTestId("rail-activity");
   if (await rail.count()) await rail.click();
   else await page.getByTestId("to-activity").first().click();

@@ -71,6 +71,8 @@ class FeesTest {
         val via = invoiceFee(quote)
         assertEquals(listOf("Hub" to 100uL, "Swap provider" to 12_500uL), via.components)
         assertTrue(via.explanation.contains("routing"))
+        assertEquals("Invoice amount", via.amountLabel)
+        assertEquals(1_012_500uL, via.toProvider)
     }
 
     @Test

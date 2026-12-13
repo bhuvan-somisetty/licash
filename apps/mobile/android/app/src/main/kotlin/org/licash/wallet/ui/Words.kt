@@ -178,8 +178,11 @@ data class Protection(
 fun counterpart(kind: Kind, contact: String?): String? = contact?.let { if (kind == Kind.SENT) "To $it" else "From $it" }
 
 /** Whom a dust donation went to: `To hub.example`, from the URL its line holds. */
-fun donatedTo(activity: Activity): String? =
-    activity.detail.takeIf { activity.kind == Kind.DUST_DONATION && it.isNotBlank() }?.let { "To ${name(it)}" }
+fun donatedTo(activity: Activity): String? = when (activity.kind) {
+    Kind.DUST_DONATION -> activity.detail.takeIf { it.isNotBlank() }?.let { "To ${name(it)}" }
+    Kind.LIGHTNING -> activity.to?.let { "To $it" }
+    else -> null
+}
 
 /** How much of `balance` is protected, its reserves in contracts with it. */
 fun protection(balance: Balance): Protection =

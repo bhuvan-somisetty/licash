@@ -26,6 +26,14 @@ describe("fee parts", () => {
     expect(invoiceFee({ ...q, fee_msat: 9_000 }).components).toEqual([]);
   });
 
+  test("an invoice's breakdown says what reaches the provider apart from the invoice", () => {
+    const q = { ...invoiceQuote, amount_msat: 150_000, fee_msat: 1_250, provider: { ...invoiceQuote.provider, lock_fee_msat: 100, fee_msat: 1_150 } };
+    const fee = invoiceFee(q);
+    expect(fee.amountLabel).toBe("Invoice amount");
+    expect(fee.toProvider).toBe(151_150);
+    expect(fee.explanation).toContain("hub fee is separate");
+  });
+
   test("a fee's breakdown is titled a fee breakdown", () => {
     expect(breakdown(1, 2).title).toBe("Fee breakdown");
   });

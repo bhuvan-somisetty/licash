@@ -20,11 +20,14 @@ export function msatDigits(amount: number): string {
 }
 
 /**
- * `amounts` in msat, said to be compared (the parts of a fee, the rows of a card): all with three decimals when any has a fraction, so their lengths compare (`12.500`, `2.000`); as `msat` says them when none has (Format.kt `msatGroup`). A lone amount is `msat`.
+ * Compared amounts always show thousandths, including whole sats.
  */
 export function msatGroup(amounts: number[]): string[] {
-  if (amounts.every((a) => Math.round(a) % 1000 === 0)) return amounts.map(msat);
-  return amounts.map((a) => `${Math.floor(a / 1000).toLocaleString("en-US")}.${String(Math.round(a % 1000)).padStart(3, "0")} sat`);
+  return amounts.map(compared);
+}
+
+export function compared(a: number): string {
+  return `${Math.floor(a / 1000).toLocaleString("en-US")}.${String(Math.round(a % 1000)).padStart(3, "0")} sat`;
 }
 
 /**

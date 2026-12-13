@@ -12,7 +12,7 @@ import { failureOf } from "./core";
 import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
 import { msat, msatOf, shortHost } from "./format";
-import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Notice, Outcome, Problem, Qr, Sheet } from "./parts";
+import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Notice, Outcome, Problem, Qr, Sheet, Value } from "./parts";
 import { BEARER_CLAIMED, BEARER_DROP_WARNING, BEARER_ONCHAIN_SAYS, BEARER_ONCHAIN_TITLE, BEARER_WARNING, bearerHeldOnchain, attemptDrop, attemptTake, dropExpiry, dropHosts, makePlan, frameIndex, goneWords, isWaiting, stateWords, takePlan, takenFee } from "./bearer-logic";
 import { MoveCoinSheet } from "./move-in";
 import { MOVE_COIN_TITLE } from "./move-in-logic";
@@ -291,7 +291,7 @@ export function BearerLine(props: { id: string; close: () => void }) {
   if (!checked || !items) return null;
   return (
     <Sheet title="Bearer note" close={props.close}>
-      {found ? <p class="line-text center" data-testid="bearer-gone-amount">{msat(found.amount_msat)}</p> : null}
+      {found ? <p class="line-text center" data-testid="bearer-gone-amount"><Value value={msat(found.amount_msat)} /></p> : null}
       <p class="line-text center wrap" data-testid="bearer-gone">
         {found ? goneWords(found) : "No longer waiting"}
       </p>

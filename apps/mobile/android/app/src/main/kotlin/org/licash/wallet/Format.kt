@@ -29,15 +29,11 @@ fun msatDigits(amount: ULong): String {
     return whole + "." + rest.toString().padStart(3, '0').trimEnd('0')
 }
 
-/**
- * [amounts] in msat, said to be compared (the parts of a fee, the rows of a
- * card): `12.500 sat`, all with three decimals when any has a fraction, so
- * their lengths compare; as [msat] when none has. A lone amount is [msat].
- */
-fun msatGroup(amounts: List<ULong>): List<String> {
-    if (amounts.all { it % MSAT_PER_SAT == 0uL }) return amounts.map(::msat)
-    return amounts.map { "${digits(it / MSAT_PER_SAT)}.${(it % MSAT_PER_SAT).toString().padStart(3, '0')} sat" }
-}
+/** Compared amounts always show thousandths, including whole sats. */
+fun compared(amount: ULong): String =
+    "${digits(amount / MSAT_PER_SAT)}.${(amount % MSAT_PER_SAT).toString().padStart(3, '0')} sat"
+
+fun msatGroup(amounts: List<ULong>): List<String> = amounts.map(::compared)
 
 /**
  * What a line received added to the balance, in msat: its amount less its

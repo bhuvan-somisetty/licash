@@ -222,7 +222,7 @@ describe("coverage", () => {
     const least = hubCover("h", { hub: "h", available_msat: 7_843_000, pending_msat: 0 }, live, []);
     expect(least).toMatchObject({ missing: 512, exposed: 512, protectedAll: false });
     expect(least.says).toBe("7,331 of 7,843 sat protected, 512 sat not");
-    expect(protectedNow(least, 7_331_000, 7_843_000)).toBe("7,331 of 7,843 sat");
+    expect(protectedNow(least, 7_331_000, 7_843_000)).toBe("7,331.000 of 7,843.000 sat");
     // Compared, so to the same decimals.
     expect(protectedNow(least, 7_331_000, 7_331_150)).toBe("7,331.000 of 7,331.150 sat");
     // Nothing protected, or no contract: any amount is said.

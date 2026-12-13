@@ -17,6 +17,7 @@ export interface FeeBreakdown {
   title: string;
   totalLabel: string;
   amountLabel: string;
+  toProvider?: number;
 }
 
 const NOT_SUPPLIED = "This total includes the quoted costs. Separate hub, provider and miner charges were not supplied.";
@@ -71,13 +72,17 @@ export function payoutFee(amount: number, fee: number, hub: number, provider: nu
 /** A Lightning invoice's fee as quoted: the hub's on the lock and the swap provider's, Lightning routing in it. */
 export function invoiceFee(quote: InvoiceQuote): FeeBreakdown {
   const p = quote.provider;
-  const parts = feeParts(quote.fee_msat, [
-    ["Hub", p.lock_fee_msat],
-    ["Swap provider", p.fee_msat],
+  return lightningFee(quote.amount_msat, quote.fee_msat, p.lock_fee_msat, p.fee_msat);
+}
+
+export function lightningFee(amount: number, fee: number, hub: number, provider: number): FeeBreakdown {
+  const parts = feeParts(fee, [
+    ["Hub", hub],
+    ["Swap provider", provider],
   ]);
   return parts.length
-    ? breakdown(quote.amount_msat, quote.fee_msat, { components: parts, explanation: "The swap provider's fee includes Lightning routing." })
-    : breakdown(quote.amount_msat, quote.fee_msat);
+    ? breakdown(amount, fee, { components: parts, amountLabel: "Invoice amount", toProvider: amount + provider, explanation: "The swap provider receives the invoice amount plus its fee, including Lightning routing. The hub fee is separate." })
+    : breakdown(amount, fee);
 }
 
 /** A move's fee as recorded: the hub's on the lock and the swap provider's. */

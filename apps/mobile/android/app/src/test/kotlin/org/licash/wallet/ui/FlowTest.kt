@@ -3,11 +3,13 @@ package org.licash.wallet.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.licash.core.Activity
 import org.licash.core.Kind
 import org.licash.core.NoteLine
 import org.licash.core.NotesOf
 import org.licash.core.NotesPaid
 import org.licash.core.PaidTo
+import org.licash.core.State
 
 class FlowTest {
     private fun note(amount: ULong) = NoteLine(
@@ -129,6 +131,45 @@ class FlowTest {
         assertEquals("3 in, 1 kept", refreshedNotes(refreshed))
         // Given up, it spent none.
         assertNull(refreshedNotes(NotesOf(spent = emptyList(), made = emptyList(), paid = emptyList())))
+    }
+
+    private fun lightning(asked: ULong, state: State = State.DONE) =
+        Activity(id = "l", kind = Kind.LIGHTNING, state = state, amountMsat = asked, feeMsat = 0uL, detail = "", at = null)
+
+    private val passedOn = Flow(
+        listOf(262_144uL),
+        listOf(Bucket(PaidTo.PAYEE, 151_250uL, listOf(151_250uL)), Bucket(PaidTo.HUB, 1_000uL, emptyList()), Bucket(PaidTo.KEPT, 110_000uL, listOf(110_000uL))),
+    )
+
+    @Test
+    fun amounts_drawn_have_three_decimals_always_the_decimals_small() {
+        assertEquals("150.000", fixed(150_000uL))
+        assertEquals("151.250", fixed(151_250uL))
+        assertEquals("1,234,567.500", fixed(1_234_567_500uL))
+        assertEquals("0.001", fixed(1uL))
+        val said = smallDecimals("Provider · 151.250 sat")
+        assertEquals("Provider · 151.250 sat", said.text)
+        assertEquals(listOf(".250"), said.spanStyles.map { said.text.substring(it.start, it.end) })
+        assertEquals(emptyList<Any>(), smallDecimals("2 notes in, 1 out.").spanStyles)
+    }
+
+    @Test
+    fun a_lightning_payment_done_went_to_its_provider_which_paid_the_invoice_and_kept_a_fee() {
+        assertEquals("Provider", notesTo(Kind.LIGHTNING, PaidTo.PAYEE))
+        assertEquals("Payee", notesTo(Kind.SENT, PaidTo.PAYEE))
+        assertEquals("Invoice", shortTo(Kind.LIGHTNING, PaidTo.PAYEE))
+        val onward = onwardOf(lightning(150_000uL), passedOn)!!
+        assertEquals(Onward(150_000uL, 1_250uL), onward)
+        assertEquals(listOf("Invoice" to 150_000uL, "Provider fee" to 1_250uL), onwardLines(onward))
+        assertEquals(listOf("Invoice" to 150_000uL), onwardLines(Onward(150_000uL, 0uL)))
+    }
+
+    @Test
+    fun no_continuation_while_pending_or_for_another_kind_or_if_less_got_than_asked() {
+        assertNull(onwardOf(lightning(150_000uL, State.PENDING), passedOn))
+        assertNull(onwardOf(lightning(150_000uL, State.FAILED), passedOn))
+        assertNull(onwardOf(lightning(200_000uL), passedOn))
+        assertNull(onwardOf(lightning(150_000uL).copy(kind = Kind.SENT), passedOn))
     }
 
     @Test

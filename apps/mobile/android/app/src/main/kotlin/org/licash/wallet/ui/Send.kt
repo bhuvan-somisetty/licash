@@ -85,6 +85,7 @@ import org.licash.wallet.alreadyReceived
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.explain
+import org.licash.wallet.compared
 import org.licash.wallet.msat
 import org.licash.wallet.msatFeeOf
 import org.licash.wallet.host
@@ -121,7 +122,7 @@ private sealed interface Step {
         val all: Boolean = false,
     ) : Step
     data class Visit(val code: String, val asked: ULong?) : Step
-    data class Invoice(val text: String, val quote: InvoiceQuote) : Step
+    data class Invoice(val text: String, val quote: InvoiceQuote, val address: String? = null) : Step
     /** A Lightning Address or LNURL, what it takes known: how much, to choose. */
     data class Lnurl(val pay: LnurlPay) : Step
     data class Address(val address: String) : Step
@@ -371,7 +372,8 @@ fun Send(
     suspend fun invoicing(pay: LnurlPay, amount: ULong): Step {
         step = Step.Quoting
         val invoice = engine.lnurlInvoice(pay, amount).getOrElse { return Step.Failed(explain(it)) }
-        return engine.invoiceQuote(invoice).fold({ Step.Invoice(invoice, it) }, { tooLittle(it) })
+        val address = pay.payee.takeIf { '@' in it }
+        return engine.invoiceQuote(invoice).fold({ Step.Invoice(invoice, it, address) }, { tooLittle(it) })
     }
 
     // What it takes asked first: an amount to choose, unless it takes one only.
@@ -487,19 +489,19 @@ fun Send(
         }
     }
 
-    fun requoteInvoice(text: String) {
+    fun requoteInvoice(invoice: Step.Invoice) {
         step = Step.Busy("Getting a price")
         scope.launch(stages.begin()) {
-            step = engine.invoiceQuote(text).fold({ Step.Invoice(text, it) }, { Step.Failed(explain(it)) })
+            step = engine.invoiceQuote(invoice.text).fold({ invoice.copy(quote = it) }, { Step.Failed(explain(it)) })
         }
     }
 
-    fun payInvoice(text: String, quote: InvoiceQuote) {
+    fun payInvoice(invoice: Step.Invoice) {
         step = Step.Busy(PAYING)
         scope.launch(stages.begin()) {
-            step = engine.payInvoice(text, quote).fold(
+            step = engine.payInvoice(invoice.text, invoice.quote, invoice.address).fold(
                 { if (it.state == State.DONE) Step.Paid(it.amountMsat, it.feeMsat) else Step.Later(it) },
-                { e -> unpaid(e, { requoteInvoice(text) }) { payInvoice(text, quote) } },
+                { e -> unpaid(e, { requoteInvoice(invoice) }) { payInvoice(invoice) } },
             )
         }
     }
@@ -701,7 +703,7 @@ fun Send(
                                 back,
                             )
                             Step.Quoting -> Middle("Getting a price…")
-                            is Step.Invoice -> Invoice(s.quote, { payInvoice(s.text, s.quote) }) {
+                            is Step.Invoice -> Invoice(s.quote, s.address, { payInvoice(s) }) {
                                 if (ui.developer) {
                                     Providers {
                                         engine.invoiceOffers(s.text).map { offers ->
@@ -712,7 +714,7 @@ fun Send(
                                                     msatFeeOf(o.feeMsat, o.amountMsat),
                                                     "from ${name(o.hub)}",
                                                     o == s.quote,
-                                                ) { step = Step.Invoice(s.text, o) }
+                                                ) { step = s.copy(quote = o) }
                                             }
                                         }
                                     }
@@ -949,8 +951,8 @@ private fun costs(
     arrives: String,
     breakdown: FeeBreakdown = FeeBreakdown(amount, fee),
 ): List<Fact> = listOfNotNull(
-    Fact("Fee", if (fee == 0uL) "None" else msat(fee), "fee", share(fee, amount), breakdown),
-    if (fee > 0uL) Fact("Total", msat(amount + fee), "total") else null,
+    Fact("Fee", if (fee == 0uL) "None" else compared(fee), "fee", share(fee, amount), breakdown),
+    if (fee > 0uL) Fact("Total", compared(amount + fee), "total") else null,
     Fact("Arrives", arrives, "arrives"),
 )
 
@@ -975,7 +977,7 @@ private fun Confirm(
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
-        Text(msat(amount), modifier = Modifier.testTag("paying"), style = Heading)
+        Text(figureFraction(compared(amount)), modifier = Modifier.testTag("paying"), style = Heading)
         head()
         Facts(facts)
         Waited(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -1037,7 +1039,7 @@ private fun Paying(
         if (s.asked == null) {
             AmountField(amount, { amount = it })
         } else {
-            Text(msat(s.asked), modifier = Modifier.testTag("paying"), style = Heading)
+            Text(figureFraction(msat(s.asked)), modifier = Modifier.testTag("paying"), style = Heading)
         }
         if (!s.visit) {
             Facts(
@@ -1222,11 +1224,12 @@ private fun Providers(load: suspend () -> Result<List<Offer>>) {
  * it not pay. `more` under the button.
  */
 @Composable
-private fun Invoice(quote: InvoiceQuote, pay: () -> Unit, more: @Composable () -> Unit) {
+private fun Invoice(quote: InvoiceQuote, address: String?, pay: () -> Unit, more: @Composable () -> Unit) {
     val provider = quote.provider
     Confirm(
         quote.amountMsat,
         costs(quote.amountMsat, quote.feeMsat, "In seconds", invoiceFee(quote)) + listOfNotNull(
+            address?.let { Fact("To", it, "to") },
             Fact("From", name(quote.hub), "from"),
             Fact("Through", provider.name ?: host(provider.url), "through"),
         ),

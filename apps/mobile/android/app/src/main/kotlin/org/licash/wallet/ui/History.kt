@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -39,7 +39,7 @@ import org.licash.core.Kind
 import org.licash.core.State
 import org.licash.wallet.Ui
 import org.licash.wallet.key
-import org.licash.wallet.msat
+import org.licash.wallet.msatGroup
 
 /**
  * Activity: what came in and went out, the newest first, what is on its
@@ -51,6 +51,7 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -
     val now = System.currentTimeMillis() / 1000
     var pending by rememberSaveable { mutableStateOf(false) }
     val lines = lines(ui, pending)
+    val said = amountsSaid(ui.incoming + lines)
     LaunchedEffect(Unit) { engine.lookIntoBearersOnOpen() }
     PullToLook(engine, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("history")) {
@@ -74,11 +75,11 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -
                     )
                 }
             }
-            items(ui.incoming, key = { "coming " + it.id }) { activity ->
-                ActivityRow(activity, now, coming = true) { open(activity) }
+            itemsIndexed(ui.incoming, key = { _, it -> "coming " + it.id }) { i, activity ->
+                ActivityRow(activity, said[i], now, coming = true) { open(activity) }
             }
-            items(lines, key = { it.key }) { activity ->
-                ActivityRow(activity, now, contact = ui.contacts[activity.key]) {
+            itemsIndexed(lines, key = { _, it -> it.key }) { i, activity ->
+                ActivityRow(activity, said[ui.incoming.size + i], now, contact = ui.contacts[activity.key]) {
                     // A bearer note waiting shows its code, to hand over or take back.
                     if (activity.kind == Kind.BEARER && activity.state == State.PENDING) bearer(activity.detail) else open(activity)
                 }
@@ -86,6 +87,13 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, bearer: (String) -
         }
     }
 }
+
+/**
+ * The amounts of [rows], listed together, as their lines say them ([msatGroup]);
+ * a line that says its cost only has no amount to say, and counts as none.
+ */
+internal fun amountsSaid(rows: List<Activity>): List<String> =
+    msatGroup(rows.map { if (costOnly(it)) 0uL else it.amountMsat })
 
 /** The filters of Activity: everything, or what is still pending. */
 internal const val ALL = "All"
@@ -118,7 +126,7 @@ internal fun failedLineState(activity: Activity): String = when {
  * its day.
  */
 @Composable
-private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, contact: String? = null, open: () -> Unit) {
+private fun ActivityRow(activity: Activity, said: String, now: Long, coming: Boolean = false, contact: String? = null, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ended = !coming && activity.state == State.FAILED
     val failedState = failedLineState(activity)
@@ -213,8 +221,7 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            if (costOnly(activity)) refreshCost(activity.feeMsat, activity.state)
-            else "$sign${msat(activity.amountMsat)}",
+            withFraction(if (costOnly(activity)) refreshCost(activity.feeMsat, activity.state) else "$sign$said"),
             style = Amounts,
             color = when {
                 failed -> colors.error

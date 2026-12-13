@@ -13,25 +13,31 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import org.licash.core.Activity
 import org.licash.core.Kind
 import org.licash.core.NotesOf
 import org.licash.core.PaidTo
 import org.licash.core.State
-import org.licash.wallet.msat
-import org.licash.wallet.msatDigits
+import org.licash.wallet.MSAT_PER_SAT
+import org.licash.wallet.digits
 
 /*
  * The notes a line of the history spent and made, drawn: each a bar as long
@@ -124,10 +130,51 @@ internal fun shortTo(kind: Kind, to: PaidTo?): String = when (to) {
     null -> "Yours"
 }
 
+/** Whom the notes of a part went to, in a word: as [shortTo], but a Lightning payment's notes went to its provider, not to the invoice (that is [onwardOf]). */
+internal fun notesTo(kind: Kind, to: PaidTo?): String =
+    if (kind == Kind.LIGHTNING && to == PaidTo.PAYEE) "Provider" else shortTo(kind, to)
+
+/** `12,345.600`, `150.000`: [amount] msat in sat with three decimals always, so amounts drawn together compare by length. */
+internal fun fixed(amount: ULong): String =
+    "${digits(amount / MSAT_PER_SAT)}.${(amount % MSAT_PER_SAT).toString().padStart(3, '0')}"
+
+private val DECIMALS = Regex("""(?<=\d)\.\d{3}(?!\d)""")
+
+/** [text] with the three decimals of each amount in it smaller, as an amount in a value slot is (`withFraction`). */
+internal fun smallDecimals(text: String): AnnotatedString = buildAnnotatedString {
+    var done = 0
+    for (found in DECIMALS.findAll(text)) {
+        append(text.substring(done, found.range.first))
+        withStyle(SpanStyle(fontSize = 0.8.em)) { append(found.value) }
+        done = found.range.last + 1
+    }
+    append(text.substring(done))
+}
+
+/** What a Lightning payment's provider did with the notes it got: paid the invoice [invoice], kept [fee] msat. */
+internal data class Onward(val invoice: ULong, val fee: ULong)
+
+/** The rows of [onward], as drawn: the invoice paid, and the provider's fee if it kept any. */
+internal fun onwardLines(onward: Onward): List<Pair<String, ULong>> =
+    listOfNotNull("Invoice" to onward.invoice, ("Provider fee" to onward.fee).takeIf { onward.fee > 0uL })
+
+/**
+ * For a Lightning payment done: the notes its provider got (the invoice's
+ * amount and its own fee) as the invoice paid and the fee kept. Null for any
+ * other, or if what the provider got is less than the invoice asked.
+ */
+internal fun onwardOf(activity: Activity, flow: Flow): Onward? {
+    if (activity.kind != Kind.LIGHTNING || activity.state != State.DONE || activity.amountMsat == 0uL) return null
+    val got = flow.out.firstOrNull { it.to == PaidTo.PAYEE }?.amount ?: 0uL
+    return if (got >= activity.amountMsat) Onward(activity.amountMsat, got - activity.amountMsat) else null
+}
+
 private val ROW = 22.dp
 private val BAR = 14.dp
 private val HEAD = 22.dp
-private val LABEL = 46.dp
+private val LABEL = 64.dp
+private val INDENT = 12.dp
+private val AMBER = Color(0xFFC98A2B)
 
 /** A bar's color by whom it went to; spent, `null`. */
 @Composable
@@ -136,7 +183,7 @@ private fun colors(): (PaidTo?) -> Color {
     return { to ->
         when (to) {
             PaidTo.PAYEE, PaidTo.ITSELF -> scheme.primary
-            PaidTo.HUB -> Color(0xFFC98A2B)
+            PaidTo.HUB -> AMBER
             PaidTo.KEPT -> scheme.secondary
             null -> scheme.primary
         }
@@ -159,12 +206,16 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
     val shown = flow.out.map { b -> b to b.notes.ifEmpty { listOf(b.amount) } }
     val most = (flow.spent + shown.flatMap { it.second }).maxOfOrNull(::bits)?.coerceAtLeast(1) ?: 1
     val leftRows = flow.spent.size.coerceAtLeast(1)
-    val rightRows = shown.sumOf { it.second.size }
+    val onwardRows = onwardOf(activity, flow)?.let(::onwardLines).orEmpty()
+    val rightRows = shown.sumOf { it.second.size } + onwardRows.size
     val height = maxOf(HEAD + ROW * leftRows, HEAD * shown.size + ROW * rightRows)
     val described = buildString {
-        append("Spent ").append(flow.spent.joinToString { msatDigits(it) }.ifEmpty { "none" }).append(". ")
+        append("Spent ").append(flow.spent.joinToString { fixed(it) }.ifEmpty { "none" }).append(". ")
         shown.forEach { (b, notes) ->
-            append(shortTo(activity.kind, b.to)).append(": ").append(notes.joinToString { msatDigits(it) }).append(". ")
+            append(notesTo(activity.kind, b.to)).append(": ").append(notes.joinToString { fixed(it) }).append(". ")
+            if (b.to == PaidTo.PAYEE && onwardRows.isNotEmpty()) {
+                append("Then ").append(onwardRows.joinToString(" ") { (name, amount) -> "$name: ${fixed(amount)}." }).append(" ")
+            }
         }
     }
     Text(
@@ -185,7 +236,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
 
         // Spent: bars ending at the column's edge, amounts outside.
         var y = (size.height - (HEAD + ROW * leftRows).toPx()) / 2
-        val heading = if (flow.spent.isEmpty()) from(activity.kind) else "Spent · ${msat(flow.spent.sumOf { it })}"
+        val heading = if (flow.spent.isEmpty()) from(activity.kind) else "Spent · ${fixed(flow.spent.sumOf { it })} sat"
         label(measurer, heading, small.copy(color = spentColor), 0f, y + text, leftEdge)
         y += HEAD.toPx()
         val ends = mutableListOf<Offset>()
@@ -193,7 +244,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
         for (amount in flow.spent) {
             val len = length(amount)
             bar(Offset(leftEdge - len, y + (row - BAR.toPx()) / 2), len, spentColor, 0.8f)
-            label(measurer, msatDigits(amount), small.copy(color = spentColor), 0f, y + text, leftEdge - len - 4.dp.toPx(), end = true)
+            label(measurer, fixed(amount), small.copy(color = spentColor), 0f, y + text, leftEdge - len - 4.dp.toPx(), end = true)
             ends += Offset(leftEdge, y + row / 2)
             y += row
         }
@@ -204,7 +255,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
         y = (size.height - (HEAD * shown.size + ROW * rightRows).toPx()) / 2
         for ((bucket, notes) in shown) {
             val color = colorOf(bucket.to)
-            val title = "${shortTo(activity.kind, bucket.to)} · ${msat(bucket.amount)}"
+            val title = "${notesTo(activity.kind, bucket.to)} · ${fixed(bucket.amount)} sat"
             label(measurer, title, small.copy(color = color), rightEdge, y + text, w - rightEdge)
             y += HEAD.toPx()
             val faint = pending && bucket.notes.isEmpty() && bucket.to != PaidTo.HUB
@@ -212,8 +263,24 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
                 val len = length(amount)
                 curve(middle, Offset(rightEdge, y + row / 2), color.copy(alpha = if (faint) 0.25f else 0.55f))
                 bar(Offset(rightEdge, y + (row - BAR.toPx()) / 2), len, color, if (faint) 0.35f else 1f)
-                label(measurer, msatDigits(amount), small.copy(color = color), rightEdge + len + 4.dp.toPx(), y + text, w - rightEdge - len - 4.dp.toPx())
+                label(measurer, fixed(amount), small.copy(color = color), rightEdge + len + 4.dp.toPx(), y + text, w - rightEdge - len - 4.dp.toPx())
                 y += row
+            }
+            if (bucket.to == PaidTo.PAYEE && onwardRows.isNotEmpty()) {
+                // The provider passes it on: a dotted line from its note down to the invoice paid and the fee it kept.
+                val dots = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx()))
+                val stem = rightEdge + 6.dp.toPx()
+                val last = y + row * (onwardRows.size - 0.5f)
+                dotted(Offset(stem, y - (row - BAR.toPx()) / 2), Offset(stem, last), color, dots)
+                for ((name, amount) in onwardRows) {
+                    val tone = if (name == "Invoice") color else AMBER
+                    val mid = y + row / 2
+                    dotted(Offset(stem, mid), Offset(rightEdge + INDENT.toPx(), mid), tone, dots)
+                    drawCircle(tone, radius = 3.dp.toPx(), center = Offset(rightEdge + INDENT.toPx() + 3.dp.toPx(), mid))
+                    val at = INDENT.toPx() + 8.dp.toPx()
+                    label(measurer, "$name · ${fixed(amount)}", small.copy(color = tone), rightEdge + at, y + text, w - rightEdge - at)
+                    y += row
+                }
             }
         }
         drawCircle(spentColor, radius = 3.dp.toPx(), center = middle)
@@ -234,7 +301,12 @@ private fun DrawScope.curve(a: Offset, b: Offset, color: Color) {
     drawPath(path, color, style = Stroke(width = 1.5.dp.toPx()))
 }
 
-/** `text` on one line at most `width` wide from `x`, or ending at `x + width` if `end`. */
+/** A dotted line from `a` to `b`. */
+private fun DrawScope.dotted(a: Offset, b: Offset, color: Color, dots: PathEffect) {
+    drawLine(color.copy(alpha = 0.7f), a, b, strokeWidth = 1.5.dp.toPx(), pathEffect = dots)
+}
+
+/** `text` on one line at most `width` wide from `x`, or ending at `x + width` if `end`, its amounts' decimals smaller. */
 private fun DrawScope.label(
     measurer: TextMeasurer,
     text: String,
@@ -246,7 +318,7 @@ private fun DrawScope.label(
 ) {
     if (width <= 0f) return
     val laid = measurer.measure(
-        text,
+        smallDecimals(text),
         style,
         overflow = TextOverflow.Ellipsis,
         maxLines = 1,

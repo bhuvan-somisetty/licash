@@ -45,6 +45,7 @@ export interface Activity {
   memo: string | null;
   from: string | null;
   code: string | null;
+  to?: string | null;
 }
 
 /** How automatic backups to a folder stand (Android's `AutoBackup`): where, when last written (ms) and why the last try failed. */

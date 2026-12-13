@@ -115,8 +115,8 @@ class FormatTest {
     }
 
     @Test
-    fun compared_amounts_all_show_three_decimals_when_any_has_a_fraction() {
-        assertEquals(listOf("1 sat", "2 sat"), msatGroup(listOf(1_000uL, 2_000uL)))
+    fun compared_amounts_all_show_three_decimals() {
+        assertEquals(listOf("1.000 sat", "2.000 sat"), msatGroup(listOf(1_000uL, 2_000uL)))
         assertEquals(listOf("1.500 sat", "2.000 sat", "0.001 sat"), msatGroup(listOf(1_500uL, 2_000uL, 1uL)))
         assertEquals(listOf("12,345.000 sat", "0.500 sat"), msatGroup(listOf(12_345_000uL, 500uL)))
         // A lone amount is said by msat, trimmed.

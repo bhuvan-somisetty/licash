@@ -104,7 +104,7 @@ private object AsSat : VisualTransformation {
         val g = groupedAmount(typed)
         val shown = g.text + " sat"
         return TransformedText(
-            AnnotatedString(shown),
+            withFraction(shown),
             object : OffsetMapping {
                 override fun originalToTransformed(offset: Int) = g.at[offset.coerceIn(0, typed.length)]
 

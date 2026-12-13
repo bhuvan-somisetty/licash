@@ -3,7 +3,6 @@
 // spent on the left, those made on the right by whom they went to. The
 // numbers and the words are here; the drawing is notes-flow.tsx.
 
-import { msat } from "./format";
 import type { Activity, NotesOf } from "./types";
 
 export type PaidTo = NotesOf["paid"][number]["to"];
@@ -85,26 +84,69 @@ export function shortTo(kind: Activity["kind"], to: PaidTo | null): string {
   }
 }
 
+/** Whom the notes of a part went to, in a word: as `shortTo`, but a Lightning payment's notes went to its provider, not to the invoice (that is `onwardOf`). */
+export const notesTo = (kind: Activity["kind"], to: PaidTo | null): string => (kind === "lightning" && to === "payee" ? "Provider" : shortTo(kind, to));
+
+/** `12,345.600`, `150.000`: `amount` msat in sat with three decimals always, so amounts drawn together compare by length. */
+export function fixed(amount: number): string {
+  const whole = Math.floor(amount / 1000);
+  return `${whole.toLocaleString("en-US")}.${String(Math.round(amount % 1000)).padStart(3, "0")}`;
+}
+
+/** `text` in runs, the three decimals of each amount in it flagged small (Flow.kt `smallDecimals`). */
+export function decimalRuns(text: string): { text: string; small: boolean }[] {
+  const runs: { text: string; small: boolean }[] = [];
+  let done = 0;
+  for (const found of text.matchAll(/\d(\.\d{3})(?!\d)/g)) {
+    const at = found.index + 1;
+    if (at > done) runs.push({ text: text.slice(done, at), small: false });
+    runs.push({ text: found[1]!, small: true });
+    done = at + 4;
+  }
+  if (done < text.length) runs.push({ text: text.slice(done), small: false });
+  return runs;
+}
+
 /** The drawing's heading over what was spent. */
-export const spentHeading = (flow: Flow, kind: Activity["kind"]): string => (flow.spent.length === 0 ? from(kind) : `Spent · ${msat(flow.spent.reduce((s, n) => s + n, 0))}`);
+export const spentHeading = (flow: Flow, kind: Activity["kind"]): string => (flow.spent.length === 0 ? from(kind) : `Spent · ${fixed(flow.spent.reduce((s, n) => s + n, 0))} sat`);
+
+/** What a Lightning payment's provider did with the notes it got: paid the invoice `invoice`, kept `fee` msat. */
+export interface Onward {
+  invoice: number;
+  fee: number;
+}
+
+/** The rows of `onward`, as drawn: the invoice paid, and the provider's fee if it kept any. */
+export function onwardLines(onward: Onward): [string, number][] {
+  return onward.fee > 0 ? [["Invoice", onward.invoice], ["Provider fee", onward.fee]] : [["Invoice", onward.invoice]];
+}
+
+/** For a Lightning payment done: the notes its provider got (the invoice's amount and its own fee) as the invoice paid and the fee kept. Null for any other, or if what the provider got is less than the invoice asked. */
+export function onwardOf(activity: Pick<Activity, "kind" | "state" | "amount_msat">, flow: Flow): Onward | null {
+  if (activity.kind !== "lightning" || activity.state !== "done" || activity.amount_msat <= 0) return null;
+  const got = flow.out.find((b) => b.to === "payee")?.amount ?? 0;
+  return got >= activity.amount_msat ? { invoice: activity.amount_msat, fee: got - activity.amount_msat } : null;
+}
 
 // The drawing's measures, in the units of its own box (Flow.kt: dp).
 export const ROW = 22;
 export const BAR = 14;
 export const HEAD = 22;
-export const LABEL = 46;
+export const LABEL = 64;
 export const WIDTH = 360;
+export const INDENT = 12;
 
 /** A bar's length for `amount`, the longest of `flow` filling `longest` (at least one bit). */
 export const barLength = (amount: number, most: number, longest: number): number => (longest * Math.max(bits(amount), 1)) / Math.max(most, 1);
 
-/** The height the drawing needs, and the bar rows on each side. */
-export function sizeOf(flow: Flow): { height: number; left: number; right: number; most: number } {
+/** The height the drawing needs, and the bar rows on each side; `onward` adds its rows under its part. */
+export function sizeOf(flow: Flow, onward: Onward | null = null): { height: number; left: number; right: number; most: number } {
   const shown = flow.out.map((b) => (b.notes.length ? b.notes : [b.amount]));
   const most = Math.max(1, ...flow.spent.map(bits), ...shown.flat().map(bits));
   const left = Math.max(flow.spent.length, 1);
   const right = shown.reduce((s, n) => s + n.length, 0);
-  return { height: Math.max(HEAD + ROW * left, HEAD * shown.length + ROW * right), left, right, most };
+  const onwardRows = onward ? onwardLines(onward).length : 0;
+  return { height: Math.max(HEAD + ROW * left, HEAD * shown.length + ROW * (right + onwardRows)), left, right, most };
 }
 
 /** `text` cut with an ellipsis to fit `width` units at about `em` units a character. */

@@ -2071,9 +2071,9 @@ class Engine(context: Context) {
      * for a lock of notes at its hub, for no more than the provider and the
      * hub's lock fee quoted. Done, or under way.
      */
-    suspend fun payInvoice(text: String, quote: InvoiceQuote): Result<Activity> = io {
+    suspend fun payInvoice(text: String, quote: InvoiceQuote, address: String?): Result<Activity> = io {
         val provider = quote.provider
-        val paid = locked { it.payInvoiceVia(text, quote.hub, provider.url, provider.feeMsat, provider.lockFeeMsat) }
+        val paid = locked { it.payInvoiceViaAddress(text, quote.hub, provider.url, provider.feeMsat, provider.lockFeeMsat, address) }
         refresh()
         poke()
         paid

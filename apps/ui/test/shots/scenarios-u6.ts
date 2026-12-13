@@ -125,6 +125,14 @@ export const scenariosU6: Record<string, Scenario> = {
     () => ({ scanned: { type: "invoice", amount_msat: 20_000_000, description: null }, invoice_offers: [invoice] }),
     paste(INVOICE, (p) => p.getByTestId("send-review").waitFor()),
   ),
+  "send-invoice-fee-sheet": over(
+    "details-sent",
+    () => ({ scanned: { type: "invoice", amount_msat: 150_000, description: null }, invoice_offers: [{ ...invoice, amount_msat: 150_000, fee_msat: 1_250, provider: { ...invoice.provider, fee_msat: 1_150, lock_fee_msat: 100 } }] }),
+    paste(INVOICE, async (p) => {
+      await p.getByTestId("fee").click();
+      await p.getByTestId("fee-sheet").waitFor();
+    }),
+  ),
   "send-invoice-providers": over(
     "details-sent",
     () => ({ scanned: { type: "invoice", amount_msat: 20_000_000, description: null }, invoice_offers: [invoice, { ...invoice, fee_msat: 9_000_000, provider: { ...invoice.provider, url: "https://pricey.example.org", name: null, fee_msat: 8_000_000 } }] }),

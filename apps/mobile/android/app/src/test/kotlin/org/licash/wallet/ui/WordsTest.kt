@@ -521,4 +521,11 @@ class WordsTest {
         assertNull(donatedTo(donation("")))
         assertNull(donatedTo(donation("https://hub.example", Kind.SENT)))
     }
+
+    @Test
+    fun a_lightning_payment_says_the_address_it_was_sent_to_if_known() {
+        val paid = Activity("l", Kind.LIGHTNING, State.DONE, 150_000uL, 1_250uL, "https://hub.example", null)
+        assertEquals("To alice@example.com", donatedTo(paid.copy(to = "alice@example.com")))
+        assertNull(donatedTo(paid))
+    }
 }

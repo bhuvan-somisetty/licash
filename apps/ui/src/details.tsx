@@ -16,6 +16,7 @@ import { ExplorerLink } from "./explorer";
 import { canShare, saveFile, shareFile, toBase64 } from "./files";
 import { FeeLine } from "./fee-sheet";
 import { NotesFlow } from "./notes-flow-view";
+import { notesTo } from "./notes-flow";
 import { atBlock } from "./vault-logic";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
@@ -283,7 +284,7 @@ export function DetailsPage() {
       {advanced && notes && (notes.spent.length > 0 || notes.made.length > 0) ? (
         <More label="Notes">
           <NotesFlow activity={activity} notes={notes} />
-          <NotesBreakdown notes={notes} />
+          <NotesBreakdown notes={notes} kind={activity.kind} />
         </More>
       ) : null}
       {exporting ? (
@@ -392,6 +393,7 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
         rows = (
           <>
             {failed ? <Fee label="Refund fee" fee={a.fee_msat} of={a.amount_msat} testid="refund-fee" /> : costs()}
+            {a.to ? <Line label="To" value={a.to} testid="to" /> : null}
             {hub("From", d.hub)}
             <Line label="Through" value={<Host url={d.provider} />} testid="through" />
           </>
@@ -578,18 +580,21 @@ function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { 
 }
 
 /** What each part of a payment spent in notes paid, and the notes it spent and made, the largest first (Android's notes breakdown). */
-const PAID_TO: Record<string, string> = { payee: "Payee", itself: "Your own notes", hub: "Hub fee", kept: "Kept by you" };
+const PAID_TO: Record<string, string> = { itself: "Your own notes", hub: "Hub fee", kept: "Kept by you" };
 
-function NotesBreakdown(props: { notes: NotesOf }) {
+function NotesBreakdown(props: { notes: NotesOf; kind: Activity["kind"] }) {
   const { spent, made, paid } = props.notes;
-  const notes = (title: string, list: NotesOf["spent"], testid: string) =>
-    list.length ? (
+  const notes = (title: string, list: NotesOf["spent"], testid: string) => {
+    const said = msatGroup(list.map((n) => n.amount_msat));
+    return list.length ? (
       <Group title={`${title} (${list.length})`}>
-        {list.map((n) => (
-          <Line key={n.id} label={<Host url={n.hub} />} value={msat(n.amount_msat)} testid={testid} />
+        {list.map((n, i) => (
+          <Line key={n.id} label={<Host url={n.hub} />} value={said[i]!} testid={testid} />
         ))}
       </Group>
     ) : null;
+  };
+  const paidSaid = msatGroup(paid.map((p) => p.amount_msat));
   return (
     <div class="stack" data-testid="notes-breakdown">
       {notes("Notes spent", spent, "note-spent")}
@@ -597,7 +602,7 @@ function NotesBreakdown(props: { notes: NotesOf }) {
       {paid.length ? (
         <Group title="What they paid">
           {paid.map((p, i) => (
-            <Line key={i} label={PAID_TO[p.to] ?? p.to} value={msat(p.amount_msat)} testid="note-paid" />
+            <Line key={i} label={p.to === "payee" ? notesTo(props.kind, p.to) : (PAID_TO[p.to] ?? p.to)} value={paidSaid[i]!} testid="note-paid" />
           ))}
         </Group>
       ) : null}

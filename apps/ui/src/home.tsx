@@ -6,7 +6,7 @@ import { useEffect, useState } from "preact/hooks";
 import { VaultCards, VaultStepCard, useVaultStep } from "./vaults";
 import { ProtectionShares } from "./money";
 import { ConnectionDot, useAnswer, useCore, useDesktop } from "./app";
-import { ActivityRow } from "./activity";
+import { ActivityRow, amountsSaid } from "./activity";
 import { FirstCatchUp } from "./catching-up";
 import { NotSaved } from "./browser-controls";
 import { KeepOpenBanner } from "./keep-open";
@@ -171,6 +171,7 @@ export function Home(props: { state: HostState }) {
   // Grayed with nothing to send, but still taking a tap: it says what is missing (Funding.kt `canSend`).
   const canSend = !balance || totalMsat(balance) > 0 || hasVault(contracts);
   const recent = [...props.state.incoming, ...shownHistory(history ?? [], advanced)];
+  const recentSaid = amountsSaid(recent.slice(0, 8));
   const names = { ...useContactNames(history), ...useDonees(history) };
   const balanceArea = (
     <div class="balance-area">
@@ -218,10 +219,11 @@ export function Home(props: { state: HostState }) {
             <h2 class="section-title">Recent activity</h2>
             {recent.length ? (
               <Group>
-                {recent.slice(0, 8).map((a) => (
+                {recent.slice(0, 8).map((a, i) => (
                   <ActivityRow
                     key={`${a.kind}-${a.id}`}
                     activity={a}
+                    said={recentSaid[i]}
                     coming={props.state.incoming.includes(a)}
                     contact={names[keyOf(a)]}
                     open={core.caps.details ? () => router.push({ page: "details", sub: keyOf(a) }) : undefined}

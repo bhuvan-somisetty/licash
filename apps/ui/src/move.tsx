@@ -8,10 +8,10 @@ import { useState } from "preact/hooks";
 import { useCore } from "./app";
 import { failureOf } from "./core";
 import { FeeLine } from "./fee-sheet";
-import { feeOf, host, msat } from "./format";
+import { feeOf, host, msat, msatGroup } from "./format";
 import { called } from "./prefs";
 import { amountOf, feeRose, moveFee, tried } from "./move-logic";
-import { Button, Field, Group, Problem, Say, Sheet } from "./parts";
+import { Button, Field, Group, Problem, Say, Sheet, Value } from "./parts";
 import { explain } from "./send-logic";
 import type { Activity, Failure, Holding, MoveQuote } from "./types";
 
@@ -24,7 +24,9 @@ function Choice(props: { on: boolean; title: string; value: string; sub?: string
         <span class="choice-title">{props.title}</span>
         {props.sub ? <span class="choice-sub">{props.sub}</span> : null}
       </span>
-      <span class="choice-value">{props.value}</span>
+      <span class="choice-value">
+        <Value value={props.value} />
+      </span>
     </label>
   );
 }
@@ -36,6 +38,7 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
   const [advanced] = useAdvanced();
   const { from } = props;
   const others = props.hubs.filter((h) => h.hub !== from.hub);
+  const available = msatGroup(others.map((o) => o.available_msat));
   const [to, setTo] = useState<string | null>(others[0]?.hub ?? null);
   const [text, setText] = useState("");
   const [offers, setOffers] = useState<MoveQuote[] | null>(null);
@@ -84,8 +87,8 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
       {offers === null ? (
         <>
           <Group title="To">
-            {others.map((o) => (
-              <Choice key={o.hub} name="move-to" on={to === o.hub} title={called(o.hub)} value={msat(o.available_msat)} pick={() => setTo(o.hub)} testid="move-to" />
+            {others.map((o, i) => (
+              <Choice key={o.hub} name="move-to" on={to === o.hub} title={called(o.hub)} value={available[i]!} pick={() => setTo(o.hub)} testid="move-to" />
             ))}
           </Group>
           <Field label="Amount (sat)" hint={`All ${msat(from.available_msat)} if empty`}>

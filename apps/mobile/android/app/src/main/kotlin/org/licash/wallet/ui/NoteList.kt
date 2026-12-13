@@ -18,7 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.licash.core.Notes
-import org.licash.wallet.msatDigits
+import org.licash.wallet.msatGroup
 
 /*
  * The notes held, in advanced mode, as a picture: each note a small note, as
@@ -35,7 +35,9 @@ internal fun noteSteps(amountMsat: ULong): Double =
 @Composable
 internal fun NoteList(notes: List<Notes>) {
     val colors = MaterialTheme.colorScheme
-    notes.sortedBy { it.amountMsat }.forEach { n ->
+    val sorted = notes.sortedBy { it.amountMsat }
+    val said = msatGroup(sorted.map { it.amountMsat })
+    sorted.forEachIndexed { i, n ->
         Row(
             Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("note"),
             verticalAlignment = Alignment.CenterVertically,
@@ -48,7 +50,7 @@ internal fun NoteList(notes: List<Notes>) {
                 )
             }
             Spacer(Modifier.width(12.dp))
-            Text("${msatDigits(n.amountMsat)} sat", style = MaterialTheme.typography.bodyMedium)
+            Text(withFraction(said[i]), style = MaterialTheme.typography.bodyMedium)
             Text(
                 if (n.knownToHub) "its hub knows it" else "",
                 Modifier.weight(1f),

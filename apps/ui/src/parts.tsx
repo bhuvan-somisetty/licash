@@ -8,7 +8,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { Cheer } from "./cheer";
-import { amountText, host, middle, msatDigits, shortHost, splitFraction } from "./format";
+import { amountText, compared, host, middle, msatDigits, shortHost, splitFraction } from "./format";
 import { called } from "./prefs";
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
@@ -508,7 +508,7 @@ export function Outcome(props: {
         </div>
       )}
       <h2 aria-live="polite">{props.title}</h2>
-      {props.line ? <p class="line-text">{props.line}</p> : null}
+      {props.line ? <p class="line-text"><Value value={props.line} /></p> : null}
       {props.detail}
       <div class="buttons">{props.children}</div>
     </div>
@@ -563,8 +563,8 @@ export function StepRow(props: { title: string; action: string; onClick: () => v
 }
 
 /** An amount as a figure: the number big, its unit small beside it. */
-export function Figures(props: { msat: number | null; testid?: string; heading?: boolean }) {
-  const text = props.msat === null ? "…" : msatDigits(props.msat);
+export function Figures(props: { msat: number | null; testid?: string; heading?: boolean; compared?: boolean }) {
+  const text = props.msat === null ? "…" : props.compared ? compared(props.msat).split(" ")[0]! : msatDigits(props.msat);
   return (
     <div class={props.heading ? "figures heading" : "figures"} data-testid={props.testid}>
       <span class="figure-number">

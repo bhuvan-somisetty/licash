@@ -542,7 +542,7 @@ async fn paid_through_provider(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let before = phone.balance_msat().await?;
     let (request, hash) = eco.invoice(OUTSIDE, 2_000).await?;
     phone.link(&format!("lightning:{request}")).await?;
-    phone.tagged("paying", "2,000 sat", 120).await?;
+    phone.tagged("paying", "2,000.000 sat", 120).await?;
     // Every way to pay it: the provider, announced as "swaps", chosen
     // unless it was already.
     phone.tap_id("providers").await?;

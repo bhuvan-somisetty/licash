@@ -12,7 +12,7 @@ import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
 import { FeeLine } from "./fee-sheet";
 import { highFee, invoiceFee, payoutFee, usualFeeMsat } from "./fees";
 import { PickFile } from "./files";
-import { feeOf, msat, msatOf, parseSats, satsOf, shortHost } from "./format";
+import { compared, feeOf, msat, msatOf, parseSats, satsOf, shortHost } from "./format";
 import { COINS_INSTEAD_ACTION, COINS_INSTEAD_SAYS, COINS_INSTEAD_TITLE, coinsInstead } from "./coin-send-logic";
 import { ContactPicker, SaveContact } from "./contacts";
 import { HandoverActions } from "./handover";
@@ -89,7 +89,7 @@ type Step =
   /** No provider pays out as much as asked: about `most` sat instead. */
   | { at: "outside-range"; range: PayoutRange; address: string; asked: number | null; nearest: number | null }
   | { at: "code"; quote: PayQuote; amountMsat: number | null; provider?: string; through?: string }
-  | { at: "invoice"; invoice: string; quote: InvoiceQuote }
+  | { at: "invoice"; invoice: string; quote: InvoiceQuote; address?: string }
   | { at: "address"; address: string }
   | { at: "payout"; quote: PayoutQuote; asked: number | null }
   | { at: "trust"; hub: string }
@@ -284,7 +284,7 @@ export function Send() {
           const amountMsat = fixed ?? asked;
           if (amountMsat === null) return setStep({ at: "amount", scanned, lnurl: pay });
           const invoice = await core.call<string>("lnurl_invoice", { pay, amount_msat: amountMsat });
-          return short(() => invoiceStep(invoice));
+          return short(() => invoiceStep(invoice, pay.payee.includes("@") ? pay.payee : undefined));
         }
         case "bitcoin":
           return payoutStep(scanned.address, scanned.amount ?? (asked === null ? null : satsOf(asked)), scanned.amount !== null || asked !== null);
@@ -349,10 +349,10 @@ export function Send() {
     setStep({ at: "payout", quote, asked });
   };
 
-  const invoiceStep = async (invoice: string) => {
+  const invoiceStep = async (invoice: string, address?: string) => {
     const offers = await core.call<InvoiceQuote[]>("invoice_offers", { text: invoice });
     if (!offers.length) throw { kind: "unavailable", message: "No one pays this invoice for this wallet now" };
-    setStep({ at: "invoice", invoice, quote: offers[0]! });
+    setStep({ at: "invoice", invoice, quote: offers[0]!, address });
   };
 
   const read = () =>
@@ -633,14 +633,14 @@ export function Send() {
       const pay = (): Promise<void> =>
         attempt(
           async () => {
-            const args = { text: step.invoice, hub: q.hub, provider: q.provider.url, max_fee_msat: q.provider.fee_msat, lock_fee_msat: q.provider.lock_fee_msat };
+            const args = { text: step.invoice, lightning_address: step.address ?? null, hub: q.hub, provider: q.provider.url, max_fee_msat: q.provider.fee_msat, lock_fee_msat: q.provider.lock_fee_msat };
             const paid = await core.call<Activity>("pay_invoice_via", args);
             const waiting = paid.state === "pending";
             if (paid.state !== "done") settle(paid.state);
             setStep({ at: "done", title: waiting ? "Under way" : "Paid", line: waiting ? FINISHES_BY_ITSELF : msat(paid.amount_msat), waiting, progress: waiting ? paid : undefined });
           },
           pay,
-          async () => invoiceStep(step.invoice),
+          async () => invoiceStep(step.invoice, step.address),
         );
       const high = highFee(q.provider.fee_msat, q.amount_msat, usualFeeMsat(q.amount_msat));
       const offers = async () =>
@@ -649,7 +649,7 @@ export function Send() {
           cost: feeOf(o.fee_msat, o.amount_msat),
           detail: `from ${shortHost(o.hub)}`,
           current: o.provider.url === q.provider.url && o.hub === q.hub,
-          choose: () => setStep({ at: "invoice", invoice: step.invoice, quote: o }),
+          choose: () => setStep({ ...step, quote: o }),
         }));
       return (
         <Review
@@ -660,6 +660,7 @@ export function Send() {
           feeMsat={q.fee_msat}
           arrives="In seconds"
           parts={invoiceFee(q)}
+          to={step.address}
           head={
             <>
               {q.description ? <p class="center wrap" data-testid="for">{q.description}</p> : null}
@@ -871,12 +872,12 @@ function Review(props: {
   return (
     <main class="page" data-testid="send-review">
       {props.header}
-      <Figures msat={props.amountMsat} testid="review-amount" />
+      <Figures msat={props.amountMsat} testid="review-amount" compared />
       {props.head}
       <Group>
         {props.to ? <Line label="To" value={props.to} testid="to" /> : null}
         <FeeLine label="Fee" fee={props.feeMsat} amount={props.amountMsat} parts={props.parts} testid="fee" />
-        {props.feeMsat > 0 ? <Line label="Total" value={msat(props.amountMsat + props.feeMsat)} testid="total" /> : null}
+        {props.feeMsat > 0 ? <Line label="Total" value={compared(props.amountMsat + props.feeMsat)} testid="total" /> : null}
         <Line label="Arrives" value={props.arrives} testid="arrives" />
         {props.rows}
         {props.children}

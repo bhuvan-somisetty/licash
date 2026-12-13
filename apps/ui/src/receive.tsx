@@ -15,7 +15,7 @@ import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
 import { msat, msatDigits, msatOf, sat, satsOf } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
-import { Actions, AmountField, Button, Entry, Field, Outcome, Pill, Problem, Qr, Segmented, TopBar } from "./parts";
+import { Actions, AmountField, Button, Entry, Field, Outcome, Pill, Problem, Qr, Segmented, TopBar, Value } from "./parts";
 import {
   ADD_HUB_ROUTE,
   LOADING_HUBS,
@@ -379,7 +379,7 @@ function MainWay(props: {
               {LABEL[way]}
             </p>
             <p class="way-asking" data-testid="asking">
-              {asking}
+              <Value value={asking} />
             </p>
             {memo && lightning ? (
               <p class="receive-memo" data-testid="memo">
