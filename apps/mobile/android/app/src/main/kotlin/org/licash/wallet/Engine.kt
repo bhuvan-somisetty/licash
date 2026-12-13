@@ -220,6 +220,10 @@ data class Ui(
     val cold: ColdStorage? = null,
     /** Automatic backups, if a folder is chosen. */
     val backup: AutoBackup? = null,
+    /** Whether the backup the phone's system keeps (Google's, the ROM's) is on. */
+    val systemBackup: Boolean = false,
+    /** Why the last system backup was not written, until one is: too large, or failing. In memory only. */
+    val systemBackupProblem: String? = null,
     /**
      * Since when the wallet is set up, step by step, to a first vault
      * (seconds since 1970): from its making, or asked for again in
@@ -737,14 +741,15 @@ class Engine(context: Context) {
     private val backupLock = Mutex()
 
     /**
-     * An automatic backup, if a folder is chosen: the wallet changed, once
+     * An automatic backup, if a folder is chosen or the system's is on: the wallet changed, once
      * it rested for 30 seconds, or 5 minutes after a change at the latest,
      * at once out of sight where the app may stop soon; else hourly, which
      * writes one only if the last is a day old or gone from the folder.
      * Rust tells whether a change is worth one.
      */
     private suspend fun autoBackup() {
-        val tree = prefs.backupFolder ?: return
+        val tree = prefs.backupFolder
+        if (tree == null && !prefs.systemBackup) return
         val w = wallet ?: return
         // One at a time: another under way sees this change too.
         if (!backupLock.tryLock()) return
@@ -769,7 +774,7 @@ class Engine(context: Context) {
     }
 
     /** [backupLocked] under [backupLock], off the main thread. */
-    private suspend fun backupNow(tree: String, force: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+    private suspend fun backupNow(tree: String?, force: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         backupLock.withLock {
             val w = wallet ?: return@withLock Result.failure(LicashException.Invalid("there is no wallet yet"))
             backupLocked(tree, w, force)
@@ -777,11 +782,88 @@ class Engine(context: Context) {
     }
 
     /**
+     * A backup of `w` if it changed since the last, or if `force`: to the
+     * folder `tree` if one is chosen, and to the system's if that is on. Under [backupLock].
+     */
+    private suspend fun backupLocked(tree: String?, w: Wallet, force: Boolean): Result<Unit> {
+        backupLooked = SystemClock.elapsedRealtime()
+        val stamp = w.backupStamp()
+        val system = if (prefs.systemBackup) systemBackupLocked(w, force) else Result.success(true)
+        if (tree != null) return folderBackupLocked(tree, w, force)
+        return system.map { done ->
+            if (done) {
+                backedStamp = stamp
+                backupRetry = 0L
+            }
+        }.onFailure { backupRetry = SystemClock.elapsedRealtime() + BACKUP_RETRY_MS }
+    }
+
+    /**
+     * A backup of `w` written to the directory the phone's system backup
+     * carries, which holds this install's files alone: true once it is
+     * written or nothing was due, false if contract work is under way. One
+     * that would take the directory past [SYSTEM_BACKUP_MOST] is not
+     * written, the last one kept and the problem shown. Under [backupLock].
+     */
+    private suspend fun systemBackupLocked(w: Wallet, force: Boolean): Result<Boolean> = io {
+        val dir = File(systemRoot, w.backupFolder()).apply { mkdirs() }
+        val outbox = File(app.noBackupFilesDir, "system-backup-outbox")
+        try {
+            // A file of an interrupted write is none of the backup's.
+            dir.listFiles()?.filter { !it.name.endsWith(".lcb") }?.forEach { it.delete() }
+            val files = dir.listFiles().orEmpty().filter { it.isFile }
+            val present = files.map { FolderFile(it.name, it.length().toULong()) }
+            when (val step = w.prepareSystemBackup(outbox.path, present, force)) {
+                is BackupStep.Busy -> return@io false
+                is BackupStep.Unchanged -> {}
+                is BackupStep.Write -> {
+                    val run = step.run
+                    val kept = files.filter { it.name !in run.delete && it.name !in run.write }.sumOf { it.length() }
+                    val after = kept + run.write.sumOf { File(outbox, it).length() }
+                    if (after > SYSTEM_BACKUP_MOST) {
+                        AppLog.warn("system backup skipped: $after bytes, over $SYSTEM_BACKUP_MOST")
+                        state.update { it.copy(systemBackupProblem = SYSTEM_BACKUP_LARGE) }
+                        return@io true
+                    }
+                    for (name in run.write) {
+                        val tmp = File(dir, "$name.tmp")
+                        File(outbox, name).copyTo(tmp, overwrite = true)
+                        if (!tmp.renameTo(File(dir, name))) throw IOException("could not write $name")
+                    }
+                    for (name in run.delete) File(dir, name).delete()
+                    w.systemBackupPublished(run.generation)
+                    AppLog.info("system backup written: ${run.write.size} files, ${run.delete.size} deleted")
+                }
+            }
+            state.update { it.copy(systemBackupProblem = null) }
+            true
+        } finally {
+            outbox.listFiles()?.forEach { it.delete() }
+        }
+    }.onFailure { e ->
+        AppLog.warn("a system backup", e)
+        state.update { it.copy(systemBackupProblem = explain(e)) }
+    }
+
+    /** What the phone's system backup carries, under the app's files. */
+    private val systemRoot get() = File(files, SYSTEM_BACKUP)
+
+    /** The system's backup on, the first one written now, or off, what it holds deleted. */
+    suspend fun setSystemBackup(on: Boolean): Result<Unit> {
+        prefs.systemBackup = on
+        state.update { it.copy(systemBackup = on, systemBackupProblem = null) }
+        AppLog.info("system backup ${if (on) "on" else "off"}")
+        if (on) return backupNow(prefs.backupFolder, force = true)
+        withContext(Dispatchers.IO) { backupLock.withLock { systemRoot.deleteRecursively() } }
+        return Result.success(Unit)
+    }
+
+    /**
      * A backup of `w` written to the folder `tree` if it changed since the
      * last, or if `force`: its files copied from the outbox, those of older
      * ones deleted. Under [backupLock].
      */
-    private suspend fun backupLocked(tree: String, w: Wallet, force: Boolean): Result<Unit> = io {
+    private suspend fun folderBackupLocked(tree: String, w: Wallet, force: Boolean): Result<Unit> = io {
         val now = SystemClock.elapsedRealtime()
         backupLooked = now
         // What this backup holds at least: changes after it are due still.
@@ -861,7 +943,8 @@ class Engine(context: Context) {
 
     /** A backup written now, changed or not. */
     suspend fun backupAgain(): Result<Unit> {
-        val tree = prefs.backupFolder ?: return Result.failure(IllegalStateException("no backup folder chosen"))
+        val tree = prefs.backupFolder
+        if (tree == null && !prefs.systemBackup) return Result.failure(IllegalStateException("no backup folder chosen"))
         return backupNow(tree, force = true)
     }
 
@@ -1378,6 +1461,7 @@ class Engine(context: Context) {
                     cold = shown.cold,
                     contacts = shown.contacts,
                     backup = prefs.backupFolder?.let { _ -> it.backup ?: AutoBackup(prefs.backupAt) },
+                    systemBackup = prefs.systemBackup,
                 )
             }
         }
@@ -1697,6 +1781,31 @@ class Engine(context: Context) {
             if (found == null) copy.deleteRecursively()
         }
         found
+    }
+
+    /** Where the system backup of the wallet of `words` is, restored with the app to a phone. */
+    private fun systemDir(phrase: String) = File(systemRoot, backupFolderName(phrase, prefs.network))
+
+    /**
+     * The newest backup of the wallet of `words`, on the network chosen, in
+     * the system backup the phone restored with the app: none if none
+     * restores. Nothing is copied; [restoreSystem] reads it where it is.
+     */
+    suspend fun findSystemBackup(words: List<String>): Result<BackupFound?> = io {
+        val phrase = words.joinToString(" ")
+        val dir = systemDir(phrase)
+        if (dir.isDirectory) findBackup(phrase, prefs.network, dir.path) else null
+    }
+
+    /**
+     * The wallet of `words` from its backup of `generation` found by
+     * [findSystemBackup]. Its files stay: this install's first system
+     * backup writes its own and deletes them, so a phone lost before then
+     * still has them in the phone's backup.
+     */
+    suspend fun restoreSystem(words: List<String>, generation: ULong): Result<Unit> {
+        val phrase = words.joinToString(" ")
+        return restored { Wallet.fromBackup(walletDir, phrase, prefs.network, systemDir(phrase).path, generation, tor()) }
     }
 
     /**
@@ -2832,6 +2941,14 @@ class Engine(context: Context) {
 
         /** Other phones' backups copied in one run at most, to read what they name. */
         private const val BACKUP_OTHERS_MOST = 16
+
+        /** The directory of the app's files the phone's system backup carries (and `backup_rules.xml` names). */
+        private const val SYSTEM_BACKUP = "system-backup"
+
+        /** The most the system backup directory may hold: Android skips an app's whole backup over 25 MB. */
+        private const val SYSTEM_BACKUP_MOST = 24L * 1024 * 1024
+        private const val SYSTEM_BACKUP_LARGE =
+            "Too large for the phone's system backup: the last one written is kept."
         private const val PROVIDERS_MS = 15 * 60_000L
         private const val PROVIDERS_RETRY_MS = 2 * 60_000L
 

@@ -27,7 +27,7 @@ screen (`ui/Setup.kt`), in Home's place:
    short facts, each said once (the backup folder must be synced off the
    phone, and restoring takes it and the 24 words), over the recovery words
    and the automatic backup, which saves the balance (hubs hold it, so the
-   words alone do not bring it back) encrypted with the words. The recovery
+   words alone do not bring it back) encrypted with the words. While the phone's own backup is on (the default), a third line says it keeps a sealed copy too, readable only with the words. The recovery
    words' own sheet says the second fact again: "To restore you need the
    backup and your 24 words." The automatic backup sheet says once what it does ("Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words.") Its sheet
    here has no "Back up now": the first backup is written at once. "Later" puts it off; Home still suggests the words once
@@ -1120,7 +1120,7 @@ waits and its coin returns to her on Bitcoin.
   light client cannot see requests pending at another node: continue only
   when no other copy started closing it, or resume from that copy or a newer
   backup.
-- **Automatic backup**: off until the user chooses a folder (through the
+- **Automatic backup to a folder**: off until the user chooses a folder (through the
   system folder picker), meant for one a sync app such as Syncthing or
   Nextcloud carries off the phone. From then on, each change worth a backup
   (anything but the progress of looking through Bitcoin) is written once
@@ -1151,7 +1151,8 @@ waits and its coin returns to her on Bitcoin.
   under way delays a backup until it is done. A folder listing more than
   4,096 entries is not backed up into, and nothing in it is deleted, until
   it lists fewer.
-- **Restore**, from the first screen: from a backup folder (with the
+- **Phone's own backup**, on by default (Settings, Backup, Automatic backup, "Phone's own backup"; `Prefs.systemBackup`), whether or not a folder is chosen. Each automatic backup round (the triggers above) also writes the same sealed files, by the same core code with a record of its own (`autobackup-system.json`, `prepare_system_backup` and `system_backup_published`), into `files/system-backup/Licash-<id>/`, which the manifest (`allowBackup`, `backup_rules.xml` for Android 11 and older, `data_extraction_rules.xml` for 12 and newer, cloud backup and device transfer alike) names as all Android's Auto Backup carries: Google's cloud backup, the ROM's (Seedvault), or a phone-to-phone transfer. Nothing else of the app is carried, and the files are readable only with the recovery words. Android runs the backup about once a day and cannot be forced; it restores the directory when the app is installed, before it first runs. The directory holds this install's files alone: a run deletes any other snapshot or blob there (a restored phone's older files), after writing its own. Files are written to a temporary name and renamed. Android skips an app's whole backup over 25 MB, so a run that would take the directory past 24 MiB writes nothing, the last one is kept, and the backup page says so (`Ui.systemBackupProblem`). Turning it off deletes `files/system-backup/` and stops writing it; the first backup page also says it is on. The folder backup above is unaffected and independent of it.
+- **Restore**, from the first screen: from the recovery words, which first look in `files/system-backup/Licash-<id>/` for the wallet's backup (`findSystemBackup`, the core's `find_backup`) and, if one restores, offer it (its date shown, with the same one-phone warning) or "Restore keys only"; none there, the words restore the keys as below. Restoring from it (`restoreSystem`) leaves its files: the restored install's first system backup writes its own and deletes them, so the phone's backup is never empty meanwhile. From a backup folder (with the
   recovery words, the newest snapshot that restores whole, its date shown,
   and told when newer ones there do not, as when still syncing, or when
   several phones backed up there; automatic

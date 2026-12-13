@@ -63,7 +63,7 @@ internal fun BackupPage(engine: Engine, ui: Ui) {
     Group("") {
         Entry("Recovery words", sub = "Your keys, on paper", tag = "backup-words") { words = true }
         Divider()
-        Entry("Automatic backup", sub = autoBackupState(ui.backup), tag = "backup-auto") { auto = true }
+        Entry("Automatic backup", sub = autoBackupSummary(ui), tag = "backup-auto") { auto = true }
         Divider()
         Entry("Backup file", sub = "Everything, as of now", tag = "backup-file") { file = true }
     }
@@ -72,6 +72,14 @@ internal fun BackupPage(engine: Engine, ui: Ui) {
     if (file) BackupFile(engine, ui) { file = false }
 }
 
+/** How automatic backups stand, in a line: the folder's, or the system's if that alone is on. */
+internal fun autoBackupSummary(ui: Ui): String =
+    if (ui.backup == null && ui.systemBackup) {
+        ui.systemBackupProblem?.let { "Failing: $it" } ?: "On, in the phone's own backup"
+    } else {
+        autoBackupState(ui.backup)
+    }
+
 /** How automatic backups stand, in a line. */
 internal fun autoBackupState(backup: AutoBackup?): String = when {
     backup == null -> "Off: everything, to a folder you sync"
@@ -79,6 +87,10 @@ internal fun autoBackupState(backup: AutoBackup?): String = when {
     backup.at == null -> "On, none written yet"
     else -> "On, last ${at(backup.at / 1000)}"
 }
+
+/** What the phone's own backup switch says it does, and when. */
+internal const val SYSTEM_BACKUP_SAYS = "Also saves the sealed backup to your phone's system backup (Google's or your " +
+    "phone maker's). It can be read only with your 24 words. The phone backs up about once a day."
 
 /**
  * Automatic backups: a folder chosen, written to whenever the wallet changes.
@@ -106,6 +118,10 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dis
         // First run: the page under says both facts; here, the only place.
         Say(BACKUP_SAVES)
         if (!first) Say(BACKUP_SYNC)
+        Toggle("Phone's own backup", ui.systemBackup, sub = SYSTEM_BACKUP_SAYS, enabled = !busy) {
+            run { engine.setSystemBackup(it) }
+        }
+        if (ui.systemBackup) ui.systemBackupProblem?.let { Problem(it) }
         if (backup != null) {
             Line("Last backup", backup.at?.let { at(it / 1000) } ?: "None yet", tag = "backup-at")
             backup.problem?.let { Problem(it) }
@@ -322,6 +338,8 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
     // From a backup folder: the folder, then the words, then the backup found.
     var folder by remember { mutableStateOf<Uri?>(null) }
     var found by remember { mutableStateOf<BackupFound?>(null) }
+    // Found in the phone's own backup, which the system restored with the app: no folder.
+    var fromSystem by remember { mutableStateOf(false) }
     fun run(restore: suspend () -> Result<Unit>) {
         busy = true
         error = null
@@ -357,8 +375,11 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
         val words = parsePhrase(text).words
         val shown = found
         val chosen = folder
-        if (chosen != null && shown != null) {
+        val birthday = born.trim().takeIf { it.isNotEmpty() }?.toUIntOrNull()
+        val badBirthday = born.isNotBlank() && (birthday == null || birthday == 0u)
+        if (shown != null && (fromSystem || chosen != null)) {
             Say("Your backup of ${at(shown.madeAt.toLong())}: everything as it was then.")
+            if (fromSystem) Say("The phone's own backup holds it, brought back with the app.")
             if (shown.newerUnusable > 0u) {
                 Problem(
                     "${shown.newerUnusable} newer backups there are incomplete, perhaps still syncing. " +
@@ -377,7 +398,21 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
                 if (busy) "Restoring…" else "Restore",
                 Modifier.fillMaxWidth().testTag("restore"),
                 enabled = !busy,
-            ) { run { engine.restoreFolder(chosen, words, shown.generation) } }
+            ) {
+                run {
+                    if (chosen != null && !fromSystem) {
+                        engine.restoreFolder(chosen, words, shown.generation)
+                    } else {
+                        engine.restoreSystem(words, shown.generation)
+                    }
+                }
+            }
+            if (fromSystem) {
+                Spacer(Modifier.height(8.dp))
+                BigButton("Restore keys only", Modifier.fillMaxWidth().testTag("restore-keys"), quiet = true, enabled = !busy) {
+                    run { engine.restorePhrase(words, birthday) }
+                }
+            }
             return@Sheet
         }
         Say(
@@ -428,8 +463,6 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
             return@Sheet
         }
         Spacer(Modifier.height(8.dp))
-        val birthday = born.trim().takeIf { it.isNotEmpty() }?.toUIntOrNull()
-        val badBirthday = born.isNotBlank() && (birthday == null || birthday == 0u)
         OutlinedTextField(
             value = born,
             onValueChange = { v -> born = v.filter(Char::isDigit); error = null },
@@ -449,7 +482,19 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
             if (busy) "Restoring…" else "Restore",
             Modifier.fillMaxWidth().testTag("restore"),
             enabled = !busy && words.size == PHRASE_WORDS && !badBirthday,
-        ) { run { engine.restorePhrase(words, birthday) } }
+        ) {
+            run {
+                // The phone's own backup first: it holds more than the keys.
+                engine.findSystemBackup(words).mapCatching { system ->
+                    if (system != null) {
+                        found = system
+                        fromSystem = true
+                    } else {
+                        engine.restorePhrase(words, birthday).getOrThrow()
+                    }
+                }
+            }
+        }
     }
 }
 

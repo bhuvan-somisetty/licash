@@ -91,6 +91,9 @@ internal const val BACKUP_SYNC = "Save a backup to a folder that syncs off your 
 /** ...and restoring takes it and the words. */
 internal const val BACKUP_BOTH = "To restore you need the backup and your 24 words."
 
+/** ...and the phone's own backup keeps a sealed copy too, already on. */
+internal const val SYSTEM_BACKUP_FIRST = "Your phone's own backup also keeps a sealed copy, readable only with your 24 words."
+
 /** What the automatic backup sheet says it does: what is saved, when, and that the words are still needed. */
 internal const val BACKUP_SAVES = "Licash saves your wallet to the folder you choose after every change, encrypted. Restoring still needs your 24 words."
 
@@ -332,12 +335,13 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
         )
         Say(BACKUP_SYNC)
         Say(BACKUP_BOTH)
+        if (ui.systemBackup) Say(SYSTEM_BACKUP_FIRST)
         Group("") {
             Entry("Recovery words", sub = if (saved) "Written down" else "24 words, on paper", icon = Glyphs.key, tag = "setup-words") {
                 words = true
             }
             Divider()
-            Entry("Automatic backup", sub = autoBackupState(ui.backup), icon = Glyphs.shield, tag = "setup-auto") { auto = true }
+            Entry("Automatic backup", sub = autoBackupSummary(ui), icon = Glyphs.shield, tag = "setup-auto") { auto = true }
         }
     }
     val done = saved && ui.backup?.let { it.at != null && it.problem == null } == true

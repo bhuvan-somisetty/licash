@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Network
 import org.licash.wallet.ui.autoBackupState
+import org.licash.wallet.ui.autoBackupSummary
 
 class BackupTest {
     @Test fun aWrittenListOfWordsReadsAsTheWordsAlone() {
@@ -44,5 +45,13 @@ class BackupTest {
         assertEquals("On, none written yet", autoBackupState(AutoBackup(at = null)))
         assertEquals("Failing: the folder is gone.", autoBackupState(AutoBackup(at = 1L, problem = "the folder is gone.")))
         assertTrue(autoBackupState(AutoBackup(at = 1_800_000_000_000L)).startsWith("On, last "))
+    }
+
+    @Test fun theSystemBackupIsToldWhenNoFolderIsChosen() {
+        assertEquals("Off: everything, to a folder you sync", autoBackupSummary(Ui()))
+        assertEquals("On, in the phone's own backup", autoBackupSummary(Ui(systemBackup = true)))
+        assertEquals("Failing: too large", autoBackupSummary(Ui(systemBackup = true, systemBackupProblem = "too large")))
+        // A folder chosen is what is told: its state is the page's own.
+        assertEquals("On, none written yet", autoBackupSummary(Ui(systemBackup = true, backup = AutoBackup(at = null))))
     }
 }

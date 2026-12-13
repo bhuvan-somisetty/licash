@@ -30,6 +30,12 @@
 //! or another: the app copies the snapshots of other installs it has not
 //! read yet ([`Wallet::backup_unread`]) for it to read the blobs they name,
 //! and while one of them cannot be read, none is deleted.
+//!
+//! The same run is made for a second target, a directory the phone's own
+//! backup (Google's, the ROM's, a device transfer) carries: its record is
+//! `autobackup-system.json`, so its generations and what it published are
+//! its own. That directory holds this install's files alone: whatever else
+//! is in it (a restored phone's older files) is deleted by the next run.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -75,7 +81,23 @@ const DETACH_AT: usize = 64 * 1024;
 const KEEP: usize = 3;
 /// A backup unchanged this long is written again: proof it is current.
 const REFRESH_SECS: u64 = 24 * 3600;
-const RECORD: &str = "autobackup.json";
+/// Where an automatic backup is written, each with a record of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    /// The folder the user chose, shared with other installs.
+    Folder,
+    /// A directory of this app's files for the system's backup.
+    System,
+}
+
+impl Target {
+    fn record(self) -> &'static str {
+        match self {
+            Self::Folder => "autobackup.json",
+            Self::System => "autobackup-system.json",
+        }
+    }
+}
 /// Rows that change as Bitcoin is looked through, and are found again by
 /// looking again: a change of theirs alone is no reason for a backup.
 const SCANNING: [&str; 2] = ["silent_scan", "silent_blocks"];
@@ -231,14 +253,33 @@ impl Wallet {
             return Ok(BackupStep::Busy);
         };
         let dirs = (Path::new(&outbox), Path::new(&others));
-        self.prepare(dirs, &present, force, now()).map_err(failed)
+        self.prepare(Target::Folder, dirs, &present, force, now())
+            .map_err(failed)
+    }
+
+    /// [`Wallet::prepare_backup`] for the directory the system's backup
+    /// carries, which holds this install's files alone and has a record of
+    /// its own: a file there that is not this install's newest is to be
+    /// deleted. Its run is published with [`Wallet::system_backup_published`].
+    pub fn prepare_system_backup(
+        &self,
+        outbox: String,
+        present: Vec<FolderFile>,
+        force: bool,
+    ) -> Result<BackupStep, LicashError> {
+        let Ok(_contracts) = self.contracting.try_lock() else {
+            return Ok(BackupStep::Busy);
+        };
+        let outbox = Path::new(&outbox);
+        self.prepare(Target::System, (outbox, outbox), &present, force, now())
+            .map_err(failed)
     }
 
     /// The snapshots of other installs in the folder, of `present`, whose
     /// blobs this one has not read yet: copied for
     /// [`Wallet::prepare_backup`], which deletes no blob they name.
     pub fn backup_unread(&self, present: Vec<FolderFile>) -> Result<Vec<String>, LicashError> {
-        let record = Record::load(&self.dir).map_err(failed)?;
+        let record = Record::load(&self.dir, Target::Folder).map_err(failed)?;
         Ok(present
             .into_iter()
             .map(|f| f.name)
@@ -249,32 +290,13 @@ impl Wallet {
     /// The backup of `generation` is in the folder whole: the next is made
     /// only once the wallet changes.
     pub fn backup_published(&self, generation: u64) -> Result<(), LicashError> {
-        let mut record = Record::load(&self.dir).map_err(failed)?;
-        let Some(pending) = record.pending.take() else {
-            return Err(LicashError::invalid("no backup under way"));
-        };
-        if pending.generation != generation {
-            return Err(LicashError::invalid("not the backup under way"));
-        }
-        record.digest = Some(pending.digest);
-        record.published_at = pending.made_at;
-        for s in &mut record.snapshots {
-            if s.generation == generation {
-                s.published = true;
-            }
-        }
-        let published = record.snapshots.iter().filter(|s| s.published).count();
-        let mut drop = published.saturating_sub(KEEP);
-        record.snapshots.retain(|s| {
-            let gone = s.published && drop > 0;
-            drop -= usize::from(gone);
-            !gone
-        });
-        record.save(&self.dir).map_err(failed)?;
-        tracing::info!(generation, "backup published");
-        Ok(())
+        self.published(Target::Folder, generation)
     }
 
+    /// The system backup directory holds the backup of `generation` whole.
+    pub fn system_backup_published(&self, generation: u64) -> Result<(), LicashError> {
+        self.published(Target::System, generation)
+    }
     /// Install the backup of `generation` (as `find_backup` found it) from
     /// `files`, a copy of its folder's files, into `dir`, a wallet of
     /// `phrase` on `network`: never over a wallet there. The caller must warn against
@@ -314,8 +336,36 @@ impl Wallet {
 }
 
 impl Wallet {
+    fn published(&self, target: Target, generation: u64) -> Result<(), LicashError> {
+        let mut record = Record::load(&self.dir, target).map_err(failed)?;
+        let Some(pending) = record.pending.take() else {
+            return Err(LicashError::invalid("no backup under way"));
+        };
+        if pending.generation != generation {
+            return Err(LicashError::invalid("not the backup under way"));
+        }
+        record.digest = Some(pending.digest);
+        record.published_at = pending.made_at;
+        for s in &mut record.snapshots {
+            if s.generation == generation {
+                s.published = true;
+            }
+        }
+        let published = record.snapshots.iter().filter(|s| s.published).count();
+        let mut drop = published.saturating_sub(KEEP);
+        record.snapshots.retain(|s| {
+            let gone = s.published && drop > 0;
+            drop -= usize::from(gone);
+            !gone
+        });
+        record.save(&self.dir, target).map_err(failed)?;
+        tracing::info!(generation, ?target, "backup published");
+        Ok(())
+    }
+
     fn prepare(
         &self,
+        target: Target,
         (outbox, others): (&Path, &Path),
         present: &[FolderFile],
         force: bool,
@@ -324,7 +374,7 @@ impl Wallet {
         let seed = self.wallet.backup_seed()?;
         let network = self.wallet.network().name();
         let keys = Keys::of(&seed, network);
-        let mut record = Record::load(&self.dir)?;
+        let mut record = Record::load(&self.dir, target)?;
         let writer = record.writer()?;
         let present: BTreeMap<&str, Option<u64>> =
             present.iter().map(|f| (f.name.as_str(), f.bytes)).collect();
@@ -334,7 +384,10 @@ impl Wallet {
         let cached = record.others.clone();
         let mut unread = Vec::new();
         for file in present.keys() {
-            if !record.another_install(file) || record.others.contains_key(*file) {
+            if target == Target::System
+                || !record.another_install(file)
+                || record.others.contains_key(*file)
+            {
                 continue;
             }
             match named_blobs(&keys, &others.join(file)) {
@@ -374,7 +427,7 @@ impl Wallet {
             });
         if !force && record.digest.as_deref() == Some(digest.as_str()) && fresh && held {
             if others_changed {
-                record.save(&self.dir)?;
+                record.save(&self.dir, target)?;
             }
             return Ok(BackupStep::Unchanged);
         }
@@ -424,7 +477,7 @@ impl Wallet {
             blobs: blobs.clone(),
             published: false,
         });
-        record.save(&self.dir)?;
+        record.save(&self.dir, target)?;
 
         fs::create_dir_all(outbox)?;
         for entry in fs::read_dir(outbox)? {
@@ -459,9 +512,10 @@ impl Wallet {
         let mine = hex::encode(writer);
         let mut delete = Vec::new();
         for file in present.keys() {
-            let stale_snapshot =
-                parse_snapshot(file).is_some_and(|(_, w)| w == mine && !kept_names.contains(*file));
-            let stale_blob = record.wrote.contains(*file)
+            let private = target == Target::System;
+            let stale_snapshot = parse_snapshot(file)
+                .is_some_and(|(_, w)| (private || w == mine) && !kept_names.contains(*file));
+            let stale_blob = (private && file.starts_with("b-") || record.wrote.contains(*file))
                 && !named.contains(*file)
                 && !elsewhere.contains(file)
                 && unread.is_empty();
@@ -474,7 +528,7 @@ impl Wallet {
         record
             .wrote
             .retain(|b| present.contains_key(b.as_str()) || write.contains(b));
-        record.save(&self.dir)?;
+        record.save(&self.dir, target)?;
         Ok(BackupStep::Write {
             run: BackupRun {
                 folder: keys.folder(),
@@ -818,9 +872,10 @@ struct Pending {
 }
 
 impl Record {
-    /// This install's record; none, or one unreadable, is a new writer's.
-    fn load(dir: &Path) -> Result<Self> {
-        let path = dir.join(RECORD);
+    /// This install's record of `target`; none, or one unreadable, is a new
+    /// writer's.
+    fn load(dir: &Path, target: Target) -> Result<Self> {
+        let path = dir.join(target.record());
         let record = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
                 tracing::warn!("an unreadable backup record, begun anew: {e}");
@@ -850,9 +905,9 @@ impl Record {
         Ok(w)
     }
 
-    fn save(&self, dir: &Path) -> Result<()> {
-        let path = dir.join(RECORD);
-        let tmp = dir.join(format!("{RECORD}.new"));
+    fn save(&self, dir: &Path, target: Target) -> Result<()> {
+        let path = dir.join(target.record());
+        let tmp = dir.join(format!("{}.new", target.record()));
         let mut f = fs::File::create(&tmp)?;
         f.write_all(&serde_json::to_vec(self)?)?;
         f.sync_all()?;
@@ -879,7 +934,9 @@ mod tests {
         for name in w.backup_unread(present.clone()).unwrap() {
             fs::copy(folder.join(&name), others.join(&name)).unwrap();
         }
-        let BackupStep::Write { run } = w.prepare((outbox, &others), &present, false, at).unwrap()
+        let BackupStep::Write { run } = w
+            .prepare(Target::Folder, (outbox, &others), &present, false, at)
+            .unwrap()
         else {
             return None;
         };
@@ -1170,7 +1227,9 @@ mod tests {
         let (outbox, folder) = (dir.path().join("outbox"), dir.path().join("folder"));
         fs::create_dir_all(&folder).unwrap();
         let w = wallet(&dir.path().join("w"));
-        let BackupStep::Write { run } = w.prepare((&outbox, &outbox), &[], false, 5_000).unwrap()
+        let BackupStep::Write { run } = w
+            .prepare(Target::Folder, (&outbox, &outbox), &[], false, 5_000)
+            .unwrap()
         else {
             panic!("a first backup");
         };
@@ -1185,7 +1244,7 @@ mod tests {
             "published once"
         );
         // A clock gone back: generations still rise past the folder's.
-        fs::write(w.dir.join(RECORD), b"not json").unwrap();
+        fs::write(w.dir.join(Target::Folder.record()), b"not json").unwrap();
         fs::write(w.dir.join("contacts.json"), b"[]").unwrap();
         let back = publish(&w, &outbox, &folder, 1).unwrap();
         assert!(back.generation > again.generation);
@@ -1235,7 +1294,7 @@ mod tests {
             .map(|f| FolderFile { bytes: None, ..f })
             .collect();
         let BackupStep::Write { run } = w
-            .prepare((&outbox, &outbox), &unknown, true, 3_000)
+            .prepare(Target::Folder, (&outbox, &outbox), &unknown, true, 3_000)
             .unwrap()
         else {
             panic!("forced");
@@ -1296,9 +1355,9 @@ mod tests {
         let snapshot = folder.join(theirs.write.last().unwrap());
         let whole = fs::read(&snapshot).unwrap();
         let (cut, _) = whole.split_at(whole.len() - 1);
-        let mut record = Record::load(&a.dir).unwrap();
+        let mut record = Record::load(&a.dir, Target::Folder).unwrap();
         record.others.clear();
-        record.save(&a.dir).unwrap();
+        record.save(&a.dir, Target::Folder).unwrap();
         fs::write(&snapshot, cut).unwrap();
         fs::write(a.dir.join("contacts.json"), b"[6000]").unwrap();
         let run = publish(&a, &outbox, &folder, 6_000).unwrap();
@@ -1308,6 +1367,122 @@ mod tests {
         fs::write(a.dir.join("contacts.json"), b"[7000]").unwrap();
         let run = publish(&a, &outbox, &folder, 7_000).unwrap();
         assert!(run.delete.contains(&blob), "{:?}", run.delete);
+    }
+
+    /// The system target as the app keeps it: its own directory, holding
+    /// this install's files alone.
+    fn publish_system(w: &Wallet, outbox: &Path, system: &Path, at: u64) -> Option<BackupRun> {
+        let present = listing(system);
+        let BackupStep::Write { run } = w
+            .prepare(Target::System, (outbox, outbox), &present, false, at)
+            .unwrap()
+        else {
+            return None;
+        };
+        for name in &run.write {
+            fs::copy(outbox.join(name), system.join(name)).unwrap();
+        }
+        for name in &run.delete {
+            fs::remove_file(system.join(name)).unwrap();
+        }
+        w.system_backup_published(run.generation).unwrap();
+        Some(run)
+    }
+
+    #[test]
+    fn the_folder_and_the_system_backup_keep_records_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = dir.path().join("outbox");
+        let (folder, system) = (dir.path().join("folder"), dir.path().join("system"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&system).unwrap();
+        let w = wallet(&dir.path().join("w"));
+
+        // The system backup published: the folder's is still due.
+        let at = 1_800_000_000_000;
+        let first = publish_system(&w, &outbox, &system, at).unwrap();
+        assert!(publish_system(&w, &outbox, &system, at + 1).is_none());
+        assert!(w.dir.join("autobackup-system.json").is_file());
+        assert!(!w.dir.join("autobackup.json").exists());
+        let folder_first = publish(&w, &outbox, &folder, at + 2).unwrap();
+        assert_eq!(folder_first.generation, at + 2);
+        assert!(w.dir.join("autobackup.json").is_file());
+        // Each writes under a writer of its own, and the folder's files are
+        // none of the system's.
+        let writer = |run: &BackupRun| {
+            parse_snapshot(run.write.last().unwrap())
+                .unwrap()
+                .1
+                .to_owned()
+        };
+        assert_ne!(writer(&first), writer(&folder_first));
+        assert_eq!(names(&system).len(), 1);
+        assert_eq!(names(&folder).len(), 1);
+
+        // A change is due in both; the folder's publishing leaves the
+        // system's pending until it is published.
+        fs::write(w.dir.join("contacts.json"), b"[]").unwrap();
+        assert!(publish(&w, &outbox, &folder, at + 3).is_some());
+        assert!(publish(&w, &outbox, &folder, at + 4).is_none());
+        let system_second = publish_system(&w, &outbox, &system, at + 5).unwrap();
+        assert_eq!(system_second.generation, at + 5);
+        assert!(publish_system(&w, &outbox, &system, at + 6).is_none());
+        assert_eq!(names(&folder).len(), 2);
+        assert_eq!(names(&system).len(), 2);
+
+        // A generation the system's run began is not the folder's.
+        fs::write(w.dir.join("contacts.json"), b"[ ]").unwrap();
+        let BackupStep::Write { run } = w
+            .prepare(
+                Target::System,
+                (&outbox, &outbox),
+                &listing(&system),
+                false,
+                at + 7,
+            )
+            .unwrap()
+        else {
+            panic!("a change is a backup");
+        };
+        assert!(w.backup_published(run.generation).is_err());
+        w.system_backup_published(run.generation).unwrap();
+    }
+
+    #[test]
+    fn the_system_backup_holds_this_installs_files_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outbox, system) = (dir.path().join("outbox"), dir.path().join("system"));
+        fs::create_dir_all(&system).unwrap();
+        let a = wallet(&dir.path().join("a"));
+        licash_contracts::holder::seed_contract(
+            &wallet_file(&a.dir),
+            "http://hub.example",
+            &licash_api::Fees::default(),
+        )
+        .unwrap();
+        Connection::open(wallet_file(&a.dir))
+            .unwrap()
+            .execute("UPDATE contracts SET state = ?1", [vec![5u8; 100_000]])
+            .unwrap();
+        let first = publish_system(&a, &outbox, &system, 1_000).unwrap();
+        let phrase = a.backup_phrase().unwrap();
+
+        // Restored from it, a new install finds the old snapshot there: its
+        // first run deletes it, keeps the blob it names too, and writes its own.
+        let b = Wallet::from_backup(
+            dir.path().join("b").display().to_string(),
+            phrase,
+            Network::Regtest,
+            system.display().to_string(),
+            first.generation,
+            None,
+        )
+        .unwrap();
+        let second = publish_system(&b, &outbox, &system, 2_000).unwrap();
+        assert_eq!(second.delete, vec![first.write[1].clone()]);
+        assert!(system.join(&first.write[0]).is_file());
+        assert!(system.join(second.write.last().unwrap()).is_file());
+        assert!(!system.join(&first.write[1]).exists());
     }
 
     #[test]

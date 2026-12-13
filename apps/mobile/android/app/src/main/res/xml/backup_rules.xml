@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: the phone's backup carries the sealed automatic backup (readable only with the recovery words) and nothing else. -->
+<full-backup-content>
+    <include domain="file" path="system-backup/" />
+</full-backup-content>

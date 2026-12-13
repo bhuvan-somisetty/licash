@@ -20,7 +20,11 @@ use super::wallet_file;
 use crate::LicashError;
 
 /// The files the app keeps beside the wallet that go aside with it.
-const ASIDE: [&str; 2] = ["autobackup.json", "contracts-change"];
+const ASIDE: [&str; 3] = [
+    "autobackup.json",
+    "autobackup-system.json",
+    "contracts-change",
+];
 
 /// The notes of a wallet at one hub, of the build before: given up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, uniffi::Record)]

@@ -211,6 +211,11 @@ class Prefs(context: Context) {
         get() = prefs.getString("backup_folder", null)
         set(uri) = prefs.edit().putString("backup_folder", uri).apply()
 
+    /** Whether the backup the phone's system keeps carries the wallet's sealed backup: on unless turned off. */
+    var systemBackup: Boolean
+        get() = prefs.getBoolean("system_backup", true)
+        set(on) = prefs.edit().putBoolean("system_backup", on).apply()
+
     /** When an automatic backup was last written whole, in ms since the epoch, if ever. */
     var backupAt: Long?
         get() = prefs.getLong("backup_at", -1L).takeIf { it >= 0 }
