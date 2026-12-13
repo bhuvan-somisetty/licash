@@ -268,6 +268,18 @@ async fn opened(phone: &Phone, title: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The newest move into the balance, opened from Home, and what it cost in
+/// msat as its details show it: the provider's fee and the miners' of its
+/// payment on Bitcoin.
+async fn move_fees(phone: &Phone) -> anyhow::Result<(u64, u64)> {
+    opened(phone, "From onchain").await?;
+    phone.tagged("state", "In your balance", 10).await?;
+    let provider = msat_amount(&phone.by_id("fee-provider", 10).await?.text);
+    let network = msat_amount(&phone.by_id("fee-network", 10).await?.text);
+    ensure!(network > 0, "no network fee shown");
+    Ok((provider, network))
+}
+
 /// What a payment to confirm must say before it is agreed to: what it
 /// costs, and when it arrives.
 async fn reviewed(phone: &Phone, secs: u64) -> anyhow::Result<()> {
@@ -810,26 +822,20 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     only_onchain(eco, phone, 30_000).await?;
     move_in(eco, phone).await?;
     settle(eco, phone, 1).await?;
-    let moved = phone.balance().await?;
-    // Less the provider's fee (5000 ppm and 500 for its claim's miners)
-    // and the miners' of the move on Bitcoin, at 2 sat/vB.
-    ensure!(
-        (28_500..29_400).contains(&moved),
-        "{moved} of 30000 moved in"
-    );
+    let moved_msat = phone.balance_msat().await?;
     // Opened, the move shows what it cost and through whom: the
-    // provider's 5000 ppm and 500 for its claim's miners, and the miners'.
-    opened(phone, "From onchain").await?;
-    phone.tagged("state", "In your balance", 10).await?;
-    let fee = phone.by_id("fee-provider", 10).await?;
-    // In whole sat, its decimals left out.
-    let sat = amount(&fee.text);
+    // provider's 5000 ppm and 500 for its claim's miners, and the miners'
+    // of the move on Bitcoin, at what the chain's last blocks paid. The
+    // balance is the coin less those.
+    let (provider, network) = move_fees(phone).await?;
     ensure!(
-        (600..=650).contains(&sat),
-        "a provider fee of {:?}",
-        fee.text
+        (600_000..=650_000).contains(&provider),
+        "a provider fee of {provider} msat"
     );
-    phone.by_id("fee-network", 10).await?;
+    ensure!(
+        (moved_msat + provider + network).abs_diff(30_000_000) < 20_000,
+        "{moved_msat} msat of 30000 sat moved in, less {provider} and {network} msat"
+    );
     phone.by_id("through", 10).await?;
     phone.back().await?;
     phone.back_to("receive").await?;
@@ -855,11 +861,14 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     settle(eco, phone, 2).await?;
     let held = phone.balance().await?;
     let held_msat = phone.balance_msat().await?;
+    let (provider, network) = move_fees(phone).await?;
     ensure!(
-        (18_500..19_500).contains(&(held - moved)),
-        "{} moved in",
-        held - moved
+        (held_msat - moved_msat + provider + network).abs_diff(20_000_000) < 20_000,
+        "{} msat of 20000 sat moved in, less {provider} and {network} msat",
+        held_msat - moved_msat
     );
+    phone.back().await?;
+    phone.back_to("receive").await?;
     silently(phone, &silent).await?;
 
     // It pays Bob at the hub, an amount it enters, to his mailbox.
