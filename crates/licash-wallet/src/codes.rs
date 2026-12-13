@@ -91,6 +91,16 @@ pub struct CodeActivity {
     pub swept: Vec<Sent>,
 }
 
+/// The numbers and labels of the extra codes in `c`, by number.
+pub(crate) fn listed(c: &Connection) -> Result<Vec<(u32, String)>, Error> {
+    if component_version(c)? != Some(VERSION) {
+        return Ok(Vec::new());
+    }
+    let mut stmt = c.prepare("SELECT idx, label FROM codes ORDER BY idx")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 impl<T: Transport> Wallet<T> {
     /// The wallet's extra codes, by number.
     pub fn codes(&self) -> Result<Vec<ExtraCode>, Error> {

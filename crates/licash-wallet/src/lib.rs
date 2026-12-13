@@ -37,6 +37,7 @@ pub mod bearer;
 pub mod bearer_drop;
 mod bearers;
 mod bridges;
+mod checkpoint;
 mod claims;
 mod code;
 mod codes;
@@ -106,6 +107,9 @@ pub use bearers::{Bearer, BearerPreview, BearerQuote, BearerState, BearersResume
 pub use bridges::{
     nostr_key_hex, npub, plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp,
     MOST_CANDIDATES,
+};
+pub use checkpoint::{
+    open_backup, AuditOutcome, BackupOutcome, BackupRound, BackupView, HubAudit, HubBackup,
 };
 pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
 pub use code::{

@@ -2,9 +2,12 @@
 //! following a regtest chain of its own.
 
 use licash_wallet::Msat;
+mod backups;
 mod chain;
 mod inbox;
 
+#[allow(unused_imports)]
+pub use backups::Lost;
 #[allow(unused_imports)]
 pub use inbox::Conduct;
 
@@ -113,6 +116,7 @@ struct Site {
     policy: Policy,
     chain: Arc<Mutex<chain::Chain>>,
     inbox: Arc<Mutex<inbox::Inbox>>,
+    backups: Arc<Mutex<backups::Backups>>,
 }
 
 /// The timing of the hubs' locks: short, to expire them in a test.
@@ -198,6 +202,7 @@ impl Net {
             policy,
             chain: Arc::new(Mutex::new(chain)),
             inbox: Arc::default(),
+            backups: Arc::default(),
         };
         self.sites.lock().unwrap().insert(url.into(), site);
         self.mine(url, 3, None);
@@ -270,6 +275,21 @@ impl Net {
         View(self.sites.lock().unwrap()[url].chain.clone())
     }
 
+    /// The backups of the hub at `url`, as the test reads and changes them.
+    #[allow(dead_code)]
+    pub fn backups(&self, url: &str) -> Arc<Mutex<backups::Backups>> {
+        self.sites.lock().unwrap()[url].backups.clone()
+    }
+
+    /// The hub at `url` keeps backups on `terms`, its clock at `now`.
+    #[allow(dead_code)]
+    pub fn keep_backups(&self, url: &str, terms: licash_api::backups::Terms, now: i64) {
+        let stored = self.backups(url);
+        let mut stored = stored.lock().unwrap();
+        stored.terms = Some(terms);
+        stored.now = now;
+    }
+
     /// `url` serves the hub at `at` too.
     pub fn alias(&self, url: &str, at: &str) {
         let mut sites = self.sites.lock().unwrap();
@@ -281,6 +301,7 @@ impl Net {
             policy: site.policy,
             chain: site.chain.clone(),
             inbox: site.inbox.clone(),
+            backups: site.backups.clone(),
         };
         sites.insert(url.into(), alias);
     }
@@ -389,10 +410,11 @@ impl Net {
             }
             _ => {}
         }
-        let (hub, kept) = {
+        let (hub, kept, stored) = {
             let sites = self.sites.lock().unwrap();
             let site = sites.get(site).ok_or("no such host")?;
-            (site.hub.clone().ok_or("no such host")?, site.inbox.clone())
+            let hub = site.hub.clone().ok_or("no such host")?;
+            (hub, site.inbox.clone(), site.backups.clone())
         };
         if path.starts_with(licash_api::inbox::INBOX) {
             let answer = kept.lock().unwrap().serve(path, body.as_deref());
@@ -412,8 +434,31 @@ impl Net {
                 },
             });
         }
+        let lost = match (path.starts_with("/v1/backups/"), &body) {
+            (true, Some(_)) => stored.lock().unwrap().lose.take(),
+            _ => None,
+        };
+        if lost == Some(backups::Lost::Request) {
+            return Err("connection reset".into());
+        }
         let answer = match (path, body) {
-            (licash_api::INFO, None) => self.info(&hub, kept.lock().unwrap().conduct),
+            (licash_api::INFO, None) => {
+                let info = self.info(&hub, kept.lock().unwrap().conduct);
+                match stored.lock().unwrap().terms {
+                    None => info,
+                    Some(terms) => info.map(|info| {
+                        let mut info: licash_api::Info = serde_json::from_slice(&info).unwrap();
+                        info.backups = Some(terms);
+                        serde_json::to_vec(&info).unwrap()
+                    }),
+                }
+            }
+            (path, None) if path.starts_with("/v1/backups/") => {
+                backups::id_of(path).and_then(|id| stored.lock().unwrap().read(&id))
+            }
+            (path, Some(body)) if path.starts_with("/v1/backups/") => {
+                backups::id_of(path).and_then(|id| stored.lock().unwrap().write(&hub, &id, &body))
+            }
             (licash_api::RELEASE, Some(body)) => release(&hub, &kept, &body),
             (path, None) if path.starts_with("/v1/lock/") => {
                 let lies = self.lock_lies.lock().unwrap().clone();
@@ -422,6 +467,9 @@ impl Net {
             (path, Some(body)) => post(&hub, path, &body),
             _ => Err(Problem::invalid("no such route")),
         };
+        if lost == Some(backups::Lost::Answer) {
+            return Err("connection reset".into());
+        }
         match fault {
             Some(Fault::Dropped) => return Err("connection reset".into()),
             Some(Fault::Belied(code)) => {

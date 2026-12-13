@@ -52,6 +52,23 @@ fn made(c: &Connection) -> Result<bool, Error> {
     Ok(version.is_some())
 }
 
+/// The number the next one-time owner takes: past every one used, as the
+/// requests, locks and notes of a file record them.
+pub(crate) fn next_owner(c: &Connection) -> Result<u32, Error> {
+    if !made(c)? {
+        return Ok(0);
+    }
+    let next: i64 = c.query_row(
+        "SELECT MAX(
+            COALESCE((SELECT MAX(owner) + 1 FROM request_owners), 0),
+            COALESCE((SELECT MAX(owner) + 1 FROM lock_owners), 0),
+            COALESCE((SELECT MAX(owner) + 1 FROM note_owners), 0))",
+        [],
+        |r| r.get(0),
+    )?;
+    u32::try_from(next).map_err(|_| Error::Invalid("a one-time owner past any number".into()))
+}
+
 /// The one-time owner the request of `hash` was made to: none if it was
 /// made to the main owner, as every one of a file without records was.
 pub(crate) fn request_owner(c: &Connection, hash: &[u8; 32]) -> Result<Option<u32>, Error> {
