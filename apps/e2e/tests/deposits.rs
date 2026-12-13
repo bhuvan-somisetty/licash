@@ -4,7 +4,9 @@
 //! provider's claim and the payer's refund as valid spends.
 
 use anyhow::{bail, ensure, Context};
-use bitcoin::{consensus::encode::serialize_hex, Amount, FeeRate, OutPoint, ScriptBuf, Txid};
+use bitcoin::{
+    consensus::encode::serialize_hex, Amount, FeeRate, OutPoint, ScriptBuf, Transaction, Txid,
+};
 use licash::Msat;
 use licash_e2e::{until, Eco, Wallet};
 use licash_wallet::{Deposit, DepositState};
@@ -179,5 +181,104 @@ async fn a_deposit_paid_wrong_returns_to_its_payer_after_its_timeout() -> anyhow
     );
     let state = alice.deposit_of(&deposit.hash)?.state;
     ensure!(state == DepositState::Refunded(sent), "{state:?}");
+    Ok(())
+}
+
+/// What `tx`, spending `funding` worth `value`, pays its miners per
+/// 1000 vB.
+fn rate_of(tx: &Transaction, value: u64) -> u64 {
+    let paid: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
+    (value - paid) * 1000 / tx.vsize() as u64
+}
+
+/// The spend of `funding` in Core's mempool, if any.
+async fn spending(eco: &Eco, funding: &OutPoint) -> anyhow::Result<Option<Transaction>> {
+    let prevout = json!([{ "txid": funding.txid.to_string(), "vout": funding.vout }]);
+    let found = eco.core("gettxspendingprevout", json!([prevout])).await?;
+    let Some(txid) = found[0]["spendingtxid"].as_str() else {
+        return Ok(None);
+    };
+    let raw = eco.core("getrawtransaction", json!([txid])).await?;
+    let raw = hex::decode(raw.as_str().context("a transaction")?)?;
+    Ok(Some(bitcoin::consensus::deserialize(&raw)?))
+}
+
+/// A mempool filled (Core's `-maxmempool`, docker-compose.yml) at about
+/// twice the rate of the provider's claim of a deposit's coin: Core evicts
+/// it, and the provider's claim made again as the deposit's timeout nears
+/// is refused until its rate beats the mempool's minimum. Then a block of
+/// Core's own mines it before the payer may take the coin back.
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh"]
+async fn a_congested_mempool_evicts_a_deposits_claim_until_its_fee_rises_past_it(
+) -> anyhow::Result<()> {
+    let eco = Eco::up().await?;
+    let filled = congested(&eco).await;
+    let cleared = eco.uncongest().await;
+    filled?;
+    cleared
+}
+
+async fn congested(eco: &Eco) -> anyhow::Result<()> {
+    let hub = eco.hub(1);
+    eco.stock_at(hub, 30_000).await?;
+    let coins = eco.filler_coins(80).await?;
+    let alice = eco.wallet("congested")?;
+    alice.add_hub(hub).await?;
+    let deposit = alice.deposit_through(eco.swaps(), hub, 20_000).await?;
+    let terms = deposit.terms.clone().context("its terms")?;
+    let txid = eco.send_to(&terms.address, terms.pays).await?;
+    let (funding, _) = eco.paying(&txid, &terms.address).await?;
+    eco.mine(1).await?;
+    followed(
+        eco,
+        &alice,
+        (&deposit.hash, false),
+        "the deposit received",
+        |s| *s == DepositState::Received,
+    )
+    .await?;
+    let claim = until("the provider's claim", 120, || spending(eco, &funding)).await?;
+    let first = rate_of(&claim, terms.pays);
+    let least = eco
+        .evict(&coins, first * 22 / 10, (claim.compute_txid(), first))
+        .await?;
+
+    let miner = eco.miner_address("bech32m").await?;
+    let mut tip = eco.height().await?;
+    let mut refused = 0;
+    let mut taken = None;
+    for left in (1..=12).rev() {
+        while tip < terms.timeout - left {
+            eco.core("generateblock", json!([miner, []])).await?;
+            tip += 1;
+        }
+        let found = until("the provider's claim made again", 20, || async {
+            spending(eco, &funding).await
+        })
+        .await;
+        match found {
+            Ok(tx) => {
+                ensure!(rate_of(&tx, terms.pays) > least, "{tx:?} under {least}");
+                taken = Some(tx);
+                break;
+            }
+            Err(_) => refused += 1,
+        }
+    }
+    let taken = taken.context("no claim beat the mempool's minimum")?;
+    ensure!(refused > 0, "no claim was refused");
+    ensure!(
+        eco.mine(1).await? <= terms.timeout,
+        "mined past the timeout"
+    );
+    ensure!(
+        !unspent(eco, &funding).await?,
+        "the deposit is still unspent"
+    );
+    ensure!(
+        !eco.holds(taken.compute_txid()).await,
+        "the claim is unmined"
+    );
     Ok(())
 }

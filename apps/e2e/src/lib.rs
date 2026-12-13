@@ -535,6 +535,124 @@ impl licash_wallet::Blocks for Eco {
     }
 }
 
+/// Congestion: Core's mempool (5 MB, as `-maxmempool` in
+/// docker-compose.yml caps it) filled with transactions of the miner's,
+/// so that it evicts those paying less and refuses them.
+impl Eco {
+    /// `count` coins of the miner's, each confirmed alone, to fill Core's
+    /// mempool with: a chain of large transactions would meet its ancestor
+    /// limits first. Locked from the miner's other payments.
+    pub async fn filler_coins(&self, count: usize) -> anyhow::Result<Vec<(String, u32, u64)>> {
+        let mut outputs = serde_json::Map::new();
+        for _ in 0..count {
+            outputs.insert(self.miner_address("bech32").await?, json!(0.05));
+        }
+        let txid = self.miner("sendmany", json!(["", outputs])).await?;
+        let txid = txid.as_str().context("a txid")?.to_owned();
+        self.mine(1).await?;
+        let tx = self
+            .miner("gettransaction", json!([txid, false, true]))
+            .await?;
+        let outs = tx["decoded"]["vout"].as_array().context("outputs")?;
+        let coins: Vec<_> = outs
+            .iter()
+            .filter(|o| o["value"].as_f64() == Some(0.05))
+            .map(|o| (txid.clone(), o["n"].as_u64().unwrap_or(0) as u32, 5_000_000))
+            .collect();
+        let locked: Vec<_> = (coins.iter())
+            .map(|(txid, vout, _)| json!({ "txid": txid, "vout": vout }))
+            .collect();
+        self.miner("lockunspent", json!([false, locked])).await?;
+        Ok(coins)
+    }
+
+    /// Spend `coin` to a transaction of nearly 100,000 vB of data at
+    /// `sat_per_kvb`: Core takes it, or says why not.
+    pub async fn fill(
+        &self,
+        (txid, vout, value): &(String, u32, u64),
+        sat_per_kvb: u64,
+    ) -> anyhow::Result<()> {
+        let fee = 100_000 * sat_per_kvb / 1000;
+        let change = self.miner_address("bech32").await?;
+        let btc = |sat: u64| sat as f64 / 100_000_000.0;
+        let raw = self
+            .core(
+                "createrawtransaction",
+                json!([
+                    [{ "txid": txid, "vout": vout }],
+                    [{ "data": "00".repeat(99_000) }, { change: btc(value - fee) }]
+                ]),
+            )
+            .await?;
+        let signed = self
+            .miner("signrawtransactionwithwallet", json!([raw]))
+            .await?;
+        self.core("sendrawtransaction", json!([signed["hex"], 0]))
+            .await
+            .context("filling the mempool")?;
+        Ok(())
+    }
+
+    /// Fill Core's mempool from `coins` at `sat_per_kvb` until it holds
+    /// `txid` no more and its minimum is above `above`, in sat per 1000 vB.
+    pub async fn evict(
+        &self,
+        coins: &[(String, u32, u64)],
+        sat_per_kvb: u64,
+        (txid, above): (bitcoin::Txid, u64),
+    ) -> anyhow::Result<u64> {
+        for coin in coins {
+            if !self.holds(txid).await && self.mempool_min().await? > above {
+                break;
+            }
+            self.fill(coin, sat_per_kvb).await?;
+        }
+        ensure!(!self.holds(txid).await, "{txid} was not evicted");
+        let least = self.mempool_min().await?;
+        ensure!(
+            least > above,
+            "a mempool minimum of {least}, not above {above}"
+        );
+        Ok(least)
+    }
+
+    /// Whether Core's mempool holds `txid`.
+    pub async fn holds(&self, txid: bitcoin::Txid) -> bool {
+        self.core("getmempoolentry", json!([txid])).await.is_ok()
+    }
+
+    /// Core's mempool minimum, in sat per 1000 vB.
+    pub async fn mempool_min(&self) -> anyhow::Result<u64> {
+        let info = self.core("getmempoolinfo", json!([])).await?;
+        let btc = info["mempoolminfee"].as_f64().context("mempoolminfee")?;
+        Ok((btc * 100_000_000.0).round() as u64)
+    }
+
+    /// Mine the filler out of Core's mempool, then let its minimum decay
+    /// at once (as days would), lest it refuse the stack's next tests.
+    pub async fn uncongest(&self) -> anyhow::Result<()> {
+        for _ in 0..20 {
+            let size = self.core("getmempoolinfo", json!([])).await?["size"].as_u64();
+            if size == Some(0) {
+                break;
+            }
+            self.mine(1).await?;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        self.core("setmocktime", json!([now + 3 * 86_400])).await?;
+        let decayed = self.mempool_min().await;
+        self.core("setmocktime", json!([0])).await?;
+        let info = self.core("getmempoolinfo", json!([])).await?;
+        let relay = info["minrelaytxfee"].as_f64().context("minrelaytxfee")?;
+        let relay = (relay * 100_000_000.0).round() as u64;
+        ensure!(decayed? <= relay, "Core's mempool minimum stayed up");
+        Ok(())
+    }
+}
+
 /// The swap provider.
 impl Eco {
     /// The provider's URL, as published on this host.

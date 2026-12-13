@@ -72,8 +72,9 @@ must accept the wallet's replacements under its normal relay policy.
 Check the payee's output as well as confirmation: close to timeout, fees
 can leave only dust, and never less than the quote's `least_amount`.
 `apps/e2e/run.sh a_congested_mempool` fills Core's mempool (5 MB, as
-`apps/e2e/docker-compose.yml` caps it) at about twice the claim's rate:
-Core evicts the claim and refuses it made again until its rate beats the
-mempool's minimum, then mines it before the filler. The test mines the
+`apps/e2e/docker-compose.yml` caps it) at about twice the rate of the
+wallet's payout claim, then of the provider's deposit claim: Core evicts
+each and refuses it made again until its rate beats the mempool's
+minimum, then mines it before the filler and the deadline. The test mines the
 filler out and lets the minimum decay (`setmocktime`) for the tests after
 it. Run the two app stacks separately, since they share ports by default.
