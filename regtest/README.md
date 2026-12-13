@@ -70,6 +70,10 @@ The contract tests keep individual transactions out of blocks. The payout
 test mines empty blocks after the provider learns the preimage, so Core
 must accept the wallet's replacements under its normal relay policy.
 Check the payee's output as well as confirmation: close to timeout, fees
-can leave only dust. None of these simulates a full node evicting
-transactions as its mempool fills. Run the two app stacks separately,
-since they share ports by default.
+can leave only dust, and never less than the quote's `least_amount`.
+`apps/e2e/run.sh a_congested_mempool` fills Core's mempool (5 MB, as
+`apps/e2e/docker-compose.yml` caps it) at about twice the claim's rate:
+Core evicts the claim and refuses it made again until its rate beats the
+mempool's minimum, then mines it before the filler. The test mines the
+filler out and lets the minimum decay (`setmocktime`) for the tests after
+it. Run the two app stacks separately, since they share ports by default.

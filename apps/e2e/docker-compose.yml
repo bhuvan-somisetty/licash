@@ -77,6 +77,8 @@ services:
       - -blockfilterindex=1
       - -peerblockfilters=1
       - -whitelist=0.0.0.0/0
+      # The least Core takes, for a test to fill it (tests/payouts.rs).
+      - -maxmempool=5
     ports:
       - "127.0.0.1::18443"
       - "127.0.0.1::18444"

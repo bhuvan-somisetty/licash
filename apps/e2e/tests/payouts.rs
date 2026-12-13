@@ -244,6 +244,7 @@ async fn fee_spike_after_the_provider_learns_the_preimage() -> anyhow::Result<()
         assert_eq!(next.output.len(), 1);
         assert_eq!(next.output[0].script_pubkey, claim.output[0].script_pubkey);
         assert!(next.output[0].value < claim.output[0].value);
+        assert!(next.output[0].value.to_sat() >= quote.least_amount);
         let fee = payout.amount + payout.budget - next.output[0].value.to_sat();
         let expected = multiple * payout.budget;
         let dust = next.output[0].script_pubkey.minimal_non_dust();
@@ -265,6 +266,7 @@ async fn fee_spike_after_the_provider_learns_the_preimage() -> anyhow::Result<()
     assert_eq!(done.claim, Some(claim.compute_txid()));
     let settlement = done.settlement.context("missing confirmed payout")?;
     assert_eq!(settlement.amount, claim.output[0].value.to_sat());
+    assert!(settlement.amount >= quote.least_amount);
     assert_eq!(
         settlement.fee + settlement.amount,
         payout.amount + payout.budget
@@ -277,6 +279,194 @@ async fn fee_spike_after_the_provider_learns_the_preimage() -> anyhow::Result<()
     assert_eq!(paid["value"].as_f64(), Some(claim.output[0].value.to_btc()));
     assert!(alice.payout_claims()?.is_empty());
     assert_eq!(eco.payout_state(&lock).await?.state, State::Done);
+    Ok(())
+}
+
+/// Coins of the miner's, each confirmed alone, to fill Core's mempool with:
+/// a chain of large transactions would meet its ancestor limits first.
+async fn filler_coins(eco: &Eco, count: usize) -> anyhow::Result<Vec<(String, u32, u64)>> {
+    let mut outputs = serde_json::Map::new();
+    for _ in 0..count {
+        outputs.insert(eco.miner_address("bech32").await?, json!(0.05));
+    }
+    let txid = eco
+        .in_wallet("miner", "sendmany", json!(["", outputs]))
+        .await?;
+    let txid = txid.as_str().context("a txid")?.to_owned();
+    eco.mine(1).await?;
+    let tx = eco
+        .in_wallet("miner", "gettransaction", json!([txid, false, true]))
+        .await?;
+    let outs = tx["decoded"]["vout"].as_array().context("outputs")?;
+    let coins: Vec<_> = outs
+        .iter()
+        .filter(|o| o["value"].as_f64() == Some(0.05))
+        .map(|o| (txid.clone(), o["n"].as_u64().unwrap_or(0) as u32, 5_000_000))
+        .collect();
+    // Kept from the miner's other payments, which would spend them first.
+    let locked: Vec<_> = (coins.iter())
+        .map(|(txid, vout, _)| json!({ "txid": txid, "vout": vout }))
+        .collect();
+    eco.in_wallet("miner", "lockunspent", json!([false, locked]))
+        .await?;
+    Ok(coins)
+}
+
+/// Spend `coin` to a transaction of nearly 100,000 vB of data at
+/// `sat_per_kvb`: Core takes it, or says why not.
+async fn fill(
+    eco: &Eco,
+    (txid, vout, value): &(String, u32, u64),
+    sat_per_kvb: u64,
+) -> anyhow::Result<()> {
+    let fee = 100_000 * sat_per_kvb / 1000;
+    let change = eco.miner_address("bech32").await?;
+    let btc = |sat: u64| sat as f64 / 100_000_000.0;
+    let raw = eco
+        .core(
+            "createrawtransaction",
+            json!([
+                [{ "txid": txid, "vout": vout }],
+                [{ "data": "00".repeat(99_000) }, { change: btc(value - fee) }]
+            ]),
+        )
+        .await?;
+    let signed = eco
+        .in_wallet("miner", "signrawtransactionwithwallet", json!([raw]))
+        .await?;
+    eco.core("sendrawtransaction", json!([signed["hex"], 0]))
+        .await
+        .context("filling the mempool")?;
+    Ok(())
+}
+
+/// Core's mempool minimum, in sat per 1000 vB.
+async fn mempool_min(eco: &Eco) -> anyhow::Result<u64> {
+    let info = eco.core("getmempoolinfo", json!([])).await?;
+    let btc = info["mempoolminfee"].as_f64().context("mempoolminfee")?;
+    Ok((btc * 100_000_000.0).round() as u64)
+}
+
+/// Mine the filler out of Core's mempool, then let its minimum decay at
+/// once (as half a day would), lest it refuse the stack's next tests.
+async fn unfill(eco: &Eco) -> anyhow::Result<()> {
+    for _ in 0..20 {
+        let size = eco.core("getmempoolinfo", json!([])).await?["size"].as_u64();
+        if size == Some(0) {
+            break;
+        }
+        eco.mine(1).await?;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    eco.core("setmocktime", json!([now + 3 * 86_400])).await?;
+    let decayed = mempool_min(eco).await;
+    eco.core("setmocktime", json!([0])).await?;
+    let relay = eco.core("getmempoolinfo", json!([])).await?;
+    let relay = (relay["minrelaytxfee"].as_f64().context("minrelaytxfee")? * 1e8).round() as u64;
+    anyhow::ensure!(decayed? <= relay, "Core's mempool minimum stayed up");
+    Ok(())
+}
+
+/// A mempool filled (Core's `-maxmempool`, docker-compose.yml) at a rate
+/// between the claim's first and four times it: the claim, in it already,
+/// is evicted, and made again is refused until its rate, rising to the
+/// timeout, beats the mempool's minimum. Then a block of Core's own mines
+/// it before the filler, the payee paid no less than quoted.
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh"]
+async fn a_congested_mempool_evicts_the_claim_until_its_fee_rises_past_it() -> anyhow::Result<()> {
+    let eco = Eco::up().await?;
+    let filled = congested(&eco).await;
+    let cleared = unfill(&eco).await;
+    filled?;
+    cleared
+}
+
+async fn congested(eco: &Eco) -> anyhow::Result<()> {
+    funded(eco, 20_000).await?;
+    let coins = filler_coins(eco, 80).await?;
+    let alice = eco.wallet("congested")?;
+    let hub = eco.hub(1);
+    eco.pay_in(&alice, hub, 30_000).await?;
+    let payee = eco.miner_address("bech32m").await?;
+    let rate = FeeRate::from_sat_per_vb_u32(2);
+    let quote = alice
+        .payout_quote(eco.swaps(), hub, &payee, 10_000, Msat::sats(3_000), rate)
+        .await?;
+    let payout = alice.payout(&quote).await?;
+    let lock = payout.lock.context("the payout lock")?;
+    eco.mine(1).await?;
+    let claim = until("the cosigned claim", 120, || async {
+        match alice.follow_payout(&payout.hash, eco).await {
+            Ok(_) | Err(licash_wallet::Error::Pending { .. }) => Ok(alice.payout_claims()?.pop()),
+            Err(e) => Err(e.into()),
+        }
+    })
+    .await?;
+    eco.broadcast(&claim).await?;
+    let timeout = until("the provider paid before confirmation", 120, || async {
+        let swap = eco.payout_state(&lock).await?;
+        Ok((swap.state == State::Done).then_some(swap.timeout))
+    })
+    .await?;
+    let first = quote.budget * 1000 / claim.vsize() as u64;
+    let flood = first * 22 / 10;
+    let in_pool = |txid: bitcoin::Txid| async move {
+        eco.core("getmempoolentry", json!([txid])).await.is_ok()
+    };
+    for coin in &coins {
+        if !in_pool(claim.compute_txid()).await && mempool_min(eco).await? > first {
+            break;
+        }
+        fill(eco, coin, flood).await?;
+    }
+    assert!(
+        !in_pool(claim.compute_txid()).await,
+        "the claim was not evicted"
+    );
+    let least = mempool_min(eco).await?;
+    assert!(least > first, "{least} of {first}");
+
+    let mut tip = eco.height().await?;
+    let miner = eco.miner_address("bech32m").await?;
+    let (mut refused, mut taken) = (0, None);
+    for left in (1..licash_wallet::CLAIM_ROOM).rev() {
+        while tip < timeout - left {
+            eco.core("generateblock", json!([miner, []])).await?;
+            tip += 1;
+        }
+        assert!(matches!(
+            alice.follow_payout(&payout.hash, eco).await,
+            Err(licash_wallet::Error::Pending { .. })
+        ));
+        let next = alice.payout_claims()?.pop().context("claim lost")?;
+        let paid = payout.amount + payout.budget - next.output[0].value.to_sat();
+        let rate = paid * 1000 / next.vsize() as u64;
+        match eco.broadcast(&next).await {
+            Ok(_) => {
+                assert!(rate > least, "{rate} taken under {least}");
+                taken = Some(next);
+                break;
+            }
+            Err(e) => {
+                assert!(rate <= least + 1_000, "{rate} refused over {least}: {e:#}");
+                assert!(format!("{e:#}").contains("min fee not met"), "{e:#}");
+                refused += 1;
+            }
+        }
+    }
+    let taken = taken.context("no claim beat the mempool's minimum")?;
+    assert!(refused > 0, "no claim was refused");
+    assert!(eco.mine(1).await? < timeout);
+    let done = alice.follow_payout(&payout.hash, eco).await?;
+    assert_eq!(done.state, PayoutState::Done);
+    assert_eq!(done.claim, Some(taken.compute_txid()));
+    let settlement = done.settlement.context("missing confirmed payout")?;
+    assert_eq!(settlement.amount, taken.output[0].value.to_sat());
+    assert!(settlement.amount >= quote.least_amount);
+    assert!(!in_pool(taken.compute_txid()).await);
     Ok(())
 }
 
