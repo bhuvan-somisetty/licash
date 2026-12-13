@@ -193,7 +193,9 @@ async fn fee_spike_above_the_observatorys_quote_spends_nothing() -> anyhow::Resu
     assert!(before >= Msat::sats(AMOUNT));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let chain = format!("esplora+http://{}", listener.local_addr()?).parse()?;
-    let app = Router::new().route("/fee-estimates", get(|| async { Json(json!({"6": 100})) }));
+    // Ten times the provider's rate: its claim's budget past what the move
+    // was quoted, the payout still large enough for that claim to rise.
+    let app = Router::new().route("/fee-estimates", get(|| async { Json(json!({"6": 10})) }));
     tokio::spawn(async move { axum::serve(listener, app).await });
     let shown = Arc::new(Mutex::new(None));
     let mut mover = Mover::new(
