@@ -639,6 +639,7 @@ private fun Summary(
                 } else {
                     costs(recordedFee(activity.amountMsat, activity.feeMsat), "Fee")
                 }
+                activity.to?.let { Line("To", it, tag = "to") }
                 Line("From", name(details.hub))
                 Line("Through", host(details.provider), tag = "through")
             }
