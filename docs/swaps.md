@@ -404,7 +404,9 @@ reuses); the
 invoice asks the amount and the provider's fee (`--receive-fee-base`, 2
 sat, and `--receive-fee-ppm`, 5000, the hub's fee on the lock included),
 from `--receive-min` (100 sat) to `--receive-max` (1,000,000 sat), and
-`GET /v1/swaps/receive/HASH` says where it stands. A provider whose info
+`GET /v1/swaps/receive/HASH` says where it stands (`open`, `locked`,
+`settled`, `canceled`; a state a wallet does not know is read as under way).
+A provider whose info
 names the feature `receive-exact` also takes `asks_msat`, what the invoice
 asks to the millisatoshi, at least the amount and its fee, the rest its own, and
 `description_hash`, the hash of a description given elsewhere that the

@@ -1782,6 +1782,22 @@ fn a_later_versions_codes_states_and_features_read_as_unknown_or_ignored() {
     // A swap state this version does not know.
     let state: swaps::State = serde_json::from_str(r#""prepaid""#).unwrap();
     assert_eq!(state, swaps::State::Unknown);
+    // A receipt state this version does not know, and the ones it does.
+    let state: licash_api::ReceiveState = serde_json::from_str(r#""prepaid""#).unwrap();
+    assert_eq!(state, licash_api::ReceiveState::Unknown);
+    for (name, known) in [
+        ("open", licash_api::ReceiveState::Open),
+        ("locked", licash_api::ReceiveState::Locked),
+        ("settled", licash_api::ReceiveState::Settled),
+        ("canceled", licash_api::ReceiveState::Canceled),
+    ] {
+        let text = format!("\"{name}\"");
+        assert_eq!(
+            serde_json::from_str::<licash_api::ReceiveState>(&text).unwrap(),
+            known
+        );
+        assert_eq!(serde_json::to_string(&known).unwrap(), text);
+    }
     // Features named, and none by older hubs and providers.
     let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
     let mut info = Info::new(&[], owner.address(), Fees::default(), None);

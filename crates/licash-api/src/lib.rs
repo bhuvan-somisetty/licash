@@ -1096,10 +1096,15 @@ pub enum ReceiveState {
     Open,
     /// Paid, and the hub's notes locked to the payee.
     Locked,
-    /// Claimed: the invoice is settled.
+    /// The preimage is out and the lock paid its payee, whether or not the
+    /// provider's own invoice or deposit is settled yet, or was lost to it.
     Settled,
     /// Expired or canceled unpaid, or the lock refunded.
     Canceled,
+    /// A state of a later version of the protocol: read as under way,
+    /// nothing of it final.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ReceiveStatus {

@@ -475,7 +475,7 @@ impl<T: Transport> Wallet<T> {
         };
         let lock = status.lock().map_err(|p| unavailable(provider, p))?;
         let lock = match (status.state, lock) {
-            (ReceiveState::Open, _) => return Ok(()),
+            (ReceiveState::Open, _) | (ReceiveState::Unknown, None) => return Ok(()),
             // Failed if it was paid: a provider cancels the unpaid as they expire.
             (ReceiveState::Canceled, _) => {
                 let blame = txid.map(|_| (provider, Outcome::Failed));
