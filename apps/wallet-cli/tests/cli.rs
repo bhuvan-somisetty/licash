@@ -4306,3 +4306,82 @@ fn init_does_not_recommend_hubs_to_a_wallet_that_exists() {
     );
     assert_eq!(json(&file, &["hub", "list"]), serde_json::json!([]));
 }
+
+/// A hub keeping backups is written to once the writes are on (by default),
+/// paid its price beyond the spend's fee, and `status` tells the write; the
+/// same day again, nothing changed, writes nothing.
+#[test]
+fn backup_hub_now_writes_to_a_hub_keeping_backups_and_status_tells_it() {
+    let hub = Server::with_backups(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 5_000);
+
+    let status = json(&alice, &["backup", "hub", "status"]);
+    assert_eq!(status["enabled"], true);
+    assert_eq!(status["hubs"][0]["hub"], hub.url());
+    assert_eq!(status["hubs"][0]["terms"]["price"], 2);
+    assert!(status["hubs"][0]["last_write"].is_null());
+
+    let now = json(&alice, &["backup", "hub", "now"]);
+    assert_eq!(now["hubs"][0]["write"]["status"], "wrote", "{now}");
+    assert_eq!(now["hubs"][0]["write"]["parts"], 1);
+    assert_eq!(now["hubs"][0]["audit"]["status"], "passed", "{now}");
+    // The spend's fee of 1 sat and the price of 2.
+    assert_eq!(available(&alice), (4_997, 0));
+
+    let status = json(&alice, &["backup", "hub", "status"]);
+    let hub_status = &status["hubs"][0];
+    assert_eq!(hub_status["parts"], 1, "{status}");
+    assert!(hub_status["last_write"].is_i64(), "{status}");
+    assert!(hub_status["kept_until"].as_i64() > hub_status["last_write"].as_i64());
+    let text = ok(wallet(&alice, &["backup", "hub", "status"], None));
+    assert!(text.starts_with("hub backups on\n"), "{text}");
+    assert!(text.contains("asks 2 sat an object"), "{text}");
+    assert!(text.contains("last write"), "{text}");
+
+    let again = json(&alice, &["backup", "hub", "now"]);
+    assert_eq!(again["hubs"][0]["write"]["status"], "not_due", "{again}");
+    assert_eq!(again["hubs"][0]["audit"]["status"], "not_due", "{again}");
+    assert_eq!(available(&alice), (4_997, 0));
+    let audited = json(&alice, &["backup", "hub", "status"])["hubs"][0]["last_audit"].clone();
+    assert_eq!(audited["ok"], true, "{audited}");
+}
+
+/// With the writes off, `now` writes and pays nothing and `status` says so;
+/// on again, it writes.
+#[test]
+fn backup_hub_off_writes_nothing_until_on_again() {
+    let hub = Server::with_backups(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 5_000);
+
+    assert_eq!(json(&alice, &["backup", "hub", "off"])["enabled"], false);
+    assert_eq!(json(&alice, &["backup", "hub", "status"])["enabled"], false);
+    let text = ok(wallet(&alice, &["backup", "hub", "status"], None));
+    assert!(text.starts_with("hub backups off\n"), "{text}");
+    let now = json(&alice, &["backup", "hub", "now"]);
+    assert_eq!(now["enabled"], false);
+    assert_eq!(now["hubs"], serde_json::json!([]));
+    assert_eq!(available(&alice), (5_000, 0));
+    assert!(json(&alice, &["backup", "hub", "status"])["hubs"][0]["last_write"].is_null());
+
+    assert_eq!(json(&alice, &["backup", "hub", "on"])["enabled"], true);
+    let now = json(&alice, &["backup", "hub", "now"]);
+    assert_eq!(now["hubs"][0]["write"]["status"], "wrote", "{now}");
+    assert_eq!(available(&alice), (4_997, 0));
+}
+
+/// A hub keeping no backups is listed so, and nothing is written there.
+#[test]
+fn backup_hub_status_says_a_hub_keeps_no_backups() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 5_000);
+    let status = json(&alice, &["backup", "hub", "status"]);
+    assert!(status["hubs"][0]["terms"].is_null(), "{status}");
+    let text = ok(wallet(&alice, &["backup", "hub", "status"], None));
+    assert!(text.contains("keeps no backups"), "{text}");
+    let now = json(&alice, &["backup", "hub", "now"]);
+    assert_eq!(now["hubs"], serde_json::json!([]));
+    assert_eq!(available(&alice), (5_000, 0));
+}

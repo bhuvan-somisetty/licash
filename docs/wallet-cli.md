@@ -97,6 +97,14 @@ and without `--json`: a script reading stdout gets the same text as without
 `--qr`. A code with `--qr` is printed in upper case too, which the QR code
 holds in fewer modules.
 
+## Hub backups
+
+The wallet writes backups to the hubs it trusts that keep them, on by default. What it writes is a checkpoint of what a restore from the seed needs: its spendable notes with their keysets, each hub's URLs, address and inbox cursor, its counters and its extra codes' labels, not its history or what is under way. It is sealed under keys derived from the seed into objects of 32 KiB each (at most 16), so a hub holds noise it cannot read or tie to the wallet. Each object is paid for by a spend that pays the hub its price, 2 sat by default, beyond the spend's own fee, and kept for the hub's term, 90 days by default. A wallet holding less than 1,000 prices at a hub, or a hub asking more than 5 sat an object, is passed over.
+
+`watch` writes: once a day at a time of the day of the hub's own (random, from the seed), when the checkpoint changed, or when the newest write expires within 30 days. It also reads one object back at each hub once a day and writes again where it is missing or altered. A one-shot command writes nothing by itself, and `backup hub now` does a round at once without waiting for the hub's time of the day: it writes where a write is due, audits where an audit is due, and leaves alone a hub written to today whose checkpoint did not change. `backup hub status` tells each hub's terms, its last write, until when it is kept, the objects written, its last audit and the last reason it was passed over or refused. `backup hub off` writes and audits nothing more (what hubs hold stays until they forget it) and `backup hub on` turns it back on. All four take `--json`.
+
+Restoring a wallet from its seed and hubs' backups is not yet a command of the CLI: back up the wallet file as above.
+
 ## Bearer notes
 
 A bearer note is money written as text: `licash-wallet bearer make 1000`

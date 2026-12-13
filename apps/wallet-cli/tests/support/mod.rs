@@ -80,6 +80,8 @@ pub struct Server {
     relays: Vec<String>,
     /// Where it keeps payments for their payees, if it does.
     inbox: Option<Arc<licash_hub_service::inbox::Inbox>>,
+    /// The sealed backups it keeps for their wallets, if it does.
+    backups: Option<Arc<licash_hub_service::backups::Backups>>,
     backend: esplora::Shared,
     addr: SocketAddr,
     seed: PathBuf,
@@ -122,6 +124,20 @@ impl Server {
     pub fn keeping_for(fee: SpendFee, relays: Vec<String>, min_fee: Msat) -> Self {
         let mut server = Self::with_relays(fee, relays);
         server.keep_for(min_fee);
+        server
+    }
+
+    /// [`Server::start`], keeping sealed backups at the default terms: 2 sat
+    /// an object, for 90 days.
+    pub fn with_backups(fee: SpendFee) -> Self {
+        let mut server = Self::start(fee);
+        let path = server._dir.path().join("backups.sqlite");
+        let terms = licash_api::backups::Terms::default();
+        server.backups = Some(Arc::new(
+            licash_hub_service::backups::Backups::open(&path, terms, 1_000).unwrap(),
+        ));
+        server.down();
+        server.up();
         server
     }
 
@@ -190,6 +206,7 @@ impl Server {
             tweaks,
             relays,
             inbox: None,
+            backups: None,
             backend,
             addr: "127.0.0.1:0".parse().unwrap(),
             seed,
@@ -340,6 +357,7 @@ impl Server {
         let tweaks = self.tweaks.clone();
         let relays = self.relays.clone();
         let inbox = self.inbox.clone();
+        let backups = self.backups.clone();
         let thread = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -360,7 +378,7 @@ impl Server {
                         licash_hub_service::Services {
                             tweaks,
                             inbox,
-                            backups: None,
+                            backups,
                             relays,
                             contracts: None,
                             urls: Default::default(),

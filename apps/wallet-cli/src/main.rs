@@ -26,6 +26,7 @@ use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
 
 mod background;
+mod backup;
 mod bearer;
 mod bridge;
 mod cold;
@@ -107,7 +108,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "bearer", "code", "swap", "lock", "tx-lock", "onchain", "payment", "notes",
+            "bearer", "code", "swap", "lock", "tx-lock", "onchain", "payment", "notes", "backup",
         ],
     ),
     ("Contracts", &["contract"]),
@@ -207,7 +208,8 @@ enum Command {
     ///
     /// Receive and deliver until stopped, as `notes collect` does, every so
     /// often: payments made reach their payees even if they never collect
-    /// them at the hub. Bridges with rules are topped up as they say.
+    /// them at the hub. Bridges with rules are topped up as they say, and
+    /// backups at hubs written and audited when due (`backup hub status`).
     Watch {
         /// Seconds between looks.
         #[arg(long, default_value_t = 60)]
@@ -368,6 +370,11 @@ enum Command {
     Notes {
         #[command(subcommand)]
         command: NotesCommand,
+    },
+    /// Backups the wallet keeps at hubs: status, now, on, off.
+    Backup {
+        #[command(subcommand)]
+        command: backup::BackupCommand,
     },
     /// Recovery contracts: open, close, force closed, recover.
     Contract {
@@ -1576,6 +1583,10 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Device { command } => {
             return device::run(&wallet, command, json).await;
         }
+        Command::Backup { ref command } => {
+            let background = background::Collection::new(path.clone(), &cli);
+            return backup::run(&wallet, command, &background, json).await;
+        }
         Command::Contract {
             command: ContractCommand::Setup { command },
         } => {
@@ -2606,7 +2617,8 @@ async fn deliver(wallet: &Wallet<Http>, route: &Route, json: bool) -> anyhow::Re
 
 /// Receive and deliver every `every` seconds, until stopped: the payments
 /// the wallet's hubs keep for it and those in its mailbox taken, its
-/// relays kept connected between looks, and the payments due mailed.
+/// relays kept connected between looks, the payments due mailed, and the
+/// backups at hubs written and audited when due.
 async fn watch(
     wallet: &Wallet<Http>,
     route: &Route,
@@ -2661,6 +2673,7 @@ async fn watch(
                 format!("mailed {id} to its payee"),
             );
         }
+        backup::cycle(wallet, background, json).await;
         tokio::time::sleep(std::time::Duration::from_secs(every.max(1))).await;
     }
 }
