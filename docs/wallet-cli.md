@@ -538,6 +538,15 @@ twice its fee, by the script, doubling every 3 blocks (16 times at most), the
 address paid that much less: the preimage is out by then, and the provider's
 refund would lose the whole amount.
 
+Payout history shows what the confirmed claim paid and reports a reduction
+from the quote when more went to miners. With `--json`, `amount` and
+`budget` remain the original quote. `settlement` gives the confirmed
+`txid`, the `amount` delivered, the wallet's `claim_fee` and the full
+`miner_fee` in sat (the provider may have funded more than quoted).
+It is `null` when not known. Older completed payouts show the quote as
+such unless a normal confirmation recheck sees the claim. Upgrading
+does not rescan old payouts.
+
 `cold set <key> --threshold <sat>` withdraws to cold storage, an external
 wallet named by the extended public key of its account: a `zpub` (`vpub`
 off mainnet) for native segwit addresses, or an `xpub` (`tpub`) with

@@ -505,18 +505,41 @@ fn payout_json(payout: &Payout) -> serde_json::Value {
         "fee": crate::say::json_sat(payout.fee), "lock": payout.lock,
         "funding": payout.funding.map(|o| o.to_string()),
         "claim": payout.claim.map(|t| t.to_string()),
+        "settlement": payout.settlement.map(|s| json!({
+            "txid": s.txid.to_string(), "amount": s.amount, "claim_fee": s.fee,
+            "miner_fee": s.miner_fee,
+        })),
         "state": state(&payout.state), "created_at": payout.created_at,
     })
 }
 
 fn payout_line(payout: &Payout) -> String {
+    let (amount, fee, note) = match payout.settlement {
+        Some(s) if s.amount < payout.amount => (
+            s.amount,
+            s.fee,
+            format!(
+                " (quoted {}, claim fee rose from {} to {})",
+                crate::say::sat(payout.amount),
+                crate::say::sat(payout.budget),
+                crate::say::sat(s.fee)
+            ),
+        ),
+        Some(s) => (s.amount, s.fee, String::new()),
+        None if payout.state == PayoutState::Done => (
+            payout.amount,
+            payout.budget,
+            " (quote only, settlement unknown)".into(),
+        ),
+        None => (payout.amount, payout.budget, String::new()),
+    };
     format!(
-        "{}  payout {}  {}  {} → {}  {}",
+        "{}  payout {}  {}{note}  {} → {}  {}",
         crate::say::when(payout.created_at),
         state(&payout.state),
         crate::say::plus(
-            Msat::from_sat(payout.amount).unwrap_or(Msat::MAX),
-            Msat::from_sat(payout.budget)
+            Msat::from_sat(amount).unwrap_or(Msat::MAX),
+            Msat::from_sat(fee)
                 .unwrap_or(Msat::MAX)
                 .saturating_add(payout.fee)
         ),
@@ -530,6 +553,43 @@ fn payout_line(payout: &Payout) -> String {
 mod tests {
     use super::*;
     use licash_wallet::Balance;
+
+    #[test]
+    fn payout_history_preserves_the_quote_and_reports_the_confirmed_payment() {
+        let txid = "23".repeat(32).parse().unwrap();
+        let mut payout = Payout {
+            hash: "45".repeat(32),
+            provider: "provider".into(),
+            from: "hub".into(),
+            address: "payee".into(),
+            amount: 900,
+            budget: 50,
+            fee: Msat::sats(2),
+            lock: None,
+            funding: None,
+            claim: Some(txid),
+            settlement: None,
+            state: PayoutState::Done,
+            created_at: 1,
+        };
+        assert!(payout_line(&payout).contains("settlement unknown"));
+        assert!(payout_json(&payout)["settlement"].is_null());
+        payout.settlement = Some(licash_wallet::PayoutSettlement {
+            txid,
+            amount: 700,
+            fee: 250,
+            miner_fee: 260,
+        });
+        let line = payout_line(&payout);
+        assert!(line.contains("700 + 252 sat"), "{line}");
+        assert!(line.contains("quoted 900 sat"), "{line}");
+        let report = payout_json(&payout);
+        assert_eq!(report["amount"], 900);
+        assert_eq!(report["budget"], 50);
+        assert_eq!(report["settlement"]["amount"], 700);
+        assert_eq!(report["settlement"]["claim_fee"], 250);
+        assert_eq!(report["settlement"]["miner_fee"], 260);
+    }
 
     /// A payout to herself for fees is raised to the least a provider
     /// pays out, but not to many times what she needs.
