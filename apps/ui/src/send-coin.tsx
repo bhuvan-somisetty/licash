@@ -8,6 +8,8 @@ import { useState } from "preact/hooks";
 import { useAnswer, useCore } from "./app";
 import { COIN_SEND_FINAL, COIN_SEND_SAYS, COIN_SEND_TITLE, coinQuoteRows, coinSentOutcome, coinWarning } from "./coin-send-logic";
 import { failureOf } from "./core";
+import { Trail, useTrail } from "./trail";
+import { useAdvanced } from "./prefs";
 import { Actions, Button, Field, Group, Line, Outcome, Problem, Say, Sheet } from "./parts";
 import { NO_QR, readImage } from "./qr-decode";
 import { ScanSheet, useImageTarget } from "./scanner";
@@ -16,7 +18,8 @@ import { anyNoReserve } from "./vault-logic";
 import type { CoinSendQuote, CoinSent, Contract, SendableCoin } from "./types";
 
 export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) {
-  const core = useCore();
+  const { core, trail, act } = useTrail(useCore());
+  const [advanced] = useAdvanced();
   const noReserve = anyNoReserve(useAnswer<Contract[]>("contracts"));
   const [text, setText] = useState("");
   const [quote, setQuote] = useState<CoinSendQuote | null>(null);
@@ -112,11 +115,12 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
           </>
         ) : null}
         {failure ? <Problem title="Couldn't send" failure={failure} /> : null}
+        {trail && <Trail trail={trail} advanced={advanced} />}
         <Actions>
           {quote ? (
-            <Button label="Send" onClick={send} disabled={sending} testid="send-coin-confirm" />
+            <Button label="Send" onClick={() => act(send)} disabled={sending} testid="send-coin-confirm" />
           ) : (
-            <Button label="Review" onClick={review} disabled={!address} testid="send-coin-review" />
+            <Button label="Review" onClick={() => act(review)} disabled={!address} testid="send-coin-review" />
           )}
           {quote ? null : <Button label="Scan a QR code" kind="quiet" onClick={() => setScanning(true)} testid="send-coin-scan" />}
           {quote || typeof navigator === "undefined" || !navigator.clipboard?.readText ? null : (

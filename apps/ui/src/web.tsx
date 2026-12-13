@@ -74,7 +74,7 @@ function start() {
   let folderBackup: FolderBackup | null = null;
   let folder: FolderBackups | null = null;
   const withBackup = (state: HostState): HostState => (folder ? { ...state, backup: folderBackup } : state);
-  const pending = new Map<number, { resolve(value: unknown): void; reject(error: Failure): void }>();
+  const pending = new Map<number, { resolve(value: unknown): void; reject(error: Failure): void; progress?: (label: string) => void }>();
   let next = 0;
   let failure: Failure | undefined;
   let started = false;
@@ -88,12 +88,12 @@ function start() {
     stopped("The wallet stopped", message, "Reload");
   };
   /** A call of the worker, answered or rejected. */
-  const send = <T,>(method: string, args: Record<string, unknown> = {}): Promise<T> => {
+  const send = <T,>(method: string, args: Record<string, unknown> = {}, progress?: (label: string) => void): Promise<T> => {
     const id = ++next;
     return new Promise<T>((resolve, reject) => {
-      pending.set(id, { resolve: (value) => resolve(value as T), reject });
+      pending.set(id, { resolve: (value) => resolve(value as T), reject, progress });
       try {
-        worker.postMessage({ id, method, args } satisfies Request);
+        worker.postMessage({ id, method, args, observe: !!progress } satisfies Request);
       } catch (e) {
         pending.delete(id);
         reject(failureOf(e));
@@ -144,13 +144,13 @@ function start() {
         const core: Core = {
           kind: "web",
           caps: { tor: false, onchain: true, persistent, lock: persistent, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: folder !== null, restartPreparing: true },
-          async call<T>(method: string, args = {}) {
+          async call<T>(method: string, args = {}, progress?: (label: string) => void) {
             if (failure) throw failure;
             // Backups to a folder are the page's (the picker and the handle are not the worker's); each answers the state.
             if (folder && method in folderCalls) return (await folderCalls[method]!(folder)) as T;
             // A vault is kept in storage that is to stay: asked for by the page, as a worker cannot in Chromium.
             if (method === "open_contract" || method === "open_chosen_contract") await navigator.storage.persist?.().catch(() => false);
-            return send<T>(method, args);
+            return send<T>(method, args, progress);
           },
           watch: (listener) => watchers.watch(listener),
           storageRisk: browserRisk,
@@ -160,6 +160,7 @@ function start() {
     } else {
       const request = pending.get(data.id);
       if (!request) return;
+      if ("progress" in data) return request.progress?.(data.progress);
       pending.delete(data.id);
       if ("error" in data) request.reject(data.error);
       else request.resolve(data.ok);

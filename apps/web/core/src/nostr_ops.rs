@@ -452,8 +452,24 @@ pub async fn read_drop(drop: &BearerDrop, relays: &[String]) -> Result<Vec<Strin
 /// relays their hubs name, and record how it went: a payment that no relay
 /// took is mailed again later.
 pub async fn deliver(wallet: &WebWallet) -> Result<Delivered, Error> {
+    mail_due(wallet, wallet.due().await?).await
+}
+
+/// Only mail the payment the view is waiting on.
+pub async fn deliver_now(wallet: &WebWallet, id: &str) -> Result<Delivered, Error> {
+    let due = wallet.immediate_mail(id)?;
+    if due.is_some() {
+        licash_wallet::progress::stage("Sending to the mailbox");
+    }
+    mail_due(wallet, due).await
+}
+
+async fn mail_due(
+    wallet: &WebWallet,
+    due: impl IntoIterator<Item = licash_wallet::Due>,
+) -> Result<Delivered, Error> {
     let mut delivered = Delivered::default();
-    for due in wallet.due().await? {
+    for due in due {
         let outcome = mail_one(&due).await;
         wallet.mailed(&due.id, outcome.clone())?;
         match outcome {

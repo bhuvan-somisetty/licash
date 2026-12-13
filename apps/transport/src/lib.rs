@@ -626,6 +626,7 @@ impl Http {
                             // Its onion service may have had it: not again.
                             Err(licash_tor::Failed::Sent(why)) => return Err(why),
                             Err(licash_tor::Failed::Unsent(why)) => {
+                                licash_wallet::progress::stage("Trying another route over Tor");
                                 tracing::info!(%base, %why, "its onion service did not open, asking its own URL");
                                 self.onions.unopened(&base, Instant::now());
                             }

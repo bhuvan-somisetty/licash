@@ -16,6 +16,8 @@ mod keeping;
 mod log;
 mod rounds;
 
+pub use licash_wallet::progress;
+
 use backups::NotInstalled;
 pub use backups::{Bundle, Prepared, Staged};
 pub use chain::{default_source, profile_of, Chain};
@@ -563,7 +565,10 @@ impl Host {
     }
 
     fn hold(&self) -> MutexGuard<'_, ()> {
-        lock(&self.busy)
+        self.busy.try_lock().unwrap_or_else(|_| {
+            progress::stage("Waiting for the wallet");
+            lock(&self.busy)
+        })
     }
 
     fn update(&self, change: impl FnOnce(&mut State)) {

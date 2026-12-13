@@ -795,6 +795,92 @@ button.activity-row:hover .activity-title {
   }
 }
 
+/* The stages of an action as they happen (trail.tsx); its seconds stand for the button's. */
+.trail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: 0.875rem;
+  color: var(--on-var);
+}
+
+.page:has(.trail) .button .waited {
+  display: none;
+}
+
+.trail-before {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trail-before li,
+.trail-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.trail-before .icon {
+  flex: none;
+  color: var(--primary);
+}
+
+.trail-live {
+  min-width: 0;
+}
+
+.trail-label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.trail-now .trail-label {
+  color: var(--on);
+  animation: trail-in 0.18s ease-out;
+}
+
+.trail-took,
+.trail-elapsed {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.trail-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--primary) 0 4px, transparent 5px);
+  animation: trail-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes trail-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes trail-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trail-now .trail-label,
+  .trail-dot {
+    animation: none;
+  }
+}
+
 /* ---- Switch, segmented, pill ---- */
 
 .toggle .entry-text {

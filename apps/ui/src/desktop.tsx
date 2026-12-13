@@ -8,7 +8,10 @@ import { Watchers, type Capabilities, type Core } from "./core";
 import type { HostState } from "./types";
 
 interface Tauri {
-  core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
+  core: {
+    invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+    Channel: new (listener: (label: string) => void) => unknown;
+  };
   event: {
     listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<() => void>;
   };
@@ -43,7 +46,9 @@ const caps: Capabilities = {
 const coreWatching = (watchesClosed: boolean): Core => ({
   kind: "desktop",
   caps: { ...caps, watchesClosed },
-  call: (method, args) => tauri.core.invoke("call", { method, args: args ?? {} }),
+  call: (method, args, progress) => tauri.core.invoke("call", {
+    method, args: args ?? {}, progress: progress ? new tauri.core.Channel(progress) : null,
+  }),
   watch: (listener) => watchers.watch(listener),
 });
 

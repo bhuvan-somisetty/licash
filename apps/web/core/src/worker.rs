@@ -466,13 +466,39 @@ pub fn state() -> JsValue {
 }
 
 #[wasm_bindgen]
-pub async fn call(method: String, args: JsValue) -> Result<JsValue, JsValue> {
+pub async fn call(
+    method: String,
+    args: JsValue,
+    progress: Option<js_sys::Function>,
+) -> Result<JsValue, JsValue> {
+    let run = answering(method, args);
+    match progress {
+        None => run.await,
+        Some(tell) => {
+            licash_wallet::progress::watching(
+                std::rc::Rc::new(move |label| {
+                    let _ = tell.call1(&JsValue::NULL, &JsValue::from_str(label));
+                }),
+                run,
+            )
+            .await
+        }
+    }
+}
+
+async fn answering(method: String, args: JsValue) -> Result<JsValue, JsValue> {
     // A vault's fold and force close take about 40 s: held off other calls,
     // the wallet would be of no use meanwhile. The vaults serialize their own.
     let _busy = if keeps_wallet_free(&method) {
         None
     } else {
-        Some(BUSY.lock().await)
+        Some(match BUSY.try_lock() {
+            Ok(held) => held,
+            Err(_) => {
+                licash_wallet::progress::stage("Waiting for the wallet");
+                BUSY.lock().await
+            }
+        })
     };
     let result = match from_js(&args) {
         Ok(args) => dispatch(&method, args).await,

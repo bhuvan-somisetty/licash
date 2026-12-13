@@ -575,6 +575,7 @@ impl<T: Transport> Wallet<T> {
     /// on. Failed before any lock was made, the payout is recorded failed
     /// all the same, nothing locked.
     pub async fn payout(&self, quote: &PayoutQuote) -> Result<Payout, Error> {
+        crate::progress::stage("Checking payout terms");
         let (provider, from) = (&quote.provider, &quote.from);
         let preimage = quote.preimage.0;
         let hash = lock_hash(&preimage);
@@ -1148,6 +1149,7 @@ impl<T: Transport> Wallet<T> {
             let blinded = silent_claim::blind(&address.scan, rho).map_err(invalid)?;
             request = request.with_scan(blinded.serialize());
         }
+        crate::progress::stage("Requesting the Bitcoin payment");
         let answer: swaps::ChainSwap = match self.post(provider, swaps::CHAIN_SWAPS, &request).await
         {
             Ok(answer) => answer,

@@ -73,6 +73,50 @@ fn held(wallet: &Wallet<Link>) -> Msat {
 }
 
 #[tokio::test]
+async fn direct_payment_reports_the_hub_exchange_in_order() {
+    use std::{cell::RefCell, rc::Rc};
+    let Pair { alice, code, .. } = pair(Conduct::Keeps).await;
+    let stages = Rc::new(RefCell::new(Vec::new()));
+    let seen = stages.clone();
+    licash_wallet::progress::watching(
+        Rc::new(move |step| seen.borrow_mut().push(step)),
+        alice.pay_code(HUB, &code, Msat::sats(8)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *stages.borrow(),
+        [
+            "Preparing payment",
+            "Contacting the hub",
+            "Signing payment",
+            "Waiting for hub confirmation",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn immediate_mail_leaves_other_payments_and_retries_for_delivery_runs() {
+    let Pair {
+        alice, code, dir, ..
+    } = pair(Conduct::None).await;
+    let old = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
+    let new = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
+    assert_eq!(alice.immediate_mail(&new.id).unwrap().unwrap().id, new.id);
+    alice.mailed(&new.id, Err("offline".into())).unwrap();
+    assert!(alice.immediate_mail(&new.id).unwrap().is_none());
+    let due = alice.due().await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].id, old.id);
+    later(&dir, 1, 120);
+    assert_eq!(alice.due().await.unwrap().len(), 2);
+    alice.mailed(&new.id, Ok(1)).unwrap();
+    assert!(alice.immediate_mail(&new.id).unwrap().is_none());
+    later(&dir, 1, inbox::DEFAULT_KEPT_FOR + 1);
+    assert!(alice.immediate_mail(&old.id).unwrap().is_none());
+}
+
+#[tokio::test]
 async fn a_payment_to_a_code_is_collected_at_its_hub_and_never_mailed() {
     let Pair {
         net,
@@ -257,6 +301,7 @@ async fn a_hub_withholding_a_payment_only_delays_it_by_the_hour() {
     assert!(bob.collect_inbox().await.unwrap().received.is_empty());
     assert!(alice.due().await.unwrap().is_empty());
     later(&dir, 1, ACK_WITHIN + 1);
+    assert!(alice.immediate_mail(&paid.id).unwrap().is_none());
     let due = alice.due().await.unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(bob.receive(&due[0].payment).unwrap().amount, Msat::sats(8));

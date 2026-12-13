@@ -62,7 +62,7 @@ mod wallet;
 #[cfg(feature = "native")]
 pub use chain::{ChainError, ChainSource};
 #[cfg(feature = "native")]
-pub use log::{set_logger, Logger};
+pub use log::{set_logger, set_progress, Logger, ProgressListener};
 #[cfg(feature = "native")]
 pub use tor::TorClient;
 #[cfg(feature = "native")]

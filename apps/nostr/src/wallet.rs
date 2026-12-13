@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{bail, ensure};
+use anyhow::{bail, ensure, Context};
 use bitcoin::FeeRate;
 use futures_util::{
     future::{join, join_all},
@@ -462,6 +462,7 @@ pub async fn plans_with<T: Transport>(
     announced: &Announcements,
     limits: fn(Msat) -> SwapLimits,
 ) -> anyhow::Result<Vec<Plan>> {
+    licash_wallet::progress::stage("Checking payment options");
     let amount = asked(wallet, code, amount)?;
     let Some(licash) = &code.licash else {
         return Err(unpayable(code, amount));
@@ -690,6 +691,7 @@ pub async fn pay_planned<T: Transport>(
 ) -> anyhow::Result<CodePaid> {
     let amount = asked(wallet, code, Some(plan.amount))?;
     if !plan.trusted {
+        licash_wallet::progress::stage("Checking hub fees");
         charges_as_planned(wallet, plan).await?;
     }
     let note = wallet.note_for(&plan.hub, note).await?;
@@ -706,6 +708,7 @@ pub async fn pay_planned<T: Transport>(
         };
         // Held to what was quoted in all: the hub's lock fee included.
         let costs = Some(quote.fee.saturating_add(swap.lock_fee));
+        licash_wallet::progress::stage("Moving funds between hubs");
         let swapped =
             wallet.swap_within(&provider.url, &swap.from, hub, quote.amount, limits, costs);
         let swapped = swapped.await.map_err(|e| match e {
@@ -834,6 +837,24 @@ pub struct Delivered {
     pub failed: Vec<(String, String)>,
 }
 
+async fn mail(due: &licash_wallet::Due, route: &Route) -> anyhow::Result<usize> {
+    let content = serde_json::to_string(&due.payment)?;
+    mailbox::send(&due.mailbox, &content, &due.relays, route).await
+}
+
+/// Mail only the payment just made. Leave the backlog to [`deliver`].
+pub async fn deliver_now<T: Transport>(
+    wallet: &Wallet<T>,
+    route: &Route,
+    id: &str,
+) -> anyhow::Result<usize> {
+    let due = wallet.immediate_mail(id)?.context("it was not due")?;
+    licash_wallet::progress::stage("Sending to the mailbox");
+    let outcome = mail(&due, route).await;
+    wallet.mailed(id, outcome.as_ref().copied().map_err(|e| format!("{e:#}")))?;
+    outcome
+}
+
 /// Mail the payments due to their payees' mailboxes ([`Wallet::due`]) on
 /// the relays their hubs name, reached through `route`, asked only if any
 /// is due, and record how it went. A while: call it out of the payer's
@@ -860,10 +881,7 @@ pub async fn deliver<T: Transport>(
     };
     let started = Instant::now();
     for due in due.chunks(MAILING_AT_ONCE) {
-        let mailing = due.iter().map(|due| async {
-            let content = serde_json::to_string(&due.payment)?;
-            mailbox::send(&due.mailbox, &content, &due.relays, &route).await
-        });
+        let mailing = due.iter().map(|due| mail(due, &route));
         for (due, mailed) in due.iter().zip(join_all(mailing).await) {
             let mailed = mailed.map_err(|e| format!("{e:#}"));
             wallet.mailed(&due.id, mailed.clone())?;

@@ -42,9 +42,21 @@ async fn call(
     host: tauri::State<'_, Arc<Host>>,
     method: String,
     args: Value,
+    webview: tauri::Webview,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<Value, Failure> {
     let host = host.inner().clone();
-    let answered = tauri::async_runtime::spawn_blocking(move || host.call(&method, args)).await;
+    let progress = progress.map(|id| id.channel_on::<_, String>(webview));
+    let answered = tauri::async_runtime::spawn_blocking(move || {
+        use licash_desktop::progress;
+        let listener = progress.map(|channel| {
+            std::rc::Rc::new(move |label: &'static str| {
+                let _ = channel.send(label.into());
+            }) as progress::Listener
+        });
+        progress::observe(listener, || host.call(&method, args))
+    })
+    .await;
     answered.unwrap_or_else(|e| Err(json!({"kind": "failed", "message": e.to_string()})))
 }
 

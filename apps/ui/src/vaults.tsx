@@ -16,6 +16,7 @@ import { digits, host, msat, msatGroup, sat, share, shortHost } from "./format";
 import { MoveCoinSheet } from "./move-in";
 import { keyOf } from "./everyday";
 import { Button, Copy, Entry, Field, Group, Info, Line, More, Notice, Problem, Qr, Say, Sheet, Step, StepCard, StepRow, Toggle, TopBar, Waited } from "./parts";
+import { Trail, useTrail } from "./trail";
 import { behindBitcoin, openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
@@ -911,7 +912,8 @@ function Protect() {
  * Home's offer). A quote with no range, which no hub sends, is said so.
  */
 export function ProtectSheet(props: { hub: string; close: () => void }) {
-  const core = useCore();
+  const { core, trail, act: observe } = useTrail(useCore());
+  const [advanced] = useAdvanced();
   const router = useRouter();
   const holdings = useAnswer<Holding[]>("holdings");
   const contracts = useAnswer<Contract[]>("contracts");
@@ -957,8 +959,9 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         <Line label="Swap provider" value={paid.payout.provider_name ?? shortHost(paid.payout.provider)} testid="paid-provider" />
         <Say text={`Paid from your balance here. The contract opens on the coin once it confirms, and takes ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. Should it not be, the coin stays yours.`} />
         {act.failure ? <Problem title="Couldn't pay for it" failure={act.failure} /> : null}
+        {trail && <Trail trail={trail} advanced={advanced} />}
         <Button label={`Pay ${msat(total)}`} onClick={async () => {
-            if ((await act.run(() => core.call("open_paid_contract", { quote: paid }))) !== undefined) done();
+            if ((await observe(() => act.run(() => core.call("open_paid_contract", { quote: paid })))) !== undefined) done();
           }} testid="pay-paid" />
       </Sheet>
     );

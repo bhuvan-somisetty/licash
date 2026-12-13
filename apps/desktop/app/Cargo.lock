@@ -4460,6 +4460,7 @@ dependencies = [
  "licash-blockdn",
  "licash-chain-client",
  "licash-mobile",
+ "licash-wallet",
  "serde",
  "serde_json",
  "tokio",

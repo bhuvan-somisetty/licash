@@ -1044,14 +1044,19 @@ impl Wallet {
         let _timed = crate::log::timed("pay_now");
         let note = self.outgoing_note(note, share)?;
         let paid = self.paying(code, amount_msat.map(msat), &note, false)?;
+        let mail = (!paid.kept && paid.handover.is_none()).then(|| paid.id.clone());
         let after = std::thread::Builder::new()
             .name("licash-paid".into())
             .spawn(move || {
                 let _delivering = self.delivering();
                 let started = Instant::now();
-                self.deliver();
+                if let Some(id) = mail {
+                    if let Err(why) = self.deliver_now(&id) {
+                        tracing::warn!(%why, "a payment to mail again later");
+                    }
+                }
                 self.refresh();
-                tracing::info!(took = ?started.elapsed(), "after paying, mailed what was due and refreshed");
+                tracing::info!(took = ?started.elapsed(), "finished delivery work and refreshed after paying");
             });
         if let Err(e) = after {
             // Sent and refreshed on the next resume.
@@ -1271,22 +1276,16 @@ impl Wallet {
         Ok(PaymentNote { text, from })
     }
 
-    /// Mail the payments due to their payees' mailboxes, payment `id`
-    /// among them: whether it went, or why not.
+    /// Mail only the payment just made.
     fn deliver_now(&self, id: &str) -> Result<(), String> {
-        let delivered = licash_nostr::wallet::deliver(&self.wallet, || Ok(self.route.clone()));
-        let delivered = self
-            .runtime
-            .block_on(delivered)
-            .map_err(|e| format!("{e:#}"))?;
-        for (paid, why) in &delivered.failed {
-            tracing::warn!(id = %paid, %why, "a payment to mail to its payee, again later");
-        }
-        match delivered.failed.into_iter().find(|(paid, _)| paid == id) {
-            Some((_, why)) => Err(why),
-            None if delivered.mailed.iter().any(|(paid, _)| paid == id) => Ok(()),
-            None => Err("it was not due".into()),
-        }
+        self.runtime
+            .block_on(licash_nostr::wallet::deliver_now(
+                &self.wallet,
+                &self.route,
+                id,
+            ))
+            .map(|_| ())
+            .map_err(|e| format!("{e:#}"))
     }
 }
 
@@ -1845,8 +1844,10 @@ impl Wallet {
         to: String,
         fee_rate: f64,
     ) -> Result<CoinSent, LicashError> {
+        licash_wallet::progress::stage("Signing the Bitcoin transaction");
         let opening = self.opening_coins()?;
         let tx = sending::spend(&self.wallet, &opening, &coin, &to, fee_rate)?;
+        licash_wallet::progress::stage("Broadcasting to Bitcoin");
         let broadcast = chain
             .broadcast(bitcoin::consensus::serialize(&tx))
             .map_err(|e| e.to_string());
@@ -1858,6 +1859,7 @@ impl Wallet {
     /// What the chain estimates confirms within [`sending::FEE_BLOCKS`], as
     /// [`sending::quoted_rate`] takes it.
     fn send_rate(&self, chain: Arc<dyn ChainSource>) -> Result<FeeRate, LicashError> {
+        licash_wallet::progress::stage("Checking Bitcoin fees");
         let source = Chain(chain, self.wallet.network());
         let estimate = licash_contracts::holder::Chain::fee_rate(&source, sending::FEE_BLOCKS);
         let estimate = self
@@ -2122,9 +2124,13 @@ impl Wallet {
     }
 
     fn delivering(&self) -> MutexGuard<'_, ()> {
-        self.delivering
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.delivering.try_lock().unwrap_or_else(|_| {
+            licash_wallet::progress::stage("Waiting for the wallet");
+            let _timed = crate::log::timed("waiting for wallet delivery");
+            self.delivering
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        })
     }
 
     /// Mail the payments due to their payees' mailboxes, again later

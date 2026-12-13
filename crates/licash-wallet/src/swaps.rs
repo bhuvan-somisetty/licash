@@ -703,6 +703,7 @@ impl<T: Transport> Wallet<T> {
         for part in self.part_requests(id)? {
             request = request.with_part(part);
         }
+        crate::progress::stage("Exchanging funds between hubs");
         let swap: swaps::Swap = match self.post(provider, swaps::SWAPS, &request).await {
             Ok(swap) => swap,
             // Refused before the provider took it.

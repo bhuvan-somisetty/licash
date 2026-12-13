@@ -4,7 +4,7 @@ import { failureOf } from "./core";
 import { oneAtATime } from "./one-at-a-time";
 import type { Failure, HostState } from "./types";
 
-export type Request = { id: number; method: string; args: Record<string, unknown> };
+export type Request = { id: number; method: string; args: Record<string, unknown>; observe?: boolean };
 /** How far the worker's start has got, told to the page that waits for the first state. */
 export type Stage = "engine" | "storage" | "settings";
 /** The longest the deploy's defaults are waited for, in milliseconds; past it the wallet starts with none, as when they are not there. */
@@ -15,6 +15,7 @@ export type Reply =
   | { stage: Stage }
   | { state: HostState }
   | { id: number; ok: unknown }
+  | { id: number; progress: string }
   | { id: number; error: Failure }
   | { fatal: string };
 
@@ -55,9 +56,9 @@ const catchUp = oneAtATime(async () => {
   }
 });
 
-async function answer({ id, method, args }: Request) {
+async function answer({ id, method, args, observe }: Request) {
   try {
-    post({ id, ok: await call(method, args) });
+    post({ id, ok: await call(method, args, observe ? (progress) => post({ id, progress }) : undefined) });
   } catch (e) {
     post({ id, error: failureOf(e) });
   } finally {

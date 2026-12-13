@@ -31,7 +31,8 @@ function Choice(props: { on: boolean; title: string; value: string; sub?: string
 
 /** Move notes from `from` to another of the wallet's hubs `hubs`; `moved` once under way, with its line of the history. */
 export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line: Activity) => void; close: () => void }) {
-  const core = useCore();
+  const { core, trail, act } = useTrail(useCore());
+  const [advanced] = useAdvanced();
   const { from } = props;
   const others = props.hubs.filter((h) => h.hub !== from.hub);
   const [to, setTo] = useState<string | null>(others[0]?.hub ?? null);
@@ -106,7 +107,10 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
         </>
       )}
       {failure ? <Problem title="Couldn't move them" failure={failure} /> : null}
-      <Button label={offers === null ? "See offers" : "Move"} disabled={busy || (offers === null && to === null)} onClick={go} testid="move-go" />
+      {trail && <Trail trail={trail} advanced={advanced} />}
+      <Button label={offers === null ? "See offers" : "Move"} disabled={busy || (offers === null && to === null)} onClick={() => act(go)} testid="move-go" />
     </Sheet>
   );
 }
+import { Trail, useTrail } from "./trail";
+import { useAdvanced } from "./prefs";

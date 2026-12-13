@@ -55,7 +55,7 @@ export interface Core {
   readonly kind: "desktop" | "web";
   readonly caps: Capabilities;
   /** Answer the call `method`, rejected with a {@link Failure}. */
-  call<T>(method: string, args?: Record<string, unknown>): Promise<T>;
+  call<T>(method: string, args?: Record<string, unknown>, progress?: (label: string) => void): Promise<T>;
   /** Be told the state as it changes, at once with the current one. */
   watch(listener: (state: HostState) => void): () => void;
   /** Whether the browser may delete this wallet's data (the web's only: none for the desktop app, which keeps its own files). */

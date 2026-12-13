@@ -56,6 +56,7 @@ pub async fn quote<W: Wire>(
     to: &str,
 ) -> Result<CoinSendQuote, Failure> {
     let opening = opening(wallet, now)?;
+    licash_wallet::progress::stage("Checking Bitcoin fees");
     let estimate = chain
         .estimate(shared::FEE_BLOCKS)
         .await
@@ -75,7 +76,9 @@ pub async fn send<W: Wire>(
     fee_rate: f64,
 ) -> Result<CoinSent, Failure> {
     let opening = opening(wallet, now)?;
+    licash_wallet::progress::stage("Signing the Bitcoin transaction");
     let tx = shared::spend(wallet, &opening, coin, to, fee_rate)?;
+    licash_wallet::progress::stage("Broadcasting to Bitcoin");
     let broadcast = chain.broadcast(&tx).await;
     Ok(shared::sent(&tx, broadcast))
 }

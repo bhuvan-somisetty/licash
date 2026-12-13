@@ -252,7 +252,7 @@ pub async fn pay(
     // again by the rounds, and handed over meanwhile.
     let (mut delivered, mut undelivered) = (false, None);
     if !paid.kept {
-        match crate::nostr_ops::deliver(wallet).await {
+        match crate::nostr_ops::deliver_now(wallet, &paid.id).await {
             Ok(mailing) => {
                 delivered = mailing.mailed.contains(&paid.id);
                 undelivered = mailing

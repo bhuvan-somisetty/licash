@@ -299,27 +299,48 @@ impl<T: Transport> Wallet<T> {
     /// are not mailed early for it.
     pub async fn due(&self) -> Result<Vec<Due>, Error> {
         let now = now();
+        self.expire_mail(now, None)?;
+        self.ask_acks().await?;
+        self.ready_mail(now, None)
+    }
+
+    fn expire_mail(&self, now: i64, only: Option<&[u8; 32]>) -> Result<(), Error> {
         self.store.write(|tx| {
             tx.execute(
                 "UPDATE deliveries SET given_up_at = ?1
                  WHERE given_up_at IS NULL AND acked_at IS NULL AND mailed_at IS NULL
+                   AND (?3 IS NULL OR send = ?3)
                    AND send IN (SELECT s.id FROM sends s JOIN hubs h ON h.id = s.hub
                                 WHERE s.done_at < ?1 - COALESCE(
                                     json_extract(h.info, '$.keeping.kept_for_secs'), ?2))",
-                params![now, inbox::DEFAULT_KEPT_FOR],
+                params![now, inbox::DEFAULT_KEPT_FOR, only],
             )?;
             Ok(())
-        })?;
-        self.ask_acks().await?;
+        })
+    }
+
+    /// Just the newly released payment, if its hub did not keep it. No
+    /// network calls. Older mail and acknowledgments wait for [`Self::due`].
+    pub fn immediate_mail(&self, id: &str) -> Result<Option<Due>, Error> {
+        let id = payment_id(id)?;
+        let now = now();
+        self.expire_mail(now, Some(id.as_bytes()))?;
+        Ok(self.ready_mail(now, Some(id.as_bytes()))?.pop())
+    }
+
+    fn ready_mail(&self, now: i64, only: Option<&[u8; 32]>) -> Result<Vec<Due>, Error> {
         type Row = ([u8; 32], [u8; 32], String);
         let rows: Vec<Row> = self.store.read(|c| {
             let mut stmt = c.prepare(&format!(
                 "SELECT d.send, d.mailbox, h.info
                  FROM deliveries d JOIN sends s ON s.id = d.send JOIN hubs h ON h.id = s.hub
                  WHERE {UNDER_WAY} AND d.mailbox IS NOT NULL AND COALESCE(d.mail_at, 0) <= ?1
+                   AND (?2 IS NULL OR (d.send = ?2 AND d.kept_at IS NULL))
                  ORDER BY s.done_at"
             ))?;
-            let rows = stmt.query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = stmt.query_map(params![now, only], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
             Ok(rows.collect::<Result<_, _>>()?)
         })?;
         let mut due = Vec::new();
@@ -519,6 +540,7 @@ impl<T: Transport> Wallet<T> {
     /// codes are collected first ([`Wallet::collect_codes`]), what they
     /// pay on to the wallet taken with the rest.
     pub async fn collect_inbox(&self) -> Result<Inboxed, Error> {
+        crate::progress::stage("Checking the inbox");
         let codes = match self.collect_codes().await {
             Ok(codes) => codes,
             Err(e) => {

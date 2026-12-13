@@ -553,6 +553,7 @@ impl<T: Transport> Wallet<T> {
         let msat = self.payable(&invoice)?;
         // Asked at once, each a round trip over Tor; failed as when asked
         // in turn, the hub's failure first.
+        crate::progress::stage("Checking Lightning fees");
         let (said, offer) = crate::both(self.refresh_info(&url), self.fresh_terms(&provider)).await;
         let (hub, info) = said?;
         let offer = offer?;
@@ -836,6 +837,7 @@ impl<T: Transport> Wallet<T> {
         let failure = match failure {
             Some(failure) => failure,
             None => {
+                crate::progress::stage("Paying over Lightning");
                 let asked = self
                     .post::<LightningSwap>(provider, swaps::LIGHTNING_SWAPS, &asked)
                     .await;

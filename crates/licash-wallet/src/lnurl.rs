@@ -193,6 +193,7 @@ impl<T: Transport> Wallet<T> {
     /// takes, its service asked: refused if `text` is neither, or its
     /// service isn't one paid with.
     pub async fn lnurl_pay_request(&self, text: &str) -> Result<PayRequest, Error> {
+        crate::progress::stage("Checking the payment address");
         let (url, payee) = pay_target(text, self.network())
             .ok_or_else(|| Error::Invalid("neither an LNURL nor a Lightning Address".into()))?;
         let asked: PayRequestJson = self.lnurl_get(&url).await?;
@@ -229,6 +230,7 @@ impl<T: Transport> Wallet<T> {
     /// wallet's network, unexpired, asking exactly `amount`, and committing
     /// to the metadata it showed. The invoice, as text.
     pub async fn lnurl_invoice(&self, pay: &PayRequest, amount: Msat) -> Result<String, Error> {
+        crate::progress::stage("Requesting a Lightning invoice");
         let msat = amount.msat();
         if !(pay.min_msat..=pay.max_msat).contains(&msat) {
             return Err(Error::Invalid(format!(

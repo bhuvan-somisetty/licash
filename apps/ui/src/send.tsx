@@ -22,6 +22,7 @@ import { Providers } from "./providers";
 import { NO_QR, readImage } from "./qr-decode";
 import { ScanSheet, useImageTarget } from "./scanner";
 import { useAdvanced } from "./prefs";
+import { Trail, useTrail } from "./trail";
 import { useRouter } from "./router";
 import {
   ADDING,
@@ -101,10 +102,11 @@ type Step =
   | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string; progress?: Activity };
 
 export function Send() {
-  const core = useCore();
+  const wallet = useCore();
   const router = useRouter();
   const state = useHostState();
   const [advanced] = useAdvanced();
+  const { trail, act, core } = useTrail(wallet);
   const intent = sendIntent(router.route.sub);
   const cashOut = intent.cashOut ?? null;
   const bearerOnly = intent.bearerOnly ?? false;
@@ -133,7 +135,7 @@ export function Send() {
     setAddressRange(null);
     if (addressing === null) return;
     let live = true;
-    core.call<PayoutRange | null>("payout_range", { address: addressing, hub: cashOut }).then((r) => live && setAddressRange(r), () => {});
+    wallet.call<PayoutRange | null>("payout_range", { address: addressing, hub: cashOut }).then((r) => live && setAddressRange(r), () => {});
     return () => {
       live = false;
     };
@@ -144,7 +146,7 @@ export function Send() {
   const fail = (failure: Failure, title = "Couldn't pay") => setFailure({ title, failure: { ...failure, message: explain(failure) } });
 
   /** Run `work`; what fails is said, or asked about where the wallet says what to do: `again` pays once approved, `requote` sees the new price. */
-  const attempt = async (work: () => Promise<void>, again?: () => Promise<void>, requote?: () => Promise<void>) => {
+  const attemptWork = async (work: () => Promise<void>, again?: () => Promise<void>, requote?: () => Promise<void>) => {
     setFailure(null);
     try {
       await work();
@@ -194,6 +196,9 @@ export function Send() {
     }
   };
 
+  /** `attemptWork` as one action of the trail: `joining` it runs within the action under way (the one that asked), else a new one takes over from any other. */
+  const attempt = (work: () => Promise<void>, again?: () => Promise<void>, requote?: () => Promise<void>, joining = false) => act(() => attemptWork(work, again, requote), joining);
+
   /** The step for a payment that found too little to pay with, as Android's `tooLittle`; null if it failed some other way. */
   const tooLittle = async (failure: Failure, coins = false): Promise<Step | null> => {
     const b = await core.call<Balance>("balance").catch(() => null);
@@ -236,7 +241,7 @@ export function Send() {
   };
 
   /** Quote what `scanned` asks, `asked` msat if it names no amount. */
-  const quote = (scanned: Scanned, asked: number | null, lnurl?: LnurlPay) =>
+  const quote = (scanned: Scanned, asked: number | null, lnurl?: LnurlPay, joining = false) =>
     attempt(async () => {
       if (cashOut && scanned.type !== "bitcoin") {
         return fail({ kind: "invalid", message: "To cash out, scan or paste an onchain address." }, "Not an onchain address");
@@ -292,7 +297,7 @@ export function Send() {
           }
         }
       }
-    });
+    }, undefined, undefined, joining);
 
   /** The contract at `hub` ends too soon for the payout: renewed on the hub's page first (Send.kt `Step.ContractEnds`). */
   const contractEnds = (hub: string): Step => ({
@@ -346,7 +351,7 @@ export function Send() {
   const read = () =>
     attempt(async () => {
       const scanned = await core.call<Scanned>("scanned", { text: pasted });
-      await quote(scanned, null);
+      await quote(scanned, null, undefined, true);
     });
 
   useEffect(() => {
@@ -375,11 +380,17 @@ export function Send() {
   useEffect(() => {
     setPayee(null);
     if (code === null || !core.caps.contacts) return;
-    core.call<{ name: string } | null>("contact_of", { code }).then((c) => setPayee(c?.name ?? null), () => {});
+    wallet.call<{ name: string } | null>("contact_of", { code }).then((c) => setPayee(c?.name ?? null), () => {});
   }, [code]);
 
   const header = <TopBar title={bearerOnly ? "Receive" : cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
-  const problem = failure ? <Problem title={failure.title} failure={failure.failure} /> : null;
+  /** What is under the screen: the stages of the action under way, or the failure of the last. */
+  const problem = (
+    <>
+      {trail ? <Trail trail={trail} advanced={advanced} /> : null}
+      {failure ? <Problem title={failure.title} failure={failure.failure} /> : null}
+    </>
+  );
   const several = (hubs?.length ?? 0) > 1;
   // Whom a code pays: a contact's name, else the code shortened.
   const toWhom = payee ?? shortCode(pasted);
@@ -758,12 +769,13 @@ export function Send() {
       return <BearerTake header={header} scanned={step.scanned} back={back} />;
     case "bearer-drop": {
       const drop = step.scanned;
-      const fetch = async () => {
-        setFailure(null);
-        const found = await attemptFetch(() => core.call<Scanned>("open_bearer_drop", { text: drop.text }));
-        if (found.type === "fetched") setStep({ at: "bearer", scanned: found.scanned });
-        else fail(found.failure, "Couldn't fetch the note");
-      };
+      const fetch = () =>
+        act(async () => {
+          setFailure(null);
+          const found = await attemptFetch(() => core.call<Scanned>("open_bearer_drop", { text: drop.text }));
+          if (found.type === "fetched") setStep({ at: "bearer", scanned: found.scanned });
+          else fail(found.failure, "Couldn't fetch the note");
+        });
       return (
         <main class="page" data-testid="send-bearer-drop">
           {header}

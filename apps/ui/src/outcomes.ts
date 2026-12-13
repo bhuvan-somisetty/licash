@@ -63,10 +63,10 @@ export function saysOf(method: string, args: Record<string, unknown>, answer: un
 export function withOutcomes(core: Core): Core {
   return {
     ...core,
-    async call<T>(method: string, args: Record<string, unknown> = {}): Promise<T> {
+    async call<T>(method: string, args: Record<string, unknown> = {}, progress?: (label: string) => void): Promise<T> {
       const felt = FELT.has(method);
       try {
-        const answer = await core.call<T>(method, args);
+        const answer = await core.call<T>(method, args, progress);
         if (felt) feelConfirm();
         const said = saysOf(method, args, answer);
         if (said) tell(said);

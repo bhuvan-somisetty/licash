@@ -4,6 +4,22 @@ use std::{io, sync::Arc};
 
 use tracing_subscriber::EnvFilter;
 
+/// A foreground action's view, called on the thread doing the work.
+#[uniffi::export(with_foreign)]
+pub trait ProgressListener: Send + Sync {
+    /// What the wallet is doing now.
+    fn stage(&self, label: String);
+}
+
+/// Observe blocking wallet work on this thread. Clear in the caller's finally.
+#[uniffi::export]
+pub fn set_progress(listener: Option<Arc<dyn ProgressListener>>) {
+    use licash_wallet::progress;
+    progress::replace(listener.map(|tell| {
+        std::rc::Rc::new(move |label: &'static str| tell.stage(label.into())) as progress::Listener
+    }));
+}
+
 /// Where the app keeps the wallet's log: on Android, logcat.
 #[uniffi::export(with_foreign)]
 pub trait Logger: Send + Sync {

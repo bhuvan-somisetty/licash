@@ -671,6 +671,7 @@ impl<T: Transport> Wallet<T> {
         let keyset = lookup(signed.proposal().keyset_id())
             .ok_or_else(|| Error::Invalid("a lock under a keyset its hub no longer has".into()))?;
         if !certified {
+            crate::progress::stage("Locking funds at the hub");
             let locked = match self.post::<Locked>(&url, licash_api::LOCK, &request).await {
                 Ok(locked) => locked,
                 Err(Error::Refused { problem, .. }) => {
@@ -705,6 +706,7 @@ impl<T: Transport> Wallet<T> {
             (Some(Settled::Refund), _) => self.refund_lock(&url, id).await?,
             (settled, Some(preimage)) => {
                 let settle = Settle::new(id, &preimage);
+                crate::progress::stage("Settling with the hub");
                 match self.post::<Issued>(&url, licash_api::SETTLE, &settle).await {
                     Ok(issued) => Some((Branch::Pay, issued, Some(preimage))),
                     // Revealed too late, past its expiry unactivated: the

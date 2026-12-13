@@ -2630,25 +2630,11 @@ async fn watch(
     }
 }
 
-/// Mail the payments due to their payees' mailboxes, payment `id` among
-/// them: to how many relays it went, or why not. Those others not mailed
-/// are warned of, mailed again later as `id` is.
+/// Mail the payment just made: to how many relays it went, or why not.
 async fn deliver_now(wallet: &Wallet<Http>, route: &Route, id: &str) -> Result<usize, String> {
-    let delivered = licash_nostr::wallet::deliver(wallet, || Ok(route.clone()));
-    let delivered = delivered.await.map_err(|e| format!("{e:#}"))?;
-    let mut mine = Err("it was not due".to_owned());
-    for (paid, relays) in delivered.mailed {
-        if paid == id {
-            mine = Ok(relays);
-        }
-    }
-    for (paid, why) in delivered.failed {
-        match paid == id {
-            true => mine = Err(why),
-            false => not_mailed(&paid, &why),
-        }
-    }
-    mine
+    licash_nostr::wallet::deliver_now(wallet, route, id)
+        .await
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// Mail the payments due to their payees' mailboxes, if any is on its way

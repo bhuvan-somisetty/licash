@@ -60,6 +60,7 @@ mod market;
 mod parts;
 mod payment_note;
 mod payouts;
+pub mod progress;
 mod receive_owners;
 mod remove;
 mod reshape;
@@ -1902,6 +1903,7 @@ impl<T: Transport> Wallet<T> {
         match once().await {
             Err(Error::Refused { problem, .. }) if problem.code == Code::Fee => {
                 tracing::info!(%url, %problem, "fees changed, paying the new ones");
+                progress::stage("Checking updated fees");
                 self.refresh_info(&url).await?;
                 once().await
             }
@@ -1935,6 +1937,7 @@ impl<T: Transport> Wallet<T> {
             Some(_) => fees.spending().at_least(self.keeping_fee(&info)),
             None => fees.spending(),
         };
+        progress::stage("Preparing payment");
         let (keyset, selection) = self.select(hub, amount, 1, &spending)?;
         if let Some(agreed) = max_fee.filter(|most| selection.fee > *most) {
             let asked = selection.fee;
@@ -2290,6 +2293,11 @@ impl<T: Transport> Wallet<T> {
         let (proposal, witness) = offer.decode(&keysets).map_err(invalid)?;
         let keyset = keysets(proposal.keyset_id())
             .ok_or_else(|| Error::Invalid("a send under a keyset its hub no longer has".into()))?;
+        progress::stage(if over.is_some() {
+            "Renewing hub approval"
+        } else {
+            "Contacting the hub"
+        });
         let grant = match self.post::<Offered>(url, licash_api::OFFER, offer).await {
             Ok(offered) => offered.decode().map_err(|p| unavailable(url, p))?,
             Err(Error::Refused { problem, .. }) => {
@@ -2304,6 +2312,7 @@ impl<T: Transport> Wallet<T> {
         grant
             .verify(keyset, &proposal)
             .map_err(|e| unavailable(url, format!("its offer: {e}")))?;
+        progress::stage("Signing payment");
         let signed =
             self.sign_as_owner(keyset, proposal, Authorization::Granted(Box::new(grant)))?;
         let release = serde_json::to_string(&Release::new(&signed, &witness)).map_err(invalid)?;
@@ -2350,6 +2359,7 @@ impl<T: Transport> Wallet<T> {
             release: release.clone(),
             keep,
         };
+        progress::stage("Waiting for hub confirmation");
         let released = match self
             .post::<licash_api::inbox::Released>(url, licash_api::RELEASE, &release)
             .await
@@ -2809,6 +2819,7 @@ impl<T: Transport> Wallet<T> {
     /// checked to open them. It must be under a keyset of a hub added
     /// here, not only visited, as the wallet takes no hub's notes unasked.
     pub fn receive(&self, payment: &Payment) -> Result<Received, Error> {
+        progress::stage("Verifying payment");
         let opened = self.open_payment(payment)?;
         self.keep(
             &opened.keyset,
