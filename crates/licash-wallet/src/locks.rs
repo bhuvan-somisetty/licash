@@ -177,7 +177,7 @@ pub struct Via {
     /// The BOLT11 invoice it is asked to pay.
     pub invoice: String,
     /// The Lightning address the invoice was fetched for, as
-    /// [`lightning_address`] reads it: kept in this wallet alone, sent to no
+    /// `lightning_address` reads it: kept in this wallet alone, sent to no
     /// one, and left out of its `Debug`. None of a payment made to an
     /// invoice itself, of one made before it was kept, and of a wallet file
     /// that keeps it as no build here reads.

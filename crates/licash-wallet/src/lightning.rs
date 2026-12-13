@@ -468,7 +468,7 @@ impl<T: Transport> Wallet<T> {
 
     /// [`Wallet::pay_invoice_via_within`] for an invoice fetched for
     /// `lightning_address`, which the lock records in this wallet alone,
-    /// when it makes the lock, if it is an address ([`Via::lightning_address`])
+    /// when it makes the lock, if it is an address ([`crate::Via::lightning_address`])
     /// and the file keeps them: else the payment is made without it. A lock
     /// made before for the same invoice keeps what it was made with.
     pub async fn pay_invoice_via_address(
