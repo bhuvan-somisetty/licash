@@ -596,6 +596,7 @@ function Forced(props: { r: Recovery; reserve: number | null; advanced: boolean;
   const { r } = props;
   const plain = forcing(r, props.height, props.secs);
   const steps = r.steps.length > 0;
+  const restored = r.error?.startsWith("Restored backup:") ?? false;
   return (
     <>
       {steps ? null : <Line label="Claimed" value={sat(r.claimed)} testid="recovery-claimed" />}
@@ -622,6 +623,7 @@ function Forced(props: { r: Recovery; reserve: number | null; advanced: boolean;
       <Copy compact label="Vault id" text={r.id} testid="contract-id" />
       {steps ? <RecoverySteps r={r} height={props.height} secs={props.secs} /> : <ForcedRows r={r} advanced={props.advanced} height={props.height} secs={props.secs} />}
       <div class="vault-actions">
+        {restored ? <Button label="Continue closing" kind="danger" small onClick={() => props.sheet("force")} testid="continue-recovery" /> : null}
         {r.fee_capped ? <Button label="Allow a higher fee" kind="quiet" small onClick={() => props.sheet("allow")} testid="allow-publication-fee" /> : null}
         {plain.revocable ? <Button label="Cancel closing" kind="danger" small onClick={() => props.sheet("giveup")} testid="give-up-recovery" /> : null}
       </div>
@@ -776,6 +778,7 @@ function ForceSheet(props: { c: Contract; close: () => void }) {
         </>
       ) : null}
       {failure ? <Problem title="Couldn't force it closed" failure={failure} /> : null}
+      <Say text="After restoring a backup, continue only if no other copy started closing this contract. Otherwise use that copy or a newer backup: starting a different claim can lose the entire payout." />
       <Button
         label="Force close"
         kind="danger"
