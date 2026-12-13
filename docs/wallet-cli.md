@@ -183,10 +183,14 @@ counts that split.
 
 A hub knows the amount of a note issued in public (a provider's lock, a mint,
 a funded note) or named in a close that did not complete. The
-wallet pays such notes to itself, in one spend a hub, so that it holds
+wallet pays such notes to itself, grouped by hub and keyset, so that it holds
 notes the hub knows nothing of: after it receives or claims one, on
-`resume`, and when `notes refresh` asks, for the hub's flat fee. Notes
-worth no more than that fee stay as they are. `history` lists the spend as
+`resume`, and when `notes refresh` asks. Each spend pays at most 2 sat
+and at most 10% of the value of its inputs. More expensive batches wait
+for a lower fee or more notes, so the hub still knows their amounts.
+`notes refresh --max-fee <sat>` replaces both limits for that invocation,
+per spend (there may be several), without lifting a contract's fee ceilings.
+Notes worth no more than the fee stay as they are. `history` lists the spend as
 a payment to the wallet's own address, `refreshed notes` with its fee
 (`"refresh": true` with `--json`), and `receive`, `lock claim`, `swap`,
 `bearer` and `resume` tell how many notes they refreshed (`"refreshed"` with
@@ -690,7 +694,14 @@ take a claim with their fold refuse `contract close`: `contract force-close` sta
 stopped answering (`<id>` is the contract's id, or its start): its share
 of the wallet's notes at that hub (as `contract list --chain` shows it) leaves
 its balance and is claimed on Bitcoin for their value, the contract's cap
-at most. A note worth more than the cap left is claimed for the cap when
+at most. A backup installed by an app refuses until its Force close
+confirmation says no other copy started recovering that contract. A copied
+CLI wallet file has no way to tell it is a copy: before signing, it checks
+the node or Esplora for a pending request, but cannot find one that left
+that source. `--confirm-unused` clears an app-installed hold only after the
+owner checked. Otherwise continue from the original copy or a newer backup:
+signing a different claim can lose the entire payout. A note worth
+more than the cap left is claimed for the cap when
 nothing else recovers as much: its excess is lost. Until its request may be in the next block (a day
 after the contract's funding on signet), `contract give-up <id>` gives
 them back; from then on it is irrevocable. From graph 18 a contract has no

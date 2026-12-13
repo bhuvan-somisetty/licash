@@ -380,8 +380,10 @@ heights and providers.
 ### Notes and background work
 
 Like the CLI, the app pays the notes a hub knows the amount of to the wallet
-itself (a refresh) as it receives them and on each sync, for the hub's flat
-fee (see [the wallet CLI reference](wallet-cli.md)). Apart from it, a job every 4 hours or so while
+itself (a refresh) as it receives them and on each sync. A refresh costing
+more than 2 sat or more than 10% of the notes spent waits, so the hub still
+knows their amounts (see [the wallet CLI reference](wallet-cli.md)).
+Apart from it, a job every 4 hours or so while
 the phone rests (idle, with a network) syncs a round with Bitcoin, so coins
 paid to the wallet are found without opening the app. Behind Bitcoin in
 sight for more than 15 seconds, or at once when far behind (headers being
@@ -1084,7 +1086,11 @@ waits and its coin returns to her on Bitcoin.
   system file picker. Tor state, proofs made on the phone and the light
   client's blocks are left out. Payments after it are not in it. Restore a
   backup on one phone only: two live copies can reuse one-time recovery
-  keys and lose money.
+  keys and lose money. A restored contract therefore waits for its Force
+  close confirmation before signing a new recovery request. The phone's
+  light client cannot see requests pending at another node: continue only
+  when no other copy started closing it, or resume from that copy or a newer
+  backup.
 - **Automatic backup**: off until the user chooses a folder (through the
   system folder picker), meant for one a sync app such as Syncthing or
   Nextcloud carries off the phone. From then on, each change worth a backup

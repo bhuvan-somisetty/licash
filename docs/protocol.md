@@ -99,7 +99,14 @@ evidence = owner signature, second claim, or lock resolution; a granted spend
 owed <= b' <= b, disclosure in time
 ```
 
-A stale backup is paid what is still unspent, never punished.
+Including spent notes from a stale backup does not itself incur a penalty:
+only what is still unspent is paid. This assumes a single claim per
+contract. Signing two different claim digests with the same one-time key
+can void the entire claim, even if only one request confirms. A backup
+made before recovery started cannot establish that the key is unused.
+Managed backup restores therefore hold a new recovery for confirmation.
+Other copies can only check the chosen node's or Esplora's pending
+transactions, which cannot prove that no earlier request exists elsewhere.
 
 ## Swap
 

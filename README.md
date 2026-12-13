@@ -40,7 +40,9 @@ Bitcoin with BABE.
 
 - **Your exit, nobody else's.** The contract's bitcoin is locked for you
   alone, and only you can start a recovery: nobody can force you onchain.
-  An old backup is paid exactly what is still unspent, never punished.
+  An old backup can claim what is still unspent. If recovery already
+  started, resume it from the original wallet or a backup that includes
+  that recovery. Signing a different claim can lose the entire payout.
 - **Private.** The hub cannot link a note's spending to its issuance.
   Incoming coins can be swapped separately, without consolidating them
   onchain. [What the hub sees](docs/faq.md#what-does-the-hub-see) explains
