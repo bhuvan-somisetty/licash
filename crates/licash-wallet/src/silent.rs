@@ -1653,7 +1653,7 @@ impl<T: Transport> Wallet<T> {
     /// a block holds, a scan sees the coins spent by it, and the other
     /// given up.
     pub fn replace_silent(&self, txid: &Txid, rate: FeeRate) -> Result<Transaction, Error> {
-        let tx = self.replace(txid, rate, Replace::Cancel)?;
+        let tx = self.replace(txid, rate, Replace::Cancel, true)?;
         tracing::info!(replaced = %txid, txid = %tx.compute_txid(), "silent payment spend canceled");
         Ok(tx)
     }
@@ -1663,7 +1663,7 @@ impl<T: Transport> Wallet<T> {
     /// change, the fee taken from its change, which must stay. Refused
     /// as a cancel is, or if its change is gone or would be dust.
     pub fn bump_silent(&self, txid: &Txid, rate: FeeRate) -> Result<Transaction, Error> {
-        let tx = self.replace(txid, rate, Replace::Bump)?;
+        let tx = self.replace(txid, rate, Replace::Bump, true)?;
         tracing::info!(replaced = %txid, txid = %tx.compute_txid(), "silent payment spend bumped");
         Ok(tx)
     }
@@ -1674,14 +1674,31 @@ impl<T: Transport> Wallet<T> {
     /// is, or unless `txid` pays one output, not to the wallet's change, or
     /// if what is left it would be dust.
     pub fn bump_silent_send(&self, txid: &Txid, rate: FeeRate) -> Result<Transaction, Error> {
-        let tx = self.replace(txid, rate, Replace::Whole)?;
+        let tx = self.replace(txid, rate, Replace::Whole, true)?;
         tracing::info!(replaced = %txid, txid = %tx.compute_txid(), "silent payment send bumped");
         Ok(tx)
     }
 
+    /// The fee [`Wallet::bump_silent_send`] of the same arguments pays, in
+    /// sat, nothing signed recorded: what a user is asked before it.
+    pub fn bump_silent_send_fee(&self, txid: &Txid, rate: FeeRate) -> Result<u64, Error> {
+        let tx = self.replace(txid, rate, Replace::Whole, false)?;
+        let old = self.silent_spend(txid)?;
+        let old = old.ok_or_else(|| Error::UnknownPayment(txid.to_string()))?;
+        let old_fee = (old.fee).ok_or_else(|| invalid(format!("spend {txid}: its fee unknown")))?;
+        let paid = |tx: &Transaction| tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
+        Ok(old_fee + paid(&old.tx) - paid(&tx))
+    }
+
     /// [`Wallet::replace_silent`], [`Wallet::bump_silent`] or
-    /// [`Wallet::bump_silent_send`], as `how` says.
-    fn replace(&self, txid: &Txid, rate: FeeRate, how: Replace) -> Result<Transaction, Error> {
+    /// [`Wallet::bump_silent_send`], as `how` says: recorded if `record`.
+    fn replace(
+        &self,
+        txid: &Txid,
+        rate: FeeRate,
+        how: Replace,
+        record: bool,
+    ) -> Result<Transaction, Error> {
         let keys = &self.keys.silent;
         let tx = self.store.write(|t| {
             let old: Option<Vec<u8>> = t
@@ -1767,7 +1784,11 @@ impl<T: Transport> Wallet<T> {
                         value: Amount::from_sat(left),
                         script_pubkey: sole.script_pubkey.clone(),
                     };
-                    return replaced(t, txid, sign(&inputs, &secrets, vec![payee])?);
+                    let tx = sign(&inputs, &secrets, vec![payee])?;
+                    return match record {
+                        true => replaced(t, txid, tx),
+                        false => Ok(tx),
+                    };
                 }
             }
             let keep = how == Replace::Bump;
@@ -1784,7 +1805,11 @@ impl<T: Transport> Wallet<T> {
                 .filter(|back| *back >= dust)
                 .ok_or(Error::insufficient_sats(needed, held))?;
             outputs[at] = output(back);
-            replaced(t, txid, sign(&inputs, &secrets, outputs)?)
+            let tx = sign(&inputs, &secrets, outputs)?;
+            match record {
+                true => replaced(t, txid, tx),
+                false => Ok(tx),
+            }
         })?;
         Ok(tx)
     }
