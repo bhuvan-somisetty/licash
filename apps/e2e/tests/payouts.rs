@@ -263,6 +263,13 @@ async fn fee_spike_after_the_provider_learns_the_preimage() -> anyhow::Result<()
     let done = alice.follow_payout(&payout.hash, &eco).await?;
     assert_eq!(done.state, PayoutState::Done);
     assert_eq!(done.claim, Some(claim.compute_txid()));
+    let settlement = done.settlement.context("missing confirmed payout")?;
+    assert_eq!(settlement.amount, claim.output[0].value.to_sat());
+    assert_eq!(
+        settlement.fee + settlement.amount,
+        payout.amount + payout.budget
+    );
+    assert_eq!(settlement.miner_fee, settlement.fee);
     let paid = eco
         .core("gettxout", json!([claim.compute_txid(), 0]))
         .await?;

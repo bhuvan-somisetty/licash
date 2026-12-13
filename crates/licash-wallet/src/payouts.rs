@@ -250,6 +250,70 @@ impl PayoutQuote {
     }
 }
 
+/// The claim that confirmed, which can differ from the last one broadcast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PayoutSettlement {
+    pub txid: Txid,
+    /// What reached the payee, in satoshis.
+    pub amount: u64,
+    /// The wallet's share of the claim fee, in satoshis.
+    pub fee: u64,
+    /// The full mining fee, including any surplus funded by the provider.
+    pub miner_fee: u64,
+}
+
+const SETTLEMENTS: &str = "payout_settlements";
+const SETTLEMENT_SCHEMA: &str = "
+CREATE TABLE payout_settlements (
+    hash BLOB PRIMARY KEY REFERENCES payouts (hash),
+    height INTEGER NOT NULL,
+    txid BLOB NOT NULL CHECK (length(txid) = 32),
+    paid INTEGER NOT NULL CHECK (paid >= 0)
+) STRICT;";
+
+fn settlements(c: &rusqlite::Connection, create: bool) -> Result<bool, Error> {
+    let version =
+        licash_store::component_version(c, SETTLEMENTS).map_err(|e| Error::Setup(e.to_string()))?;
+    match version {
+        Some(1) => Ok(c.table_exists(None, SETTLEMENTS)?),
+        None if create && !c.table_exists(None, SETTLEMENTS)? => {
+            licash_store::component_in(c, SETTLEMENTS, 1, SETTLEMENT_SCHEMA)
+                .map_err(|e| Error::Setup(e.to_string()))?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn record_settlement(
+    tx: &rusqlite::Transaction<'_>,
+    hash: &[u8; 32],
+    script: &ScriptBuf,
+    confirmed: Option<(u32, &Transaction)>,
+) -> Result<(), Error> {
+    let payment = confirmed.and_then(|(height, spend)| {
+        let [output] = spend.output.as_slice() else {
+            return None;
+        };
+        (spend.input.len() == 1 && output.script_pubkey == *script)
+            .then(|| (height, spend.compute_txid(), output.value.to_sat()))
+    });
+    if !settlements(tx, payment.is_some())? {
+        return Ok(());
+    }
+    if let Some((height, txid, paid)) = payment {
+        tx.execute(
+            "INSERT INTO payout_settlements (hash, height, txid, paid) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (hash) DO UPDATE SET height = excluded.height,
+                txid = excluded.txid, paid = excluded.paid",
+            params![hash, height, txid.to_byte_array(), sql(paid)?],
+        )?;
+    } else {
+        tx.execute("DELETE FROM payout_settlements WHERE hash = ?1", [hash])?;
+    }
+    Ok(())
+}
+
 /// A payout of notes at hub `from` to an address on Bitcoin, and where it
 /// stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,9 +324,9 @@ pub struct Payout {
     pub from: String,
     /// The payee's address.
     pub address: String,
-    /// What the payee gets, in satoshis.
+    /// The amount originally requested, in satoshis.
     pub amount: u64,
-    /// The claim's fee, in satoshis.
+    /// The original claim fee budget, in satoshis.
     pub budget: u64,
     /// The provider's fee, which the wallet's lock pays on top.
     pub fee: Msat,
@@ -270,8 +334,10 @@ pub struct Payout {
     pub lock: Option<String>,
     /// The provider's coin, once found.
     pub funding: Option<OutPoint>,
-    /// The wallet's claim of it, once made.
+    /// The confirmed claim if known, otherwise the wallet's latest candidate.
     pub claim: Option<Txid>,
+    /// None while pending, on failure, or for older payouts without a recorded settlement.
+    pub settlement: Option<PayoutSettlement>,
     pub state: PayoutState,
     pub created_at: i64,
 }
@@ -908,9 +974,9 @@ impl<T: Transport> Wallet<T> {
     /// The payouts made, newest first.
     pub fn payouts(&self) -> Result<Vec<Payout>, Error> {
         self.store.read(|c| {
-            let mut stmt = c.prepare(&format!(
-                "{PAYOUTS} ORDER BY p.created_at DESC, p.rowid DESC"
-            ))?;
+            let query = payout_query(c)?;
+            let mut stmt =
+                c.prepare(&format!("{query} ORDER BY p.created_at DESC, p.rowid DESC"))?;
             let rows = stmt.query_map([], payout_of)?;
             Ok(rows.collect::<Result<_, _>>()?)
         })
@@ -918,9 +984,13 @@ impl<T: Transport> Wallet<T> {
 
     fn payout_record(&self, hash: &[u8; 32]) -> Result<Payout, Error> {
         self.store.read(|c| {
-            c.query_row(&format!("{PAYOUTS} WHERE p.hash = ?1"), [hash], payout_of)
-                .optional()?
-                .ok_or_else(|| Error::UnknownPayment(hex::encode(hash)))
+            c.query_row(
+                &format!("{} WHERE p.hash = ?1", payout_query(c)?),
+                [hash],
+                payout_of,
+            )
+            .optional()?
+            .ok_or_else(|| Error::UnknownPayment(hex::encode(hash)))
         })
     }
 
@@ -976,11 +1046,12 @@ impl<T: Transport> Wallet<T> {
                     && (tip + 1).saturating_sub(*at) >= need
             });
         let reopened = self.store.write(|tx| {
-            if let Some((at, _)) = kept {
+            if let Some((at, spend)) = kept {
                 tx.execute(
                     "UPDATE payout_claims SET spent_height = ?2 WHERE hash = ?1",
                     params![hash, at],
                 )?;
+                record_settlement(tx, hash, &record.script, Some((at, &spend)))?;
                 return Ok(false);
             }
             let reopened = tx.execute(
@@ -993,6 +1064,7 @@ impl<T: Transport> Wallet<T> {
                  WHERE hash = ?1",
                 params![hash, first - 1],
             )?;
+            record_settlement(tx, hash, &record.script, None)?;
             Ok(reopened == 1)
         })?;
         if reopened {
@@ -1499,22 +1571,22 @@ impl<T: Transport> Wallet<T> {
                 let claimed = spend.compute_txid() == claim.compute_txid()
                     || htlc.claimed_by(&spend, funding)
                     || htlc.spent_by_key(&spend, funding);
-                (height, claimed)
+                (height, claimed, spend)
             });
         let need = payout_depth(self.network());
-        let (scanned, reason) = match spent {
-            Some((height, false)) if tip + 1 - height >= need => {
+        let (scanned, reason) = match spent.as_ref() {
+            Some((height, false, _)) if tip + 1 - height >= need => {
                 return self.lose_payout(hash, "the provider took its coin back first");
             }
             // Its claim broadcast still, should the spend leave the chain.
-            Some((height, false)) => (
+            Some((height, false, _)) => (
                 height - 1,
                 format!(
                     "the provider's coin was spent otherwise, {} of {need} confirmations",
                     tip + 1 - height
                 ),
             ),
-            Some((height, true)) if tip + 1 - height >= need => {
+            Some((height, true, spend)) if tip + 1 - height >= need => {
                 self.store.write(|tx| {
                     let done = tx.execute(
                         "UPDATE payouts SET done_at = ?2
@@ -1528,6 +1600,7 @@ impl<T: Transport> Wallet<T> {
                              WHERE hash = ?1",
                             params![hash, height, tip],
                         )?;
+                        record_settlement(tx, hash, &record.script, Some((*height, spend)))?;
                     }
                     Ok(())
                 })?;
@@ -1535,7 +1608,7 @@ impl<T: Transport> Wallet<T> {
                 return Ok(());
             }
             // Looked for again next time, to count its confirmations.
-            Some((height, true)) => (
+            Some((height, true, _)) => (
                 height - 1,
                 format!("its claim has {} of {need} confirmations", tip + 1 - height),
             ),
@@ -1550,7 +1623,7 @@ impl<T: Transport> Wallet<T> {
         self.store.write(|tx| {
             tx.execute(
                 "UPDATE payout_claims SET scanned_height = ?2, spent_height = ?3 WHERE hash = ?1",
-                params![hash, scanned, spent.map(|(height, _)| height)],
+                params![hash, scanned, spent.map(|(height, _, _)| height)],
             )?;
             Ok(())
         })?;
@@ -2025,12 +2098,25 @@ pub async fn checked_block(chain: &impl Blocks, hash: &bitcoin::BlockHash) -> Re
     Ok(block)
 }
 
-const PAYOUTS: &str = "SELECT p.hash, p.provider, r.url, p.address, p.amount, p.budget, p.fee,
+fn payout_query(c: &rusqlite::Connection) -> Result<String, Error> {
+    let (columns, join) = if settlements(c, false)? {
+        (
+            "s.txid, s.paid",
+            "LEFT JOIN payout_settlements s ON s.hash = p.hash AND s.height = c.spent_height",
+        )
+    } else {
+        ("NULL, NULL", "")
+    };
+    Ok(format!(
+        "SELECT p.hash, p.provider, r.url, p.address, p.amount, p.budget, p.fee,
     (SELECT l.id FROM locks l WHERE l.hash = p.hash AND l.hub = p.from_hub
         ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1),
-    c.funding_txid, c.funding_vout, c.claim_tx, p.done_at IS NOT NULL, p.failed, p.created_at
+    c.funding_txid, c.funding_vout, c.claim_tx, p.done_at IS NOT NULL, p.failed, p.created_at,
+    c.value, {columns}
     FROM payouts p JOIN reach r ON r.hub = p.from_hub
-    LEFT JOIN payout_claims c ON c.hash = p.hash";
+    LEFT JOIN payout_claims c ON c.hash = p.hash {join}"
+    ))
+}
 
 fn payout_of(r: &Row<'_>) -> rusqlite::Result<Payout> {
     let claim: Option<Vec<u8>> = r.get(10)?;
@@ -2047,20 +2133,38 @@ fn payout_of(r: &Row<'_>) -> rusqlite::Result<Payout> {
         }),
         _ => None,
     };
-    let claim = claim
-        .and_then(|tx| deserialize::<Transaction>(&tx).ok())
-        .map(|tx| tx.compute_txid());
+    let amount = r.get::<_, i64>(4)? as u64;
+    let budget = r.get::<_, i64>(5)? as u64;
+    let settlement = match (&state, r.get::<_, Option<[u8; 32]>>(15)?) {
+        (PayoutState::Done, Some(txid)) => {
+            let paid = r.get::<_, i64>(16)? as u64;
+            let value = r.get::<_, i64>(14)? as u64;
+            Some(PayoutSettlement {
+                txid: Txid::from_byte_array(txid),
+                amount: paid,
+                fee: amount.saturating_add(budget).saturating_sub(paid),
+                miner_fee: value.saturating_sub(paid),
+            })
+        }
+        _ => None,
+    };
+    let claim = settlement.map(|s| s.txid).or_else(|| {
+        claim
+            .and_then(|tx| deserialize::<Transaction>(&tx).ok())
+            .map(|tx| tx.compute_txid())
+    });
     Ok(Payout {
         hash: hex::encode(r.get::<_, [u8; 32]>(0)?),
         provider: r.get(1)?,
         from: r.get(2)?,
         address: r.get(3)?,
-        amount: r.get::<_, i64>(4)? as u64,
-        budget: r.get::<_, i64>(5)? as u64,
+        amount,
+        budget,
         fee: crate::store::msat(r.get::<_, i64>(6)?),
         lock: r.get::<_, Option<[u8; 32]>>(7)?.map(hex::encode),
         funding,
         claim,
+        settlement,
         state,
         created_at: r.get(13)?,
     })

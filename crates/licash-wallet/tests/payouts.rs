@@ -731,6 +731,7 @@ async fn a_payout_done_whose_claim_leaves_the_chain_is_under_way_again() {
     let (followed, waiting) = eco.client.follow_payouts(&eco.view).await.unwrap();
     assert_eq!(followed.len(), 1);
     assert_ne!(followed[0].state, PayoutState::Done);
+    assert!(followed[0].settlement.is_none());
     assert!(waiting[0].1.contains("not confirmed yet"), "{waiting:?}");
     assert_eq!(eco.client.payout_claims().unwrap(), claims);
     // In a block again: done.
@@ -1093,7 +1094,99 @@ async fn a_claim_in_no_block_as_the_timeout_nears_pays_more_the_payee_paid_less(
     eco.net.confirm(A, vec![first.clone()]);
     let done = eco.follow(&payout).await.unwrap();
     assert_eq!(done.state, PayoutState::Done);
+    assert_eq!(done.claim, Some(first.compute_txid()));
+    assert_eq!(done.settlement.unwrap().amount, payout.amount);
+    assert_eq!(done.settlement.unwrap().fee, payout.budget);
     eco.desk.settle(&first, coin).await;
+}
+
+#[tokio::test]
+async fn a_settlement_follows_the_mined_claim_through_restart_and_reorg() {
+    let mut eco = Eco::new().await;
+    let payout = eco.pay_out(1000).await;
+    eco.desk.fund(None, None);
+    eco.follow(&payout).await.unwrap();
+    let first = eco.client.payout_claims().unwrap().remove(0);
+    eco.mine_to(eco.timeout() - CLAIM_ROOM + 1);
+    pending(eco.follow(&payout).await, "not confirmed yet");
+    let bumped = eco.client.payout_claims().unwrap().remove(0);
+    let paid = bumped.output[0].value.to_sat();
+    assert!(paid < payout.amount);
+    let fork = eco.view.height();
+    eco.net.confirm(A, vec![bumped.clone()]);
+    let done = eco.follow(&payout).await.unwrap();
+    assert_eq!((done.amount, done.budget), (payout.amount, payout.budget));
+    let settled = done.settlement.unwrap();
+    assert_eq!(settled.txid, bumped.compute_txid());
+    assert_eq!(settled.amount, paid);
+    assert_eq!(settled.fee, payout.amount + payout.budget - paid);
+    assert_eq!(settled.miner_fee, settled.fee);
+    eco.client = Eco::client(&eco.net, &eco.desk, &eco.dir, false).await;
+    assert_eq!(eco.client.payouts().unwrap(), vec![done]);
+    eco.net.reorg(A, fork);
+    eco.net.confirm(A, vec![first.clone()]);
+    eco.mine(1);
+    eco.client.follow_payouts(&eco.view).await.unwrap();
+    let changed = eco.client.payouts().unwrap().remove(0);
+    assert_eq!(changed.claim, Some(first.compute_txid()));
+    assert_eq!(changed.settlement.unwrap().amount, payout.amount);
+    assert_eq!(changed.settlement.unwrap().fee, payout.budget);
+    assert_eq!(
+        eco.client.payout_progress(&payout.hash).unwrap().claim,
+        changed.claim
+    );
+    eco.net.reorg(A, fork);
+    eco.mine(2);
+    eco.client.follow_payouts(&eco.view).await.unwrap();
+    assert!(eco.client.payouts().unwrap()[0].settlement.is_none());
+    assert_eq!(eco.client.payout_claims().unwrap(), vec![bumped]);
+}
+
+#[tokio::test]
+async fn a_provider_overfunding_the_coin_pays_the_extra_fee() {
+    let eco = Eco::new().await;
+    let payout = eco.pay_out(1000).await;
+    eco.desk
+        .fund(Some(payout.amount + payout.budget + 200), None);
+    eco.follow(&payout).await.unwrap();
+    eco.net.confirm(A, eco.client.payout_claims().unwrap());
+    let settled = eco.follow(&payout).await.unwrap().settlement.unwrap();
+    assert_eq!(settled.amount, payout.amount);
+    assert_eq!(settled.fee, payout.budget);
+    assert_eq!(settled.miner_fee, payout.budget + 200);
+}
+
+#[tokio::test]
+async fn an_old_settlement_is_unknown_until_a_normal_chain_recheck_sees_it() {
+    let eco = Eco::new().await;
+    let payout = eco.pay_out(1000).await;
+    eco.desk.fund(None, None);
+    eco.follow(&payout).await.unwrap();
+    eco.net.confirm(A, eco.client.payout_claims().unwrap());
+    let done = eco.follow(&payout).await.unwrap();
+    let db = rusqlite::Connection::open(eco.dir.path().join("client.sqlite")).unwrap();
+    db.execute_batch(
+        "DROP TABLE payout_settlements;
+        DELETE FROM schema_versions WHERE component = 'payout_settlements';",
+    )
+    .unwrap();
+    let client = Eco::client(&eco.net, &eco.desk, &eco.dir, false).await;
+    let old = client.payouts().unwrap().remove(0);
+    assert_eq!(old.state, PayoutState::Done);
+    assert!(old.settlement.is_none());
+    assert!(!db.table_exists(None, "payout_settlements").unwrap());
+    client.follow_payouts(&eco.view).await.unwrap();
+    assert_eq!(client.payouts().unwrap(), vec![done]);
+    db.execute("UPDATE payout_settlements SET height = height + 1", [])
+        .unwrap();
+    assert!(client.payouts().unwrap()[0].settlement.is_none());
+    db.execute(
+        "UPDATE schema_versions SET version = 2 WHERE component = 'payout_settlements'",
+        [],
+    )
+    .unwrap();
+    client.follow_payouts(&eco.view).await.unwrap();
+    assert!(client.payouts().unwrap()[0].settlement.is_none());
 }
 
 /// The preimage, public once the claim is broadcast, riding on the
