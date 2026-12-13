@@ -187,6 +187,92 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh"]
+async fn fee_spike_after_the_provider_learns_the_preimage() -> anyhow::Result<()> {
+    let eco = Eco::up().await?;
+    funded(&eco, 20_000).await?;
+    let alice = eco.wallet("stuck")?;
+    let hub = eco.hub(1);
+    eco.pay_in(&alice, hub, 30_000).await?;
+    let payee = eco.miner_address("bech32m").await?;
+    let rate = FeeRate::from_sat_per_vb_u32(2);
+    let quote = alice
+        .payout_quote(eco.swaps(), hub, &payee, 10_000, Msat::sats(3_000), rate)
+        .await?;
+    let payout = alice.payout(&quote).await?;
+    let lock = payout.lock.context("the payout lock")?;
+    eco.mine(1).await?;
+    let mut claim = until("the cosigned claim", 120, || async {
+        match alice.follow_payout(&payout.hash, &eco).await {
+            Ok(_) | Err(licash_wallet::Error::Pending { .. }) => Ok(alice.payout_claims()?.pop()),
+            Err(e) => Err(e.into()),
+        }
+    })
+    .await?;
+    assert_eq!(claim.input[0].witness.len(), 1);
+    assert_eq!(claim.output[0].value.to_sat(), payout.amount);
+    eco.broadcast(&claim).await?;
+    let timeout = until("the provider paid before confirmation", 120, || async {
+        let swap = eco.payout_state(&lock).await?;
+        Ok((swap.state == State::Done).then_some(swap.timeout))
+    })
+    .await?;
+
+    let mut tip = eco.height().await?;
+    assert!(tip < timeout - licash_wallet::CLAIM_ROOM);
+    let miner = eco.miner_address("bech32m").await?;
+    for (left, multiple) in [(12, 1), (11, 2), (8, 4), (5, 8), (2, 16)] {
+        while tip < timeout - left {
+            eco.core("generateblock", json!([miner, []])).await?;
+            tip += 1;
+        }
+        assert!(matches!(
+            alice.follow_payout(&payout.hash, &eco).await,
+            Err(licash_wallet::Error::Pending { .. })
+        ));
+        let next = alice.payout_claims()?.pop().context("claim lost")?;
+        if left == licash_wallet::CLAIM_ROOM {
+            assert_eq!(next, claim);
+            continue;
+        }
+        assert_eq!(
+            next.input[0].previous_output,
+            claim.input[0].previous_output
+        );
+        assert!(next.input[0].witness.len() > 1);
+        assert_eq!(next.output.len(), 1);
+        assert_eq!(next.output[0].script_pubkey, claim.output[0].script_pubkey);
+        assert!(next.output[0].value < claim.output[0].value);
+        let fee = payout.amount + payout.budget - next.output[0].value.to_sat();
+        let expected = multiple * payout.budget;
+        let dust = next.output[0].script_pubkey.minimal_non_dust();
+        if expected >= payout.amount + payout.budget - dust.to_sat() {
+            assert_eq!(next.output[0].value, dust);
+        } else {
+            assert!((expected - multiple..=expected).contains(&fee), "{fee}");
+        }
+        eco.broadcast(&next).await?;
+        let pool = eco.core("getrawmempool", json!([])).await?;
+        let ids = pool.as_array().context("mempool")?;
+        assert!(!ids.contains(&json!(claim.compute_txid())));
+        assert!(ids.contains(&json!(next.compute_txid())));
+        claim = next;
+    }
+    assert!(eco.mine(1).await? < timeout);
+    let done = alice.follow_payout(&payout.hash, &eco).await?;
+    assert_eq!(done.state, PayoutState::Done);
+    assert_eq!(done.claim, Some(claim.compute_txid()));
+    let paid = eco
+        .core("gettxout", json!([claim.compute_txid(), 0]))
+        .await?;
+    assert_eq!(paid["scriptPubKey"]["address"], payee);
+    assert_eq!(paid["value"].as_f64(), Some(claim.output[0].value.to_btc()));
+    assert!(alice.payout_claims()?.is_empty());
+    assert_eq!(eco.payout_state(&lock).await?.state, State::Done);
+    Ok(())
+}
+
 /// Notes paid out to a silent payment address: the provider's coin claimed
 /// to the output only its payee finds, by the tweak its hub serves of the
 /// claim as of any spend.

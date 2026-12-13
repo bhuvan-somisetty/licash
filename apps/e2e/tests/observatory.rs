@@ -173,6 +173,65 @@ async fn watched(
     Ok(store)
 }
 
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh"]
+async fn fee_spike_above_the_observatorys_quote_spends_nothing() -> anyhow::Result<()> {
+    use axum::{routing::get, Json, Router};
+    use serde_json::json;
+
+    let eco = Eco::up().await?;
+    let hub = eco.hub(1);
+    eco.stock(10 * AMOUNT).await?;
+    funded(&eco, 100_000).await?;
+    let dir = tempfile::tempdir()?;
+    let store = watched(&dir, &[hub, eco.hub(2)], &[eco.swaps()]).await?;
+    let wallet = eco.wallet("spike")?;
+    wallet.add_hub(hub).await?;
+    eco.pay_in(&wallet, hub, FUNDS).await?;
+    wallet.refresh().await?;
+    let before: Msat = wallet.balance()?.iter().map(|b| b.available).sum();
+    assert!(before >= Msat::sats(AMOUNT));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let chain = format!("esplora+http://{}", listener.local_addr()?).parse()?;
+    let app = Router::new().route("/fee-estimates", get(|| async { Json(json!({"6": 100})) }));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let shown = Arc::new(Mutex::new(None));
+    let mut mover = Mover::new(
+        wallet,
+        Moving {
+            store: store.clone(),
+            monthly: Msat::sats(100_000),
+            amount: Msat::sats(AMOUNT),
+            fresh: 600_000,
+            shown: shown.clone(),
+            chain: Some(chain),
+            block_secs: 600,
+        },
+    )?;
+    mover
+        .move_now(Kind::Chain)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let actions = store.actions_since(0)?;
+    assert_eq!(actions.len(), 1);
+    let action = &actions[0];
+    assert_eq!(action.outcome, Outcome::Failed, "{:?}", action.detail);
+    assert!(
+        action
+            .detail
+            .as_deref()
+            .is_some_and(|s| s.contains("more than")),
+        "{:?}",
+        action.detail
+    );
+    assert_eq!(action.cost, Some(Msat::ZERO));
+    assert_eq!(
+        shown.lock().unwrap().as_ref().unwrap().balance,
+        Some(before)
+    );
+    Ok(())
+}
+
 /// A move over Lightning and back by an observatory watching `hubs` and
 /// `providers`, its wallet `name` funded at `funded` alone: the move as
 /// recorded, done, costing what the wallet holds less, within its amount.

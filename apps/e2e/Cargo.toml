@@ -26,3 +26,6 @@ rqrr = { version = "0.11", default-features = false }
 serde_json.workspace = true
 tempfile = "3.27"
 tokio = { workspace = true, features = ["process", "time"] }
+
+[dev-dependencies]
+axum.workspace = true
