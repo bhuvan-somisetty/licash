@@ -12,8 +12,9 @@ use bitcoin::{Amount, FeeRate, Transaction};
 const RISE_FROM: u32 = 12;
 /// Blocks fewer for each doubling.
 const STEP: u32 = 3;
-/// The most it rises to, as a multiple of the estimate.
-const MOST: u64 = 16;
+/// The most it rises to, as a multiple of the estimate: what a spend made
+/// first at a rate pays, at most, as a multiple of its first fee.
+pub const MOST: u64 = 16;
 
 /// The blocks to ask the chain's estimate for, `left` blocks before the
 /// deadline: half of them, 1 to 144.

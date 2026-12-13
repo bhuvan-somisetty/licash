@@ -1100,6 +1100,46 @@ async fn a_claim_in_no_block_as_the_timeout_nears_pays_more_the_payee_paid_less(
     eco.desk.settle(&first, coin).await;
 }
 
+/// A quote says the least its payee gets, and a claim made again up to
+/// the coin's timeout pays it no less.
+#[tokio::test]
+async fn a_claim_made_again_to_the_timeout_pays_no_less_than_quoted() {
+    let eco = Eco::new().await;
+    let quote = eco
+        .client
+        .payout_quote(PROVIDER, A, PAYEE, 2_000, Msat::sats(MAX_FEE), ONE_SAT)
+        .await
+        .unwrap();
+    let dust = payee().minimal_non_dust().to_sat();
+    assert_eq!(
+        quote.least_amount,
+        (2_000 + quote.budget)
+            .saturating_sub(16 * quote.budget)
+            .max(dust)
+    );
+    let payout = eco.client.payout(&quote).await.unwrap();
+    eco.desk.fund(None, None);
+    eco.follow(&payout).await.unwrap();
+    let mut paid = vec![];
+    for left in (1..=CLAIM_ROOM).rev() {
+        eco.mine_to(eco.timeout() - left);
+        pending(eco.follow(&payout).await, "not confirmed yet");
+        paid.push(
+            eco.client.payout_claims().unwrap()[0].output[0]
+                .value
+                .to_sat(),
+        );
+    }
+    assert!(paid.windows(2).all(|w| w[1] <= w[0]), "{paid:?}");
+    let last = *paid.last().unwrap();
+    assert!(last < 2_000, "{paid:?}");
+    assert!(
+        last >= quote.least_amount && last <= quote.least_amount + 16,
+        "{last} of {}",
+        quote.least_amount
+    );
+}
+
 #[tokio::test]
 async fn a_settlement_follows_the_mined_claim_through_restart_and_reorg() {
     let mut eco = Eco::new().await;

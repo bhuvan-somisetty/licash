@@ -180,6 +180,11 @@ pub struct PayoutQuote {
     pub amount: u64,
     /// The claim's fee, in satoshis: the coin is worth the amount and this.
     pub budget: u64,
+    /// The least the payee gets, in satoshis: should the claim be in no
+    /// block as its coin's timeout nears, it is made again at up to
+    /// [`deadline::MOST`] times its fee, the payee paid that less (dust at
+    /// least) rather than the provider taking its coin back.
+    pub least_amount: u64,
     /// The provider's fee, its coin's miners included.
     pub fee: Msat,
     /// The hub's fee on the wallet's lock, as it charges now: on what is
@@ -1916,6 +1921,7 @@ impl Terms<'_> {
             info,
             amount: self.amount,
             budget,
+            least_amount: least_paid(self.script, self.amount, budget),
             fee,
             lock_fee,
             parts: Vec::new(),
@@ -1957,6 +1963,18 @@ fn claim_budget(
         .saturating_mul(rate)
         .saturating_mul(HEADROOM)
         .div_ceil(1000))
+}
+
+/// What a claim paying `amount` to `script`, budgeted `budget`, pays it at
+/// the least once made again at the most rate ([`Wallet::remake_claim`]):
+/// its fee [`deadline::MOST`] times the budget at most, dust at least.
+fn least_paid(script: &ScriptBuf, amount: u64, budget: u64) -> u64 {
+    let dust = script.minimal_non_dust().to_sat();
+    amount
+        .saturating_add(budget)
+        .saturating_sub(budget.saturating_mul(deadline::MOST))
+        .max(dust)
+        .min(amount)
 }
 
 /// What a provider of `chain` pays out to `script` as it says: the least
@@ -2331,5 +2349,15 @@ mod tests {
             None
         );
         assert_eq!(fetched(), 8);
+    }
+
+    #[test]
+    fn the_least_a_payee_gets_is_its_claim_at_the_most_rate_and_dust_at_least() {
+        let script = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::all_zeros());
+        let dust = script.minimal_non_dust().to_sat();
+        assert_eq!(least_paid(&script, 100_000, 1_000), 85_000);
+        assert_eq!(least_paid(&script, 15_000, 1_000), dust);
+        assert_eq!(least_paid(&script, 100, 1_000), 100);
+        assert_eq!(least_paid(&script, 100_000, 0), 100_000);
     }
 }
