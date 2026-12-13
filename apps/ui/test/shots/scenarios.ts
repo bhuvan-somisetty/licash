@@ -74,7 +74,8 @@ const open: HostState = { ...state, open: true, network: "mutinynet", problem: n
 
 export interface Scenario {
   state: HostState;
-  answers: Record<string, unknown | ((args: Record<string, unknown>) => unknown)>;
+  /** An answer that is a function gets the call's arguments and, as the core's does, what to tell of the stage the call is in. */
+  answers: Record<string, unknown | ((args: Record<string, unknown>, progress?: (label: string) => void) => unknown)>;
   /** Caps the page is shown with, unless the URL says. */
   caps?: "desktop" | "web" | "web-vaults" | "android";
   /** What the browser says of keeping the data (the web's): a Safari tab not installed, another browser that has not promised, or one that has. None, as the desktop app's. */

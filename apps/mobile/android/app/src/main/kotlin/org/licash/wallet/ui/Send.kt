@@ -525,7 +525,9 @@ fun Send(
     // A sender's phone held against this one, if turned on: the bearer note it shows, read as scanned.
     TapReader(engine.prefs.tapToSend && cashOut == null && step == Step.Looking) { read(it) }
     // Each step after a wait tells how long it took.
-    val wait = rememberWait(step is Step.Busy || step == Step.Planning || step == Step.Quoting, failed = step is Step.Failed)
+    val waiting = step is Step.Busy || step == Step.Planning || step == Step.Quoting
+    val wait = rememberWait(waiting, failed = step is Step.Failed)
+    SettleActions(stages, waiting, failed = step is Step.Failed, pending = step is Step.Later, owner = step::class)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar(
             when {

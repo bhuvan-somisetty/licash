@@ -107,6 +107,7 @@ export function Send() {
   const state = useHostState();
   const [advanced] = useAdvanced();
   const { trail, act, core } = useTrail(wallet);
+  const { settle, dismiss } = act;
   const intent = sendIntent(router.route.sub);
   const cashOut = intent.cashOut ?? null;
   const bearerOnly = intent.bearerOnly ?? false;
@@ -143,7 +144,10 @@ export function Send() {
   const [payee, setPayee] = useState<string | null>(null);
 
   /** Said in the app's words, as Android's `explain` has it. */
-  const fail = (failure: Failure, title = "Couldn't pay") => setFailure({ title, failure: { ...failure, message: explain(failure) } });
+  const fail = (failure: Failure, title = "Couldn't pay") => {
+    settle("failed");
+    setFailure({ title, failure: { ...failure, message: explain(failure) } });
+  };
 
   /** Run `work`; what fails is said, or asked about where the wallet says what to do: `again` pays once approved, `requote` sees the new price. */
   const attemptWork = async (work: () => Promise<void>, again?: () => Promise<void>, requote?: () => Promise<void>) => {
@@ -151,6 +155,7 @@ export function Send() {
     try {
       await work();
     } catch (e) {
+      settle("failed");
       const failure = failureOf(e);
       if (failure.kind === "unknown_hub" && typeof failure.url === "string") {
         setStep({ at: "trust", hub: failure.url });
@@ -235,6 +240,7 @@ export function Send() {
     } catch (e) {
       const next = await tooLittle(failureOf(e));
       if (!next) throw e;
+      settle("failed");
       setStep(next);
       return undefined;
     }
@@ -318,6 +324,7 @@ export function Send() {
     try {
       quote = await core.call<PayoutQuote>("payout_quote", { address, amount: asked, hub: cashOut });
     } catch (e) {
+      settle("failed");
       const failure = failureOf(e);
       // An amount outside what providers pay out: said with the range, the nearest allowed to send instead.
       // The contract at the hub ends too soon for any lock the payout needs: renewed first, not tried again.
@@ -387,7 +394,7 @@ export function Send() {
   /** What is under the screen: the stages of the action under way, or the failure of the last. */
   const problem = (
     <>
-      {trail ? <Trail trail={trail} advanced={advanced} /> : null}
+      {trail ? <Trail trail={trail} advanced={advanced} dismiss={dismiss} /> : null}
       {failure ? <Problem title={failure.title} failure={failure.failure} /> : null}
     </>
   );
@@ -629,6 +636,7 @@ export function Send() {
             const args = { text: step.invoice, hub: q.hub, provider: q.provider.url, max_fee_msat: q.provider.fee_msat, lock_fee_msat: q.provider.lock_fee_msat };
             const paid = await core.call<Activity>("pay_invoice_via", args);
             const waiting = paid.state === "pending";
+            if (paid.state !== "done") settle(paid.state);
             setStep({ at: "done", title: waiting ? "Under way" : "Paid", line: waiting ? FINISHES_BY_ITSELF : msat(paid.amount_msat), waiting, progress: waiting ? paid : undefined });
           },
           pay,
@@ -684,8 +692,10 @@ export function Send() {
           async () => {
             try {
               const paid = await core.call<Activity>("pay_out", { quote: q });
+              if (paid.state !== "done") settle(paid.state);
               setStep({ at: "done", title: `Sending ${msat(paid.amount_msat)}`, line: `Arrives in ${arrives(q.depth, secs)}`, progress: paid });
             } catch (e) {
+              settle("failed");
               const failure = failureOf(e);
               if (failure.kind === "contract_ends_soon") return setStep(contractEnds(String(failure.hub)));
               if (ASKED.includes(failure.kind)) throw e;
@@ -830,6 +840,7 @@ export function Send() {
               <Button label="See progress" kind="quiet" onClick={() => router.replace({ page: "details", sub: `${step.progress!.kind}:${step.progress!.id}` })} testid="see-progress" />
             ) : null}
           </Outcome>
+          {trail ? <Trail trail={trail} advanced={advanced} dismiss={dismiss} /> : null}
         </main>
       );
   }

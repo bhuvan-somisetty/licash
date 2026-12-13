@@ -95,11 +95,11 @@ const watchers = new Watchers();
 const core: Core = {
   kind: kind === "web" || kind === "web-vaults" ? "web" : "desktop",
   caps,
-  call: async <T,>(method: string, args: Record<string, unknown> = {}) => {
+  call: async <T,>(method: string, args: Record<string, unknown> = {}, progress?: (label: string) => void) => {
     if (method === "state") return scenario.state as T;
     const answer = scenario.answers[method];
     if (answer === undefined) throw { kind: "unavailable", message: `the mock has no answer for ${method}` };
-    return (typeof answer === "function" ? answer(args) : answer) as T;
+    return (typeof answer === "function" ? await answer(args, progress) : answer) as T;
   },
   watch: (listener) => watchers.watch(listener),
   storageRisk: scenario.storage

@@ -861,6 +861,29 @@ button.activity-row:hover .activity-title {
   animation: trail-pulse 1.4s ease-in-out infinite;
 }
 
+.trail-dot.rest {
+  animation: none;
+}
+
+.trail-before li[data-mark="failed"],
+.trail-before li[data-mark="failed"] .icon {
+  color: var(--error);
+}
+
+.trail-total {
+  font-variant-numeric: tabular-nums;
+}
+
+.trail[data-ending="failed"] .trail-now .trail-total {
+  color: var(--error);
+}
+
+.trail-dismiss {
+  margin-left: auto;
+  margin-right: -8px;
+  margin-block: -8px;
+}
+
 @keyframes trail-in {
   from {
     opacity: 0;

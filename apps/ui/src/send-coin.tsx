@@ -19,6 +19,7 @@ import type { CoinSendQuote, CoinSent, Contract, SendableCoin } from "./types";
 
 export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) {
   const { core, trail, act } = useTrail(useCore());
+  const { settle, dismiss } = act;
   const [advanced] = useAdvanced();
   const noReserve = anyNoReserve(useAnswer<Contract[]>("contracts"));
   const [text, setText] = useState("");
@@ -31,7 +32,10 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
   const warning = coinWarning(props.coin, noReserve);
 
   /** Said in the app's words, as Send says what failed. */
-  const fail = (e: unknown) => setFailure(explain(failureOf(e)));
+  const fail = (e: unknown) => {
+    settle("failed");
+    setFailure(explain(failureOf(e)));
+  };
 
   const review = async () => {
     setFailure(null);
@@ -77,6 +81,7 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
             <Button label="Done" onClick={props.close} testid="send-coin-done" />
           </Outcome>
         </div>
+        {trail && <Trail trail={trail} advanced={advanced} dismiss={dismiss} />}
       </Sheet>
     );
   }
@@ -115,7 +120,7 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
           </>
         ) : null}
         {failure ? <Problem title="Couldn't send" failure={failure} /> : null}
-        {trail && <Trail trail={trail} advanced={advanced} />}
+        {trail && <Trail trail={trail} advanced={advanced} dismiss={dismiss} />}
         <Actions>
           {quote ? (
             <Button label="Send" onClick={() => act(send)} disabled={sending} testid="send-coin-confirm" />

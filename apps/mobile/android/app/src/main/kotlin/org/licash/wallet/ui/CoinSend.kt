@@ -227,6 +227,7 @@ internal fun SendCoinSheet(
     var reading by remember { mutableStateOf(target != null) }
     val wait = rememberWait(sending || reading, failed = error != null)
     val progress = rememberActionProgress()
+    SettleActions(progress, sending || reading, failed = error != null, owner = "coin-send")
     // An address typed again is a new one to review: the quote shown was of the last.
     fun edit(text: String) {
         address = text

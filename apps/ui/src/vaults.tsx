@@ -913,6 +913,7 @@ function Protect() {
  */
 export function ProtectSheet(props: { hub: string; close: () => void }) {
   const { core, trail, act: observe } = useTrail(useCore());
+  const { settle, dismiss } = observe;
   const [advanced] = useAdvanced();
   const router = useRouter();
   const holdings = useAnswer<Holding[]>("holdings");
@@ -959,9 +960,14 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         <Line label="Swap provider" value={paid.payout.provider_name ?? shortHost(paid.payout.provider)} testid="paid-provider" />
         <Say text={`Paid from your balance here. The contract opens on the coin once it confirms, and takes ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. Should it not be, the coin stays yours.`} />
         {act.failure ? <Problem title="Couldn't pay for it" failure={act.failure} /> : null}
-        {trail && <Trail trail={trail} advanced={advanced} />}
+        {trail && <Trail trail={trail} advanced={advanced} dismiss={dismiss} />}
         <Button label={`Pay ${msat(total)}`} onClick={async () => {
-            if ((await observe(() => act.run(() => core.call("open_paid_contract", { quote: paid })))) !== undefined) done();
+            const opened = await observe(async () => {
+              const result = await act.run(() => core.call("open_paid_contract", { quote: paid }));
+              if (result === undefined) settle("failed");
+              return result;
+            });
+            if (opened !== undefined) done();
           }} testid="pay-paid" />
       </Sheet>
     );

@@ -107,7 +107,8 @@ internal fun waitLines(stage: String?, seconds: String, leave: Boolean): List<St
  * What is waited on, in one place: while it lasts, a spinner with the
  * `stage` it is in (only one the code knows), the seconds ticking, and,
  * `leave`, that the screen may be left because the work goes on without
- * it. With neither, just the seconds, softly. Once over, how long it took in advanced mode alone.
+ * it. With neither, just the seconds, softly. Once over, with a `progress` that
+ * kept the end of its action, the total and how it ended, and in advanced mode each stage's time; else how long it took in advanced mode alone.
  * Nothing before any wait. The view's `Waited` (parts.tsx) says the same.
  */
 @Composable
@@ -128,9 +129,26 @@ fun Waited(
             value = SystemClock.elapsedRealtime()
         }
     }
-    val says = wait.says(maxOf(now, since ?: 0L), developer) ?: return
     val colors = MaterialTheme.colorScheme
     val align = if (center) TextAlign.Center else null
+    val over = if (since == null) progress?.summary else null
+    if (over != null) {
+        Column(modifier.testTag("summary")) {
+            val lines = over.lines(developer)
+            lines.forEachIndexed { i, line ->
+                val total = i == lines.lastIndex
+                Text(
+                    line,
+                    modifier = if (total) Modifier.testTag("elapsed") else Modifier.testTag("stage-summary"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = align,
+                )
+            }
+        }
+        return
+    }
+    val says = wait.says(maxOf(now, since ?: 0L), developer) ?: return
     val view = if (since != null && progress != null) actionView(progress.stages, maxOf(now, since), developer) else null
     if (view?.active != null) {
         Steps(view, says, leave, modifier, align)

@@ -57,6 +57,7 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val progress = rememberActionProgress()
+    SettleActions(progress, busy, failed = error != null, owner = "move")
     val feel = rememberFeel()
     val shown = offers
     Sheet("Move from ${name(from.hub)}", dismiss = dismiss, dismissable = !busy) {

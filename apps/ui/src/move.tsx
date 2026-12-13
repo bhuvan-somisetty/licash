@@ -32,6 +32,7 @@ function Choice(props: { on: boolean; title: string; value: string; sub?: string
 /** Move notes from `from` to another of the wallet's hubs `hubs`; `moved` once under way, with its line of the history. */
 export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line: Activity) => void; close: () => void }) {
   const { core, trail, act } = useTrail(useCore());
+  const { settle, dismiss } = act;
   const [advanced] = useAdvanced();
   const { from } = props;
   const others = props.hubs.filter((h) => h.hub !== from.hub);
@@ -41,7 +42,10 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
   const [chosen, setChosen] = useState(0);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | string | null>(null);
-  const fail = (f: unknown) => setFailure({ ...failureOf(f), message: explain(failureOf(f)) });
+  const fail = (f: unknown) => {
+    settle("failed");
+    setFailure({ ...failureOf(f), message: explain(failureOf(f)) });
+  };
   const amount = amountOf(text);
   const invalid = text.trim() !== "" && amount === null;
   const offered = (target: string) => core.call<MoveQuote[]>("move_offers", { from: from.hub, to: target, amount_msat: amount });
@@ -109,7 +113,7 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
         </>
       )}
       {failure ? <Problem title="Couldn't move them" failure={failure} /> : null}
-      {trail && <Trail trail={trail} advanced={advanced} />}
+      {trail && <Trail trail={trail} advanced={advanced} dismiss={dismiss} />}
       <Button label={offers === null ? "See offers" : "Move"} disabled={busy || invalid || (offers === null && to === null)} onClick={() => act(go)} testid="move-go" />
     </Sheet>
   );

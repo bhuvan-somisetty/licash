@@ -165,6 +165,7 @@ internal fun MoveCoinSheet(
     var quote by remember { mutableStateOf<ContractQuote?>(null) }
     var opening by remember { mutableStateOf(false) }
     val wait = rememberWait(moving, failed = error != null)
+    SettleActions(progress, moving, failed = error != null, owner = "move-in")
     // A coin spent meanwhile is no longer there to be chosen: the largest left.
     // The coin is spent by its move: it stays shown, so the sheet is there to tell the move made.
     val current = coins.find { it.coin == chosen } ?: largestCoin(coins)
