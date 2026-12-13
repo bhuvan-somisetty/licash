@@ -1328,6 +1328,22 @@ fn a_phone_writes_its_backup_to_a_hub_keeping_them_reads_it_back_and_stops_when_
     assert_eq!(notes(&phone), held, "nothing paid while off");
     phone.set_hub_backups(true).unwrap();
     assert!(phone.hub_backups().unwrap());
+    assert!(
+        !holds_contracts(std::path::Path::new(&net.dir("phone"))),
+        "a round made no contracts store"
+    );
+}
+
+/// A contract not funded in its snapshot is no record: the round writes as
+/// it does without one, and tells no failure.
+#[test]
+fn a_contract_with_no_record_to_back_up_does_not_stop_a_round() {
+    let net = Net::backing();
+    let light = Light::new(&net);
+    let phone = funded(&net, &light, "phone");
+    contract_under(&net.dir("phone"), "http://hub.example", "{}");
+    let round = phone.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!((round.written, round.failed), (1, 0), "{round:?}");
 }
 
 #[test]
@@ -1363,6 +1379,19 @@ fn a_phone_made_of_the_words_alone_takes_its_notes_back_from_the_hub_that_kept_i
     );
     assert_eq!(restored.balance_msat, held);
     assert!(restored.unreachable.is_empty() && restored.problems.is_empty());
+    assert_eq!(
+        (
+            restored.contracts,
+            restored.recoveries,
+            restored.contract_problems.is_empty()
+        ),
+        (0, 0, true),
+        "{restored:?}"
+    );
+    assert!(
+        !holds_contracts(std::path::Path::new(&net.dir("new"))),
+        "no contract found, no contracts store made"
+    );
     assert_eq!(notes(&new), held);
     assert_eq!(new.hubs().unwrap().len(), 1);
 

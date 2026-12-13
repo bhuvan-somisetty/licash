@@ -15,7 +15,10 @@ use licash_transport::Http;
 use licash_wallet::{Restored, Wallet};
 use serde_json::{json, Value};
 
-use crate::{backup::now, discovery_relays, encode, recommended_hubs_env, say, show};
+use crate::{
+    backup::{import_contract_records, now, Brought},
+    discovery_relays, encode, recommended_hubs_env, say, show,
+};
 
 /// The most bytes of recovery words read: 24 words are under 300.
 const WORDS_MOST: u64 = 4096;
@@ -122,7 +125,8 @@ pub async fn init(
     let wallet = Wallet::create(path, &seed, network, transport)?;
     let urls = sources(&given, discover, &wallet, &route).await?;
     let restored = wallet.restore_from_hubs(&urls, now()).await?;
-    let (told, said) = told(&restored);
+    let brought = import_contract_records(&wallet, &restored.records);
+    let (told, said) = told(&restored, &brought);
     let address = encode(&wallet.address());
     show(
         json,
@@ -180,12 +184,15 @@ pub async fn sources(
     Ok(urls)
 }
 
-/// What a restore found and did, as JSON and as text.
-pub fn told(restored: &Restored) -> (Value, String) {
+/// What a restore found and did, with the contracts `brought` back, as JSON
+/// and as text.
+pub fn told(restored: &Restored, brought: &Brought) -> (Value, String) {
     let value = json!({
         "made_at": restored.made_at, "from": restored.from, "hubs": restored.hubs,
         "notes": restored.notes, "balance": say::json_sat(restored.balance),
         "unreachable": restored.unreachable, "problems": restored.problems,
+        "contracts": brought.contracts, "recoveries": brought.recoveries,
+        "contract_problems": brought.problems,
     });
     let mut lines = Vec::new();
     match (restored.made_at, &restored.from) {
@@ -209,7 +216,24 @@ pub fn told(restored: &Restored) -> (Value, String) {
             restored.unreachable.join(" ")
         ));
     }
+    if brought.contracts > 0 {
+        lines.push(format!(
+            "{} {} brought back{}",
+            brought.contracts,
+            if brought.contracts == 1 {
+                "contract"
+            } else {
+                "contracts"
+            },
+            if brought.contracts > brought.recoveries {
+                ", held until you confirm this is the only copy in use (`--confirm-unused`)"
+            } else {
+                ""
+            }
+        ));
+    }
     lines.extend(restored.problems.iter().map(|p| format!("problem: {p}")));
+    lines.extend(brought.problems.iter().map(|p| format!("problem: {p}")));
     (value, lines.join("\n"))
 }
 
@@ -230,5 +254,38 @@ mod tests {
         let short = Mnemonic::from_entropy_in(Language::English, &[7; 16]).unwrap();
         assert!(seed_of(&short.to_string()).is_err());
         assert!(seed_of("not words at all").is_err());
+    }
+
+    #[test]
+    fn contracts_brought_back_are_told_held_unless_all_have_their_recovery() {
+        let restored = Restored::default();
+        let brought = Brought {
+            contracts: 2,
+            recoveries: 1,
+            problems: vec!["contract record 01020304: its body".into()],
+        };
+        let (value, said) = told(&restored, &brought);
+        assert_eq!(value["contracts"], 2);
+        assert_eq!(value["recoveries"], 1);
+        assert_eq!(
+            value["contract_problems"],
+            serde_json::json!(["contract record 01020304: its body"])
+        );
+        assert!(
+            said.contains("2 contracts brought back, held until you confirm"),
+            "{said}"
+        );
+        assert!(
+            said.contains("problem: contract record 01020304: its body"),
+            "{said}"
+        );
+        let all = Brought {
+            contracts: 1,
+            recoveries: 1,
+            problems: Vec::new(),
+        };
+        let (_, said) = told(&restored, &all);
+        assert!(said.contains("1 contract brought back"), "{said}");
+        assert!(!said.contains("held"), "{said}");
     }
 }

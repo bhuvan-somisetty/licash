@@ -117,6 +117,19 @@ internal fun hubRestoreSummary(found: HubRestore): String {
         "${found.notes} notes taken, ${msat(found.balanceMsat)} in all."
 }
 
+/** Said of contracts a look brought back that are held: closing one asks her first, as for any restored copy. */
+internal const val RESTORED_HELD_SAYS = "Held until you confirm this is the only copy in use: closing one asks first."
+
+/** The contracts a look brought back, in a line: none if none came. */
+internal fun hubRestoreContracts(found: HubRestore): String? = when (found.contracts) {
+    0u -> null
+    1u -> "1 contract brought back."
+    else -> "${found.contracts} contracts brought back."
+}
+
+/** Whether any contract a look brought back is held: those whose recovery did not come with them. */
+internal fun hubRestoreHolds(found: HubRestore): Boolean = found.contracts > found.recoveries
+
 /** The look for backups at hubs ([Engine.lookForHubBackups]): its progress, then what it found, and the hubs it did not reach. */
 @Composable
 internal fun HubRestoreSheet(engine: Engine, ui: Ui) {
@@ -132,10 +145,13 @@ internal fun HubRestoreSheet(engine: Engine, ui: Ui) {
         }
         if (found != null) {
             Say(hubRestoreSummary(found))
+            hubRestoreContracts(found)?.let { Say(it) }
+            if (hubRestoreHolds(found)) Say(RESTORED_HELD_SAYS)
             if (found.unreachable.isNotEmpty()) {
                 Problem("Not reached: ${found.unreachable.joinToString { name(it) }}. Look again once they answer.")
             }
             found.problems.forEach { Problem(it) }
+            found.contractProblems.forEach { Problem(it) }
         }
         shown.problem?.let { Problem(it) }
         Spacer(Modifier.height(8.dp))

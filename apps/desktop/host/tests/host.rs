@@ -1642,6 +1642,9 @@ fn a_wallet_made_of_its_words_restores_its_notes_from_the_hubs() {
     assert!(found["made_at"].is_u64(), "{found}");
     assert_eq!(found["from"], net.url.as_str());
     assert!(found["notes"].as_u64().unwrap() > 0, "{found}");
+    assert_eq!(found["contracts"], 0, "{found}");
+    assert_eq!(found["recoveries"], 0, "{found}");
+    assert_eq!(found["contract_problems"], json!([]), "{found}");
     assert_eq!(
         call(&again, "hubs", Value::Null).as_array().unwrap().len(),
         1

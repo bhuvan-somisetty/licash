@@ -4345,6 +4345,20 @@ fn backup_hub_now_writes_to_a_hub_keeping_backups_and_status_tells_it() {
     assert_eq!(available(&alice), (4_997, 0));
     let audited = json(&alice, &["backup", "hub", "status"])["hubs"][0]["last_audit"].clone();
     assert_eq!(audited["ok"], true, "{audited}");
+    assert!(!holds_contracts(&alice), "a round made no contracts store");
+}
+
+/// A contract with no record to back up (not funded in its snapshot) does
+/// not stop the round: the backup is written all the same.
+#[test]
+fn backup_hub_now_writes_though_a_contract_has_no_record() {
+    let hub = Server::with_backups(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 5_000);
+    let charged = json(&alice, &["hub", "list"])[0]["fees"].clone();
+    contract_at(&alice, &hub.url(), &charged);
+    let now = json(&alice, &["backup", "hub", "now"]);
+    assert_eq!(now["hubs"][0]["write"]["status"], "wrote", "{now}");
 }
 
 /// With the writes off, `now` writes and pays nothing and `status` says so;
@@ -4417,6 +4431,12 @@ fn a_wallet_is_restored_from_its_words_and_the_backup_its_hub_keeps() {
     assert!(said["made_at"].is_u64(), "{restored}");
     assert_eq!(said["unreachable"], serde_json::json!([]));
     assert_eq!(said["problems"], serde_json::json!([]));
+    assert_eq!(
+        (&said["contracts"], &said["recoveries"]),
+        (&serde_json::json!(0), &serde_json::json!(0))
+    );
+    assert_eq!(said["contract_problems"], serde_json::json!([]));
+    assert!(!holds_contracts(&copy), "no contract found, no store made");
     assert_eq!(said["balance"].as_f64().unwrap() * 1_000.0, balance as f64);
     assert!(said["notes"].as_u64().unwrap() >= 1);
     assert_eq!(available_msat(&copy), (balance, 0));
@@ -4426,6 +4446,8 @@ fn a_wallet_is_restored_from_its_words_and_the_backup_its_hub_keeps() {
     assert_eq!(again["notes"], 0, "{again}");
     assert_eq!(again["hubs"], 1);
     assert_eq!(again["problems"], serde_json::json!([]));
+    assert_eq!(again["contracts"], 0, "{again}");
+    assert_eq!(again["contract_problems"], serde_json::json!([]));
     assert_eq!(available_msat(&copy), (balance, 0));
     assert_eq!(json(&copy, &["hub", "list"]).as_array().unwrap().len(), 1);
     let text = ok(wallet(

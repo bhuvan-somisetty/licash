@@ -89,6 +89,9 @@ pub(crate) fn restored(done: HubRestore) -> Value {
         "balance_msat": done.balance_msat,
         "unreachable": done.unreachable,
         "problems": done.problems,
+        "contracts": done.contracts,
+        "recoveries": done.recoveries,
+        "contract_problems": done.contract_problems,
     })
 }
 

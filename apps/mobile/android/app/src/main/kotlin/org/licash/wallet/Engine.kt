@@ -1682,7 +1682,7 @@ class Engine(context: Context) {
             val known = local { it.hubs() }.map { it.url }
             (known + recommendedHubs(prefs.network).map { it.url }).distinct()
         }.getOrDefault(emptyList())
-        if (!asked && urls.isEmpty()) return Result.success(HubRestore(null, null, 0u, 0u, 0uL, emptyList(), emptyList()))
+        if (!asked && urls.isEmpty()) return Result.success(HubRestore(null, null, 0u, 0u, 0uL, emptyList(), emptyList(), 0u, 0u, emptyList()))
         state.update { it.copy(hubRestore = HubRestoreUi()) }
         val looked = io { locked { it.restoreFromHubs(urls) } }
         looked.onSuccess { found ->

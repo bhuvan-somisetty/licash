@@ -650,11 +650,15 @@ pub fn in_reserve(wallet: &Wallet<Http>, path: &Path) -> anyhow::Result<u64> {
     if contracts.is_empty() {
         return Ok(0);
     }
-    let tip = (wallet.hubs()?.iter())
+    holder::reserved(path, &contracts, hub_tip(wallet)?, &[])
+}
+
+/// The highest tip the wallet's hubs last said: 0 if none did.
+pub fn hub_tip(wallet: &Wallet<Http>) -> anyhow::Result<u32> {
+    Ok((wallet.hubs()?.iter())
         .filter_map(|(_, info)| info.locks.as_ref().map(|l| l.height))
         .max()
-        .unwrap_or(0);
-    holder::reserved(path, &contracts, tip, &[])
+        .unwrap_or(0))
 }
 
 /// The hubs holding more than their live contracts cover, by at least the

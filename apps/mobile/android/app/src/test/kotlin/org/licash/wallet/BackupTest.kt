@@ -2,6 +2,7 @@ package org.licash.wallet
 
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.HubBackupStatus
@@ -10,6 +11,8 @@ import org.licash.core.Network
 import org.licash.wallet.ui.autoBackupState
 import org.licash.wallet.ui.autoBackupSummary
 import org.licash.wallet.ui.hubBackupLine
+import org.licash.wallet.ui.hubRestoreContracts
+import org.licash.wallet.ui.hubRestoreHolds
 import org.licash.wallet.ui.hubRestoreSummary
 
 class BackupTest {
@@ -71,10 +74,22 @@ class BackupTest {
     }
 
     @Test fun aLookAtHubsTellsWhatItFoundOrThatItFoundNothing() {
-        val none = HubRestore(null, null, 0u, 0u, 0uL, emptyList(), emptyList())
+        val none = HubRestore(null, null, 0u, 0u, 0uL, emptyList(), emptyList(), 0u, 0u, emptyList())
         assertEquals("No backup of this wallet found at your hubs.", hubRestoreSummary(none))
-        val found = HubRestore(1_800_000_000uL, "https://hub.example", 1u, 3u, 5_000_000uL, emptyList(), emptyList())
+        val found = HubRestore(1_800_000_000uL, "https://hub.example", 1u, 3u, 5_000_000uL, emptyList(), emptyList(), 0u, 0u, emptyList())
         assertTrue(hubRestoreSummary(found).startsWith("Found at hub.example, made "))
         assertTrue(hubRestoreSummary(found).endsWith(": 3 notes taken, 5,000 sat in all."))
+    }
+
+    @Test fun aLookTellsTheContractsItBroughtBackAndThatTheyAreHeldUnlessTheirRecoveryCame() {
+        fun look(contracts: UInt, recoveries: UInt) =
+            HubRestore(1_800_000_000uL, "https://hub.example", 1u, 3u, 5_000_000uL, emptyList(), emptyList(), contracts, recoveries, emptyList())
+        assertEquals(null, hubRestoreContracts(look(0u, 0u)))
+        assertFalse(hubRestoreHolds(look(0u, 0u)))
+        assertEquals("1 contract brought back.", hubRestoreContracts(look(1u, 0u)))
+        assertTrue(hubRestoreHolds(look(1u, 0u)))
+        assertEquals("2 contracts brought back.", hubRestoreContracts(look(2u, 2u)))
+        assertFalse(hubRestoreHolds(look(2u, 2u)))
+        assertTrue(hubRestoreHolds(look(2u, 1u)))
     }
 }
