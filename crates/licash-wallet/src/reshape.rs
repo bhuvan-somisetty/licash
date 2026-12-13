@@ -4,10 +4,11 @@
 //!
 //! Both are an ordinary spend whose payee is the wallet, recorded as a
 //! payment of the wallet's notes to itself (`sends.maintenance`): finished
-//! by [`Wallet::resume`] as any, and no payment made.
+//! by [`Wallet::resume`] as any, and no payment made. So is
+//! [`Wallet::pay_hub`], whose public fee is a price paid to the hub.
 
 use licash::amount::Msat;
-use licash_api::Code;
+use licash_api::{Code, NoteFee};
 
 use crate::{
     exports, hub_url, in_lane, selection::Selection, Error, Lane, Paid, Sending, Transport, Wallet,
@@ -186,6 +187,70 @@ impl<T: Transport> Wallet<T> {
             amount: total,
             delivered: None,
             key: None,
+            note: None,
+            maintenance: true,
+        };
+        self.start(url, hub, &info, keyset, selection, parts, sending)
+            .await
+    }
+
+    /// Pay `price` to the hub at `url` for a service it sells, as the
+    /// public fee of a spend: the wallet's notes there paid to itself, one
+    /// note of change, the hub's due on it and `price` the fee, so that the
+    /// hub counts `price` paid beyond what the spend owes. The payment is
+    /// recorded under `key` before its hub hears of it, and is no payment
+    /// made ([`crate::Sent::maintenance`]): [`crate::Sent::fee`] is what
+    /// the hub got. Its
+    /// release, for the hub to take as the price, is
+    /// [`Wallet::payment_release`] of [`Paid::id`].
+    ///
+    /// Refused as [`Error::Invalid`] if `price` is nothing or a payment was
+    /// made under `key` before, and as [`Error::Insufficient`] if the notes
+    /// it can spend together do not cover `price`, the hub's due and a note
+    /// of change. A hub that refuses the fee it advertised gives the payment
+    /// up, nothing paid, and its fees are asked again for the next, under
+    /// another key.
+    pub async fn pay_hub(&self, url: &str, price: Msat, key: [u8; 32]) -> Result<Paid, Error> {
+        let url = hub_url(url)?;
+        if price.is_zero() {
+            return Err(Error::Invalid("nothing to pay".into()));
+        }
+        if let Some(sent) = self.sent_by_key(&key)? {
+            return Err(Error::Invalid(format!(
+                "payment {} was made under this key",
+                sent.id
+            )));
+        }
+        match self.pay_hub_once(&url, price, key).await {
+            Err(e) if matches!(&e, Error::Refused { problem, .. } if problem.code == Code::Fee) => {
+                tracing::info!(%url, %e, "fees changed, asking them again");
+                let _ = self.refresh_info(&url).await;
+                Err(e)
+            }
+            paid => paid,
+        }
+    }
+
+    async fn pay_hub_once(&self, url: &str, price: Msat, key: [u8; 32]) -> Result<Paid, Error> {
+        let (hub, info) = self.hub(url)?;
+        let fees = self.agreed_fees(hub, url, &info)?;
+        let owed = price.saturating_add(fees.spending().due(1));
+        // A msat more than the fee, to be the change.
+        let wanted = owed.saturating_add(Msat::from_msat(1));
+        let (keyset, found) = self.select(hub, wanted, 0, &NoteFee::default())?;
+        let selection = Selection {
+            inputs: found.inputs,
+            total: found.total,
+            amount: Msat::ZERO,
+            fee: owed,
+        };
+        let me = self.address();
+        let parts = vec![(me, selection.change())];
+        let sending = Sending {
+            payee: me,
+            amount: Msat::ZERO,
+            delivered: None,
+            key: Some(key),
             note: None,
             maintenance: true,
         };
