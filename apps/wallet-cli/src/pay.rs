@@ -108,7 +108,7 @@ pub async fn run(
     let text = args.target.trim();
     // A Licash address is hex, which nothing else read is.
     let target = match wallet.target(text) {
-        Err(_) if hex::decode(text).is_ok() => return send(wallet, &args).await,
+        Err(_) if hex::decode(text).is_ok() => return send(wallet, &args, json).await,
         target => target?,
     };
     let for_codes = |target: &str| {
@@ -210,8 +210,10 @@ pub async fn run(
 }
 
 /// Pay `args.amount` to a Licash address, printing the payment to hand the
-/// payee (its id on stderr).
-async fn send(wallet: &Wallet<Http>, args: &Args) -> anyhow::Result<()> {
+/// payee (its id on stderr). Its fee is held to `--max-fee` (else the usual
+/// limit), what is quoted asked about when over it ([`go_ahead`]); a hub
+/// raising it after is paid the raise only if agreed to ([`crate::accept_raise`]).
+async fn send(wallet: &Wallet<Http>, args: &Args, json: bool) -> anyhow::Result<()> {
     let payee = crate::decode(&args.target)?;
     let amount = args
         .amount
@@ -220,9 +222,22 @@ async fn send(wallet: &Wallet<Http>, args: &Args) -> anyhow::Result<()> {
         Some(hub) => hub.clone(),
         None => crate::richest(wallet)?,
     };
-    let what = format!("Paying {} from {hub}, its fee on top", say::sat(amount));
-    confirm(&what, args.ask)?;
-    let paid = wallet.send(&hub, &payee, amount).await?;
+    let limit = args.max_fee.unwrap_or(SwapLimits::usual(amount).fee);
+    let fee = wallet.plain_send_fee(&hub, amount)?;
+    let what = format!(
+        "Paying {} from {hub} costs {} in fees",
+        say::sat(amount),
+        say::fee_of(fee, amount)
+    );
+    go_ahead(&what, fee, limit, args.ask, json)?;
+    let agreed = if args.ask || fee > limit { fee } else { limit };
+    let paid = match wallet.send_within(&hub, &payee, amount, agreed).await {
+        Err(e @ Error::FeeRose { .. }) => {
+            let raised = crate::accept_raise(e, json)?;
+            wallet.send_within(&hub, &payee, amount, raised).await?
+        }
+        paid => paid?,
+    };
     eprintln!("payment {}", paid.id);
     crate::write_payment(&paid.payment, args.out.as_deref())?;
     crate::refresh(wallet).await;

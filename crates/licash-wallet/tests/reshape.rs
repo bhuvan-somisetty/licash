@@ -320,3 +320,190 @@ async fn the_notes_of_a_lock_asked_in_public_are_known_to_the_hub_until_refreshe
     assert_eq!(w.refresh().await.unwrap(), 2);
     assert_eq!(held(w), [(Msat::sats(33), false)]);
 }
+
+fn charging(msat: u64) -> Arc<Net> {
+    let net = Net::new();
+    net.start(
+        HUB,
+        SpendFee {
+            base: Msat::from_msat(msat),
+        },
+    );
+    net
+}
+
+/// A wallet at `net`'s hub, paid one note of each of `amounts`, all known to
+/// their hub.
+async fn known_notes(net: &Arc<Net>, amounts: &[Msat]) -> Party {
+    let p = party(net, &[]).await;
+    for amount in amounts {
+        let payment = net.pay_msat(HUB, &p.wallet.address(), *amount);
+        p.wallet.receive(&payment).unwrap();
+    }
+    mark_known(&p);
+    p
+}
+
+fn mark_known(p: &Party) {
+    rusqlite::Connection::open(p.dir.path().join("w.sqlite"))
+        .unwrap()
+        .execute("UPDATE notes SET known_to_hub = 1", [])
+        .unwrap();
+}
+
+/// The fee a refresh pays is at most a tenth of the notes it spends, and at
+/// most 2 sat, to the msat: a fee of exactly that is paid, a msat more is not.
+#[tokio::test]
+async fn a_refresh_pays_a_fee_of_at_most_a_tenth_of_the_notes_or_2_sat() {
+    for (fee, total, spends) in [
+        (2_000, 20_000, true),
+        (2_000, 19_999, false),
+        (1_500, 15_000, true),
+        (1_500, 14_999, false),
+        (1_000, 10_000, true),
+        (1_000, 9_999, false),
+    ] {
+        let net = charging(fee);
+        let p = known_notes(&net, &[Msat::from_msat(total)]).await;
+        let refreshed = p.wallet.refresh().await.unwrap();
+        let sends = p.wallet.sends().unwrap();
+        if spends {
+            assert_eq!((refreshed, sends.len()), (1, 1), "fee {fee} on {total}");
+            assert_eq!(sends[0].fee, Msat::from_msat(fee));
+            assert_eq!(held(&p.wallet), [(Msat::from_msat(total - fee), false)]);
+        } else {
+            assert_eq!((refreshed, sends.len()), (0, 0), "fee {fee} on {total}");
+            assert_eq!(held(&p.wallet), [(Msat::from_msat(total), true)]);
+        }
+    }
+}
+
+/// A hub charging more than the cap is not paid: the notes stay known, no
+/// spend is made or recorded, and asking again changes nothing.
+#[tokio::test]
+async fn a_refresh_leaves_notes_known_to_a_hub_that_charges_too_much() {
+    let net = charging(Msat::sats(5).msat());
+    let p = known_notes(&net, &[Msat::sats(100), Msat::sats(50)]).await;
+    for _ in 0..2 {
+        assert_eq!(p.wallet.refresh().await.unwrap(), 0);
+        assert_eq!(
+            held(&p.wallet),
+            [(Msat::sats(100), true), (Msat::sats(50), true)]
+        );
+        assert!(p.wallet.sends().unwrap().is_empty());
+    }
+    assert_eq!(net.income(HUB), Msat::sats(5 * 2));
+}
+
+/// An explicit cap replaces the default: it pays a fee the default refuses,
+/// and refuses a fee the default pays.
+#[tokio::test]
+async fn a_refresh_within_a_cap_pays_up_to_it_and_no_more() {
+    let net = charging(Msat::sats(5).msat());
+    let p = known_notes(&net, &[Msat::sats(100)]).await;
+    let w = &p.wallet;
+    assert_eq!(w.refresh_within(Msat::from_msat(4_999)).await.unwrap(), 0);
+    assert_eq!(w.refresh_within(Msat::ZERO).await.unwrap(), 0);
+    assert_eq!(held(w), [(Msat::sats(100), true)]);
+    assert!(w.sends().unwrap().is_empty());
+    assert_eq!(w.refresh_within(Msat::sats(5)).await.unwrap(), 1);
+    assert_eq!(held(w), [(Msat::sats(95), false)]);
+    assert_eq!(w.sends().unwrap()[0].fee, Msat::sats(5));
+
+    let net = charging(Msat::sats(2).msat());
+    let p = known_notes(&net, &[Msat::sats(100), Msat::sats(10)]).await;
+    let w = &p.wallet;
+    assert_eq!(w.refresh_within(Msat::sats(1)).await.unwrap(), 0);
+    assert!(w.sends().unwrap().is_empty());
+    assert_eq!(w.refresh_within(Msat::sats(2)).await.unwrap(), 2);
+    assert_eq!(held(w), [(Msat::sats(108), false)]);
+
+    // A note too small for the default cap is spent under a cap of its fee.
+    let net = network();
+    let p = known_notes(&net, &[Msat::sats(10)]).await;
+    assert_eq!(p.wallet.refresh().await.unwrap(), 0);
+    assert_eq!(p.wallet.refresh_within(Msat::sats(2)).await.unwrap(), 1);
+    assert_eq!(held(&p.wallet), [(Msat::sats(8), false)]);
+}
+
+/// A note worth no more than the fee stays as it is whatever the cap.
+#[tokio::test]
+async fn a_refresh_within_a_cap_still_leaves_a_note_worth_its_fee() {
+    let net = network();
+    let p = known_notes(&net, &[Msat::sats(2)]).await;
+    assert_eq!(p.wallet.refresh_within(Msat::sats(100)).await.unwrap(), 0);
+    assert_eq!(held(&p.wallet), [(Msat::sats(2), true)]);
+    assert!(p.wallet.sends().unwrap().is_empty());
+}
+
+/// The fees the owner agreed to still bind a refresh, whatever its cap.
+#[tokio::test]
+async fn a_refresh_within_a_cap_keeps_to_the_fees_agreed() {
+    let net = network();
+    let p = known_notes(&net, &[Msat::sats(100)]).await;
+    let w = &p.wallet;
+    let agreed = licash_api::Fees {
+        spend: SpendFee {
+            base: Msat::sats(1),
+        },
+        ..Default::default()
+    };
+    w.set_fee_ceilings(HUB, Some(agreed)).unwrap();
+    for refreshed in [w.refresh().await, w.refresh_within(Msat::sats(100)).await] {
+        assert!(
+            matches!(refreshed, Err(Error::FeesRaised { .. })),
+            "{refreshed:?}"
+        );
+    }
+    assert_eq!(held(w), [(Msat::sats(100), true)]);
+    assert!(w.sends().unwrap().is_empty());
+}
+
+/// A hub too dear for the cap does not keep the wallet's notes at the others
+/// from being refreshed, whichever of the two is asked first.
+#[tokio::test]
+async fn a_hub_too_dear_does_not_block_the_notes_at_another() {
+    const A: &str = "http://a.test";
+    const Z: &str = "http://z.test";
+    let (cheap, dear) = (
+        FEE,
+        SpendFee {
+            base: Msat::sats(5),
+        },
+    );
+    for (fee_a, fee_z, dear_url) in [(dear, cheap, A), (cheap, dear, Z)] {
+        let net = Net::new();
+        net.start(A, fee_a);
+        net.start(Z, fee_z);
+        let dir = tempfile::tempdir().unwrap();
+        let w = Wallet::create(
+            &dir.path().join("w.sqlite"),
+            &[1; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Link(net.clone()),
+        )
+        .unwrap();
+        for url in [A, Z] {
+            w.add_hub(url).await.unwrap();
+            w.receive(&net.pay(url, &w.address(), 100)).unwrap();
+        }
+        rusqlite::Connection::open(dir.path().join("w.sqlite"))
+            .unwrap()
+            .execute("UPDATE notes SET known_to_hub = 1", [])
+            .unwrap();
+        assert_eq!(w.refresh().await.unwrap(), 1);
+        assert_eq!(w.sends().unwrap().len(), 1);
+        let mut notes = held(&w);
+        notes.sort();
+        assert_eq!(
+            notes,
+            [(Msat::sats(98), false), (Msat::sats(100), true)],
+            "dear hub {dear_url}"
+        );
+        assert_eq!(w.refresh().await.unwrap(), 0);
+        assert_eq!(w.sends().unwrap().len(), 1);
+        assert_eq!(w.refresh_within(Msat::sats(5)).await.unwrap(), 1);
+        assert!(held(&w).iter().all(|(_, known)| !known));
+        assert_eq!(w.sends().unwrap().len(), 2);
+    }
+}

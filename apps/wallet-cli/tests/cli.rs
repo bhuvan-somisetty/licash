@@ -179,6 +179,112 @@ fn alice_at(file: &Path) -> String {
 }
 
 #[test]
+fn a_payment_to_an_address_costing_more_than_max_fee_is_refused_unless_agreed_on_a_terminal() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
+    let (bob, bob_at) = party(dir.path(), "bob", Some(&hub));
+    let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 100)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
+
+    // Off a terminal, a fee over the cap (0 too): refused naming the cap
+    // that pays it, with --ask and --json as well, nothing paid.
+    let over = "more than --max-fee 0: pay again with --max-fee 1";
+    failed(
+        wallet(&alice, &["pay", &bob_at, "10", "--max-fee", "0"], None),
+        1,
+        over,
+    );
+    failed(
+        wallet(
+            &alice,
+            &["pay", &bob_at, "10", "--max-fee", "0", "--ask"],
+            None,
+        ),
+        1,
+        over,
+    );
+    failed(
+        wallet(
+            &alice,
+            &["--json", "pay", &bob_at, "10", "--max-fee", "0"],
+            None,
+        ),
+        1,
+        over,
+    );
+    failed(
+        wallet(&alice, &["pay", &bob_at, "10", "--ask"], None),
+        1,
+        "--ask: no terminal to ask on",
+    );
+    assert_eq!(available(&alice), (100, 0));
+
+    // On a terminal, asked: paid only if agreed to, never in JSON unasked.
+    #[cfg(unix)]
+    {
+        let args = ["pay", &bob_at, "10", "--max-fee", "0"];
+        let (refused, shown) = support::answered(&alice, &args, "n\n");
+        assert_eq!(refused.status.code(), Some(1), "{shown}");
+        assert!(
+            shown.contains("costs 1 sat (10%) in fees, more than --max-fee 0. Go ahead? [y/N]")
+                && shown.contains("not done, as answered"),
+            "{shown}"
+        );
+        let args = ["--json", "pay", &bob_at, "10", "--max-fee", "0"];
+        let (refused, shown) = support::answered(&alice, &args, "y\n");
+        assert_eq!(refused.status.code(), Some(1), "{shown}");
+        assert!(shown.contains(over), "{shown}");
+        assert_eq!(available(&alice), (100, 0));
+        let args = ["pay", &bob_at, "10", "--max-fee", "0"];
+        let (agreed, shown) = support::answered(&alice, &args, "y\n");
+        assert!(agreed.status.success(), "{shown}");
+        let paid = String::from_utf8(agreed.stdout).unwrap();
+        assert_eq!(
+            ok(wallet(&bob, &["receive", "-"], Some(&paid))).trim(),
+            "received 10 sat"
+        );
+        assert_eq!(available(&alice), (89, 0));
+    }
+    let spent = if cfg!(unix) { 11 } else { 0 };
+
+    // A fee exactly at the cap, and the usual cap by default, are paid.
+    for args in [
+        &["pay", &bob_at, "10", "--max-fee", "1"][..],
+        &["pay", &bob_at, "10"][..],
+    ] {
+        let paid = ok(wallet(&alice, args, None));
+        assert_eq!(
+            ok(wallet(&bob, &["receive", "-"], Some(&paid))).trim(),
+            "received 10 sat"
+        );
+    }
+    assert_eq!(available(&alice), (100 - spent - 22, 0));
+    assert_eq!(available(&bob).0, 10 * (2 + u64::from(cfg!(unix))));
+}
+
+#[test]
+fn notes_refresh_leaves_known_notes_alone_when_the_hub_fee_is_over_max_fee() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
+    let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 100)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
+    let db = rusqlite::Connection::open(&alice).unwrap();
+    db.execute("UPDATE notes SET known_to_hub = 1", []).unwrap();
+    drop(db);
+
+    // The hub's fee is 1 sat: over a cap of 0, nothing is spent.
+    let held = json(&alice, &["notes", "refresh", "--max-fee", "0"]);
+    assert_eq!(held["refreshed"], 0);
+    assert_eq!(available(&alice), (100, 0));
+    // Within the cap (and the default), refreshed at that fee.
+    let paid = json(&alice, &["notes", "refresh", "--max-fee", "1"]);
+    assert_eq!(paid["refreshed"], 1);
+    assert_eq!(available(&alice), (99, 0));
+}
+
+#[test]
 fn removing_the_last_hub_stops_receiving_until_it_is_added_again() {
     let hub = Server::start(FEE);
     let dir = tempfile::tempdir().unwrap();

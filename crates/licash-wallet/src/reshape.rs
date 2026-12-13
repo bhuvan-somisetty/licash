@@ -22,9 +22,26 @@ impl<T: Transport> Wallet<T> {
     /// its hub knowing what it was worth. Notes worth no more than the
     /// hub's fee stay as they are.
     ///
+    /// A spend is paid for only if its fee is no more than 2 sat and no
+    /// more than a tenth of the notes it spends (rounded down to the msat):
+    /// the notes of a hub that asks more stay as they are, known, and the
+    /// notes of the other hubs and keysets are refreshed all the same. See
+    /// [`Wallet::refresh_within`] to pay more.
+    ///
     /// The number of notes refreshed. On an error at a hub, the other hubs'
     /// notes are refreshed all the same: the first error then.
     pub async fn refresh(&self) -> Result<usize, Error> {
+        self.refresh_capped(None).await
+    }
+
+    /// [`Wallet::refresh`], paying a fee of at most `max_fee` for each spend
+    /// instead of the default: a spend whose fee is more is not made, and
+    /// its notes stay as they are.
+    pub async fn refresh_within(&self, max_fee: Msat) -> Result<usize, Error> {
+        self.refresh_capped(Some(max_fee)).await
+    }
+
+    async fn refresh_capped(&self, max_fee: Option<Msat>) -> Result<usize, Error> {
         let hubs: Vec<(i64, String)> = self.store.read(|c| {
             let thawed = exports::thawed_sql(c, "k.hub")?;
             let mut stmt = c.prepare(&format!(
@@ -42,7 +59,7 @@ impl<T: Transport> Wallet<T> {
         let mut failed = None;
         for (hub, url) in hubs {
             // Apart from what else the wallet asks of the hub.
-            match in_lane(Lane::Fresh, self.refresh_at(hub, &url)).await {
+            match in_lane(Lane::Fresh, self.refresh_at(hub, &url, max_fee)).await {
                 Ok(n) => refreshed += n,
                 Err(e) => {
                     tracing::info!(%url, %e, "known notes stay as they are for now");
@@ -53,69 +70,69 @@ impl<T: Transport> Wallet<T> {
         failed.map_or(Ok(refreshed), Err)
     }
 
-    /// [`Wallet::refresh`] at the hub `hub`, reached at `url`.
-    async fn refresh_at(&self, hub: i64, url: &str) -> Result<usize, Error> {
+    /// [`Wallet::refresh`] at the hub `hub`, reached at `url`, keyset by
+    /// keyset: a keyset whose next spend costs more than `max_fee` (the
+    /// default if none) is left as it is, and the others go on.
+    async fn refresh_at(&self, hub: i64, url: &str, max_fee: Option<Msat>) -> Result<usize, Error> {
         let mut refreshed = 0;
-        loop {
-            let (_, info) = self.hub(url)?;
-            let spending = self.agreed_fees(hub, url, &info)?.spending();
-            let Some((keyset, known)) = self.known(hub)? else {
-                return Ok(refreshed);
-            };
-            let total = known.iter().map(|n| n.0).sum::<Msat>();
-            let fee = spending.due(1);
-            let Some(amount) = total.checked_sub(fee).filter(|amount| !amount.is_zero()) else {
-                return Ok(refreshed);
-            };
-            let me = self.address();
-            let selection = Selection {
-                inputs: known.iter().map(|n| n.1).collect(),
-                total,
-                amount,
-                fee,
-            };
-            let sending = Sending {
-                payee: me,
-                amount,
-                delivered: None,
-                key: None,
-                note: None,
-                maintenance: true,
-            };
-            let parts = vec![(me, amount)];
-            self.start(url, hub, &info, keyset, selection, parts, sending)
-                .await?;
-            refreshed += known.len();
-        }
-    }
-
-    /// The notes of one keyset of `hub` that their hub knows the amount of
-    /// and the wallet can spend, the largest first, at most [`MAX_INPUTS`]:
-    /// none if there are none.
-    #[allow(clippy::type_complexity)]
-    fn known(
-        &self,
-        hub: i64,
-    ) -> Result<Option<(licash::note::Keyset, Vec<(Msat, [u8; 64])>)>, Error> {
         for keyset in self.keysets(hub)? {
-            let known: Vec<(Msat, [u8; 64])> = self.store.read(|c| {
-                let mut stmt = c.prepare(
-                    "SELECT amount, id FROM notes
-                     WHERE keyset = ?1 AND known_to_hub = 1
-                        AND spent_by IS NULL AND gone_at IS NULL
-                     ORDER BY amount DESC, id LIMIT ?2",
-                )?;
-                let rows = stmt
-                    .query_map(rusqlite::params![keyset.id(), MAX_INPUTS as i64], |r| {
-                        Ok((crate::msat(r.get::<_, i64>(0)?), r.get(1)?))
-                    })?;
-                Ok(rows.collect::<Result<_, _>>()?)
-            })?;
-            if !known.is_empty() {
-                return Ok(Some((keyset, known)));
+            loop {
+                let (_, info) = self.hub(url)?;
+                let spending = self.agreed_fees(hub, url, &info)?.spending();
+                let known = self.known(&keyset)?;
+                if known.is_empty() {
+                    break;
+                }
+                let total = known.iter().map(|n| n.0).sum::<Msat>();
+                let fee = spending.due(1);
+                let Some(amount) = total.checked_sub(fee).filter(|amount| !amount.is_zero()) else {
+                    break;
+                };
+                let most = max_fee.unwrap_or_else(|| default_fee_cap(total));
+                if fee > most {
+                    tracing::info!(%url, %fee, %most, "known notes stay as they are: the fee is more");
+                    break;
+                }
+                let me = self.address();
+                let selection = Selection {
+                    inputs: known.iter().map(|n| n.1).collect(),
+                    total,
+                    amount,
+                    fee,
+                };
+                let sending = Sending {
+                    payee: me,
+                    amount,
+                    delivered: None,
+                    key: None,
+                    note: None,
+                    maintenance: true,
+                };
+                let parts = vec![(me, amount)];
+                self.start(url, hub, &info, keyset.clone(), selection, parts, sending)
+                    .await?;
+                refreshed += known.len();
             }
         }
-        Ok(None)
+        Ok(refreshed)
+    }
+
+    /// The notes of `keyset` that their hub knows the amount of and the
+    /// wallet can spend, the largest first, at most [`MAX_INPUTS`]: none if
+    /// there are none.
+    fn known(&self, keyset: &licash::note::Keyset) -> Result<Vec<(Msat, [u8; 64])>, Error> {
+        self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT amount, id FROM notes
+                 WHERE keyset = ?1 AND known_to_hub = 1
+                    AND spent_by IS NULL AND gone_at IS NULL
+                 ORDER BY amount DESC, id LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![keyset.id(), MAX_INPUTS as i64], |r| {
+                Ok((crate::msat(r.get::<_, i64>(0)?), r.get(1)?))
+            })?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
     }
 
     /// Turn the wallet's notes at the hub at `url` into notes of `amounts`
@@ -175,4 +192,10 @@ impl<T: Transport> Wallet<T> {
         self.start(url, hub, &info, keyset, selection, parts, sending)
             .await
     }
+}
+
+/// The most a refresh pays for a spend of notes worth `total`: 2 sat, and no
+/// more than a tenth of `total`, rounded down to the msat.
+fn default_fee_cap(total: Msat) -> Msat {
+    Msat::from_msat((total.msat() / 10).min(Msat::sats(2).msat()))
 }

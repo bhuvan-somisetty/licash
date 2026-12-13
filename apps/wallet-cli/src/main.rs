@@ -596,9 +596,14 @@ enum NotesCommand {
     ///
     /// A note issued in public (a deposit, a payment received over
     /// Lightning) or named in a close that did not complete is known to its
-    /// hub with its amount. Paying it to the wallet itself, in one spend a
-    /// hub, makes notes the hub knows nothing of, for the hub's fee.
-    Refresh,
+    /// hub with its amount. Paying it to the wallet itself makes notes the
+    /// hub knows nothing of. Batches costing more than the limit wait.
+    Refresh {
+        /// Fee at most per spend, in sat [default: the lesser of 2 sat
+        /// and 10% of the notes spent]. A hub may need several spends.
+        #[arg(long)]
+        max_fee: Option<Msat>,
+    },
     /// Drop the notes a restored copy of this wallet spent.
     ///
     /// Drop the notes a copy of this wallet spent, as after restoring an
@@ -1415,9 +1420,12 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             );
         }
         Command::Notes {
-            command: NotesCommand::Refresh,
+            command: NotesCommand::Refresh { max_fee },
         } => {
-            let refreshed = wallet.refresh().await?;
+            let refreshed = match max_fee {
+                Some(limit) => wallet.refresh_within(limit).await?,
+                None => wallet.refresh().await?,
+            };
             show(
                 json,
                 json!({ "refreshed": refreshed }),
