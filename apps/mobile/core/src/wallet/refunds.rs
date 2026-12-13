@@ -149,6 +149,49 @@ impl Wallet {
         matches!(unspent, Ok(Some(_))) || matches!(spent, Ok(Some(_)))
     }
 
+    /// Whether a refund that the refund of the deposit of `hash` was sped
+    /// up from was found in a block, and taken as its refund
+    /// ([`licash_wallet::Wallet::settle_refund`]).
+    fn refund_settled(&self, hash: &str) -> bool {
+        match self.wallet.settle_refund(hash) {
+            Ok(settled) => settled.is_some(),
+            Err(e) => {
+                tracing::warn!(%hash, %e, "settling a deposit's refund");
+                false
+            }
+        }
+    }
+
+    /// The value of the coin the refund of `deposit` takes back, a refund
+    /// on its way, to speed it up: that the chain shows its payment, the
+    /// coin the refund spends ([`Wallet::deposit_paid`]). Else refused: a
+    /// refund made again of a coin worth another sum could never confirm.
+    pub(super) fn refund_to_speed_up(
+        &self,
+        chain: &dyn ChainSource,
+        deposit: &Deposit,
+    ) -> Result<u64, crate::LicashError> {
+        let DepositState::Refunded(txid) = deposit.state else {
+            return Err(crate::LicashError::invalid(
+                "Only a refund on its way can be sped up.",
+            ));
+        };
+        if self.refund_found(txid) || self.refund_settled(&deposit.hash) {
+            return Err(crate::LicashError::invalid(
+                "That refund is confirmed already.",
+            ));
+        }
+        let refund = self.wallet.deposit_refund(&deposit.hash)?;
+        let spends = refund.and_then(|r| r.input.first().map(|i| i.previous_output));
+        let terms = deposit.terms.as_ref();
+        match (self.deposit_paid(chain, deposit), terms) {
+            (Some(paid), Some(terms)) if Some(paid) == spends => Ok(terms.pays),
+            _ => Err(crate::LicashError::invalid(
+                "The payment this refund takes back is not found yet: try again later.",
+            )),
+        }
+    }
+
     /// The refunds made of deposits, handed the network again at `tip`
     /// until found in a block, each in its turn ([`Wallet::refund_turn`]).
     fn refund_again(&self, chain: &dyn ChainSource, tip: u32) {
@@ -162,7 +205,10 @@ impl Wallet {
             _ => None,
         });
         for (deposit, txid, timeout) in refunded {
-            if self.refund_found(txid) || !self.refund_turn(&deposit.hash, timeout, tip) {
+            if self.refund_found(txid) || self.refund_settled(&deposit.hash) {
+                continue;
+            }
+            if !self.refund_turn(&deposit.hash, timeout, tip) {
                 continue;
             }
             if let Ok(Some(tx)) = self.wallet.deposit_refund(&deposit.hash) {

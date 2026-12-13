@@ -27,7 +27,7 @@ use crate::{
         self, lightning_invoice, moved_activity, received_activity, DetailsParts, HistoryParts,
     },
     msat, onchain_msat,
-    sending::{self, CoinSendQuote, CoinSent, SendableCoin},
+    sending::{self, CoinSendQuote, CoinSent, SendableCoin, SpeedUpQuote},
     Activity, Balance, BearerDropCode, BearerItem, BearerQuote, ChainError, ChainSource, Code,
     ContractTerms, Details, FoundHub, Holding, Hub, HubWays, HubsFound, InvoiceQuote, Kind,
     LicashError, LightningInvoice, Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Rate, Scan,
@@ -1868,9 +1868,62 @@ impl Wallet {
             .map_err(|e| e.to_string());
         Ok(sending::sent(&tx, broadcast))
     }
+
+    /// What speeding up the activity `id` costs, at what the chain
+    /// estimates `chain` confirms within 6 blocks, or at the least that
+    /// takes its place if more: a coin sent whole and in no block yet (its
+    /// payee given the fee's rise less), or a deposit's refund on its way.
+    /// Refused as invalid, in a sentence for the user, for any other.
+    /// Nothing is kept: [`Wallet::speed_up`] does it.
+    pub fn speed_up_quote(
+        &self,
+        chain: Arc<dyn ChainSource>,
+        id: String,
+    ) -> Result<SpeedUpQuote, LicashError> {
+        let speeding = self.speeding(chain.as_ref(), &id)?;
+        let rate = self.send_rate(chain)?;
+        match speeding {
+            Some(value) => sending::refund_speed_up_quote(&self.wallet, &id, value, rate),
+            None => sending::send_speed_up_quote(&self.wallet, &id, rate),
+        }
+    }
+
+    /// Speed up the activity `id` at `fee_rate` sat/vB, as
+    /// [`Wallet::speed_up_quote`] said, broadcasting through `chain`: made
+    /// again, recorded in its place before the broadcast, which, failing,
+    /// the scans do again (`sent` false, as [`Wallet::send_coin`]'s). A
+    /// send's `txid` is its activity's id from then on.
+    pub fn speed_up(
+        &self,
+        chain: Arc<dyn ChainSource>,
+        id: String,
+        fee_rate: f64,
+    ) -> Result<CoinSent, LicashError> {
+        let tx = match self.speeding(chain.as_ref(), &id)? {
+            Some(value) => sending::speed_up_refund(&self.wallet, &id, value, fee_rate)?,
+            None => sending::speed_up_send(&self.wallet, &id, fee_rate)?,
+        };
+        licash_wallet::progress::stage("Broadcasting to Bitcoin");
+        let broadcast = chain
+            .broadcast(bitcoin::consensus::serialize(&tx))
+            .map_err(|e| e.to_string());
+        Ok(sending::sent(&tx, broadcast))
+    }
 }
 
 impl Wallet {
+    /// What the activity `id` to speed up is: a deposit's refund, the
+    /// value of the coin it takes back given, or else a send.
+    fn speeding(&self, chain: &dyn ChainSource, id: &str) -> Result<Option<u64>, LicashError> {
+        match self.wallet.deposit_of(id) {
+            Ok(deposit) => self.refund_to_speed_up(chain, &deposit).map(Some),
+            Err(licash_wallet::Error::UnknownPayment(_) | licash_wallet::Error::Invalid(_)) => {
+                Ok(None)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// What the chain estimates confirms within [`sending::FEE_BLOCKS`], as
     /// [`sending::quoted_rate`] takes it.
     fn send_rate(&self, chain: Arc<dyn ChainSource>) -> Result<FeeRate, LicashError> {

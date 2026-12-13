@@ -86,6 +86,24 @@ pub struct CoinSendQuote {
     pub fee_rate: f64,
 }
 
+/// What speeding up a transaction of the wallet's in no block yet costs: a
+/// coin sent whole ([`speed_up_send`]), or a deposit's refund
+/// ([`speed_up_refund`]). Made again at a higher rate, in its place.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct SpeedUpQuote {
+    /// In sat: what arrives once it confirms, its fee taken: the payee's
+    /// of a send, the wallet's of a refund.
+    pub amount: u64,
+    /// In sat: the fee it pays sped up, in all.
+    pub fee: u64,
+    /// In sat: the fee it pays now.
+    pub paid_fee: u64,
+    /// The rate to speed it up at, in sat/vB: what the speed-up is given to
+    /// pay exactly `fee`.
+    pub fee_rate: f64,
+}
+
 /// A coin sent.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
@@ -329,10 +347,17 @@ pub fn coin_heights(path: &Path) -> Vec<u32> {
 }
 
 /// The sends of the wallet, oldest first, as its own record of each spend
-/// stands: one it gave up, or never recorded, is none.
+/// stands: one it gave up, or never recorded, is none, and so is one sped
+/// up whose coin another spends now ([`speed_up_send`]).
 pub fn made<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<Made>, LicashError> {
     let mut made = Vec::new();
     for (txid, to, outpoint, value, height, at) in readable(wallet.path()) {
+        if wallet
+            .silent_spender(&outpoint)?
+            .is_some_and(|(by, _)| by != txid)
+        {
+            continue;
+        }
         let Some(spend) = wallet.silent_spend(&txid)? else {
             continue;
         };
@@ -347,6 +372,134 @@ pub fn made<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<Made>, LicashError> 
         });
     }
     Ok(made)
+}
+
+/// The send `txid` (of [`made`]), still in no block and its coin's spend:
+/// its coin and what that holds, in sat.
+fn pending_send<T: Transport>(wallet: &Wallet<T>, txid: &str) -> Result<(Txid, u64), LicashError> {
+    let no_send = || LicashError::invalid("That is no send of this wallet.");
+    let txid: Txid = txid.parse().map_err(|_| no_send())?;
+    let rows = readable(wallet.path());
+    let (_, _, coin, value, _, _) = rows.into_iter().find(|r| r.0 == txid).ok_or_else(no_send)?;
+    match wallet.silent_spender(&coin)? {
+        Some((by, None)) if by == txid => Ok((txid, value)),
+        Some((by, Some(_))) if by == txid => {
+            Err(LicashError::invalid("That send is confirmed already."))
+        }
+        _ => Err(LicashError::invalid(
+            "That send was made again since, or is confirmed: speed up the latest.",
+        )),
+    }
+}
+
+/// What speeding up the send `txid` at `rate` costs ([`speed_up_send`]):
+/// its payee gets the fee's rise less. Nothing is kept.
+pub fn send_speed_up_quote<T: Transport>(
+    wallet: &Wallet<T>,
+    txid: &str,
+    rate: FeeRate,
+) -> Result<SpeedUpQuote, LicashError> {
+    let (txid, value) = pending_send(wallet, txid)?;
+    let paid_fee = wallet.silent_spend(&txid)?.and_then(|s| s.fee).unwrap_or(0);
+    let (fee, _) = wallet
+        .bump_silent_send_fee(&txid, rate)
+        .map_err(too_small_to_speed_up)?;
+    Ok(SpeedUpQuote {
+        amount: value.saturating_sub(fee),
+        fee,
+        paid_fee,
+        fee_rate: sat_per_vb(rate),
+    })
+}
+
+/// Speed up the send `txid` at `fee_rate` sat/vB, as
+/// [`send_speed_up_quote`] said: made again, its payee given the fee's rise
+/// less, written down as the send in its place and recorded, for the app
+/// to broadcast ([`sent`]). Whichever of the two a block holds is the send.
+pub fn speed_up_send<T: Transport>(
+    wallet: &Wallet<T>,
+    txid: &str,
+    fee_rate: f64,
+) -> Result<Transaction, LicashError> {
+    let rate = rate_of(fee_rate)?;
+    let (txid, _) = pending_send(wallet, txid)?;
+    let (_, will) = wallet
+        .bump_silent_send_fee(&txid, rate)
+        .map_err(too_small_to_speed_up)?;
+    // Written down before it is recorded: else, the record refused, its
+    // coin would show as moving to notes.
+    record_replacement(wallet.path(), &txid, &will).map_err(|e| LicashError::Unavailable {
+        reason: format!("The send could not be written down: {e:#}"),
+    })?;
+    let tx = wallet
+        .bump_silent_send(&txid, rate)
+        .map_err(too_small_to_speed_up)?;
+    if tx.compute_txid() != will {
+        tracing::warn!(%txid, %will, made = %tx.compute_txid(), "a send sped up is not the one written down");
+    }
+    Ok(tx)
+}
+
+/// What speeding up the refund of the deposit of `hash` at `rate` costs
+/// ([`speed_up_refund`]), its coin worth `value` as the chain shows it.
+pub fn refund_speed_up_quote<T: Transport>(
+    wallet: &Wallet<T>,
+    hash: &str,
+    value: u64,
+    rate: FeeRate,
+) -> Result<SpeedUpQuote, LicashError> {
+    let refund = wallet
+        .deposit_refund(hash)?
+        .ok_or_else(|| LicashError::invalid("That deposit has no refund to speed up."))?;
+    let paid: u64 = refund.output.iter().map(|o| o.value.to_sat()).sum();
+    let amount = bitcoin::Amount::from_sat(value);
+    let fee = wallet
+        .speed_up_refund_fee(hash, amount, rate)
+        .map_err(too_small_to_speed_up)?;
+    Ok(SpeedUpQuote {
+        amount: value.saturating_sub(fee),
+        fee,
+        paid_fee: value.saturating_sub(paid),
+        fee_rate: sat_per_vb(rate),
+    })
+}
+
+/// Speed up the refund of the deposit of `hash` at `fee_rate` sat/vB, as
+/// [`refund_speed_up_quote`] said, its coin worth `value` as the chain
+/// shows it: recorded in its place, for the app to broadcast.
+pub fn speed_up_refund<T: Transport>(
+    wallet: &Wallet<T>,
+    hash: &str,
+    value: u64,
+    fee_rate: f64,
+) -> Result<Transaction, LicashError> {
+    let rate = rate_of(fee_rate)?;
+    let amount = bitcoin::Amount::from_sat(value);
+    wallet
+        .speed_up_refund(hash, amount, rate)
+        .map_err(too_small_to_speed_up)
+}
+
+/// Write the send `new` down as the one `old` is, sped up into it.
+fn record_replacement(path: &Path, old: &Txid, new: &Txid) -> anyhow::Result<()> {
+    let mut c = licash_store::open(path, Kind::Wallet)?;
+    licash_store::component(&mut c, COMPONENT, VERSION, SCHEMA)?;
+    licash_store::write(&mut c, |t| -> anyhow::Result<()> {
+        let written = t.execute(
+            "INSERT OR IGNORE INTO coin_sends
+             (txid, to_address, coin_txid, coin_vout, coin_value, coin_height, created_at)
+             SELECT ?2, to_address, coin_txid, coin_vout, coin_value, coin_height, created_at
+             FROM coin_sends WHERE txid = ?1",
+            params![old.to_byte_array(), new.to_byte_array()],
+        )?;
+        let known: bool = t.query_row(
+            "SELECT EXISTS (SELECT 1 FROM coin_sends WHERE txid = ?1)",
+            [new.to_byte_array()],
+            |r| r.get(0),
+        )?;
+        anyhow::ensure!(written == 1 || known, "send {old} is not written down");
+        Ok(())
+    })
 }
 
 /// Whom `to` names to pay on Bitcoin of `network`, and how it is written:
@@ -399,6 +552,15 @@ fn too_small(e: licash_wallet::Error) -> LicashError {
     match e {
         licash_wallet::Error::Insufficient { .. } => {
             LicashError::invalid("This coin is too small to send after the fee.")
+        }
+        e => e.into(),
+    }
+}
+
+fn too_small_to_speed_up(e: licash_wallet::Error) -> LicashError {
+    match e {
+        licash_wallet::Error::Insufficient { .. } => {
+            LicashError::invalid("Too little would be left to speed it up so much.")
         }
         e => e.into(),
     }

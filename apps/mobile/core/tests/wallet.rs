@@ -3700,6 +3700,68 @@ fn a_phone_refunds_at_the_least_its_last_blocks_paid_and_a_twentieth_of_its_coin
     }
 }
 
+/// A refund in no block yet, fees risen, is sped up at the fee its quote
+/// shows: whichever of the two a block holds is the deposit's refund, and
+/// on its way no more.
+#[test]
+fn a_phone_speeds_up_a_refund_at_the_fee_shown_and_takes_whichever_confirms() {
+    for latest_mined in [true, false] {
+        let net = Net::new(true);
+        let light = Light::new(&net);
+        let provider = Depositing::holding(&net, 20_000);
+        provider.announce(&net);
+        let alice = net.wallet("alice", net.height());
+        let (funding, pays, timeout, hash) = moved_unclaimed_of(&net, &light, &alice, 20_000);
+        while net.height() < timeout {
+            net.mine(1, Vec::new());
+        }
+        scan(&alice, &light);
+        let first = spending(&net, funding);
+        assert_eq!(first.len(), 1, "{first:?}");
+        let first = first[0].clone();
+        let paid_fee = pays - first.output[0].value.to_sat();
+        let deposit_line = |wallet: &Wallet| {
+            let history = wallet.history().unwrap();
+            history.into_iter().find(|a| a.id == hash).unwrap()
+        };
+        assert!(deposit_line(&alice).detail.contains("on its way"));
+
+        let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+        net.mine_at_rate(20, 10, &to);
+        let faster = alice.speed_up_quote(light.clone(), hash.clone()).unwrap();
+        assert_eq!(faster.paid_fee, paid_fee);
+        assert_eq!(faster.amount + faster.fee, pays);
+        assert!((faster.fee_rate - 20.0).abs() < 0.1, "{faster:?}");
+        assert_eq!(spending(&net, funding).len(), 1);
+        let sped = alice
+            .speed_up(light.clone(), hash.clone(), faster.fee_rate)
+            .unwrap();
+        let both = spending(&net, funding);
+        assert_eq!(both.len(), 2, "{both:?}");
+        let new = both
+            .iter()
+            .find(|t| t.compute_txid().to_string() == sped.txid);
+        let new = new.unwrap().clone();
+        assert_eq!(new.output[0].value.to_sat(), faster.amount);
+        assert_eq!(new.output[0].script_pubkey, first.output[0].script_pubkey);
+        let line = deposit_line(&alice);
+        assert!(line.detail.contains(&sped.txid), "{}", line.detail);
+
+        let mined = if latest_mined { new } else { first };
+        net.mine(1, vec![mined.clone()]);
+        scan(&alice, &light);
+        scan(&alice, &light);
+        let line = deposit_line(&alice);
+        assert!(!line.detail.contains("on its way"), "{}", line.detail);
+        let txid = mined.compute_txid().to_string();
+        let history = alice.history().unwrap();
+        let back = history.iter().find(|a| a.id == format!("{txid}:0"));
+        assert!(back.is_some_and(|a| a.memo.is_some()), "{history:?}");
+        let done = alice.speed_up_quote(light.clone(), hash.clone());
+        assert!(invalid(done).contains("confirmed"));
+    }
+}
+
 #[test]
 fn a_phone_hands_its_refund_on_long_after_its_timeout() {
     let net = Net::new(true);
@@ -4104,6 +4166,78 @@ fn a_phone_sends_one_coin_whole_to_an_address_or_a_silent_payment_address_asking
         script_of(&code.address.unwrap())
     );
     assert_eq!(listed(&alice), all(&[coins[3]]));
+}
+
+/// A send in no block yet, fees risen, is sped up at the fee its quote
+/// shows, its payee given the rise less: one line of the history, of the
+/// latest, then of whichever of the two a block holds.
+#[test]
+fn a_phone_speeds_up_a_send_at_the_fee_shown_and_keeps_one_line_whichever_confirms() {
+    for latest_mined in [true, false] {
+        let net = Net::new(false);
+        let light = Light::new(&net);
+        let alice = net.wallet("alice", 0);
+        let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+        let coin = pay_coin(&net, &alice, 50_000, 1);
+        assert_eq!(scan(&alice, &light), (1, 50_000));
+        let quote = alice
+            .coin_send_quote(light.clone(), coin.to_string(), to.clone())
+            .unwrap();
+        let sent = alice
+            .send_coin(light.clone(), coin.to_string(), to.clone(), quote.fee_rate)
+            .unwrap();
+        let sends = |wallet: &Wallet| -> Vec<Activity> {
+            let history = wallet.history().unwrap().into_iter();
+            history.filter(|a| a.kind == Kind::SentOnchain).collect()
+        };
+
+        net.mine_at_rate(20, 10, &to);
+        let faster = alice
+            .speed_up_quote(light.clone(), sent.txid.clone())
+            .unwrap();
+        assert_eq!(faster.paid_fee, quote.fee);
+        assert_eq!(faster.amount + faster.fee, 50_000);
+        assert!((faster.fee_rate - 20.0).abs() < 0.1, "{faster:?}");
+        assert!(faster.fee > quote.fee * 15, "{quote:?} {faster:?}");
+        // Quoting keeps nothing.
+        assert_eq!(spending(&net, coin).len(), 1);
+        assert_eq!(sends(&alice)[0].id, sent.txid);
+
+        let sped = alice
+            .speed_up(light.clone(), sent.txid.clone(), faster.fee_rate)
+            .unwrap();
+        assert!(sped.sent);
+        let both = spending(&net, coin);
+        assert_eq!(both.len(), 2, "{both:?}");
+        let by = |txid: &str| both.iter().find(|t| t.compute_txid().to_string() == txid);
+        let (old, new) = (by(&sent.txid).unwrap(), by(&sped.txid).unwrap());
+        assert_eq!(new.output.len(), 1);
+        assert_eq!(new.output[0].value.to_sat(), faster.amount);
+        assert_eq!(new.output[0].script_pubkey, old.output[0].script_pubkey);
+        // The one it took the place of is sped up no more.
+        let stale = alice.speed_up_quote(light.clone(), sent.txid.clone());
+        assert!(invalid(stale).contains("latest"));
+        // One line, of the latest; the coin sent, not moving to notes.
+        let lines = sends(&alice);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!((lines[0].state, &lines[0].id), (State::Pending, &sped.txid));
+        assert_eq!(
+            (lines[0].amount_msat, lines[0].fee_msat),
+            (faster.amount * 1_000, faster.fee * 1_000)
+        );
+        assert_eq!(alice.balance().unwrap(), Balance::default());
+
+        let mined = if latest_mined { new } else { old };
+        net.mine(1, vec![mined.clone()]);
+        scan(&alice, &light);
+        let lines = sends(&alice);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let txid = mined.compute_txid().to_string();
+        assert_eq!((lines[0].state, &lines[0].id), (State::Done, &txid));
+        assert_eq!(alice.balance().unwrap(), Balance::default());
+        let done = alice.speed_up_quote(light.clone(), txid);
+        assert!(invalid(done).contains("confirmed"));
+    }
 }
 
 /// A coin paid to `alice`, in a block of its own: its outpoint.
