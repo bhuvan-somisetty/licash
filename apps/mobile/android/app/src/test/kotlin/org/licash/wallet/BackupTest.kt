@@ -4,9 +4,11 @@ import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.licash.core.HubBackupStatus
 import org.licash.core.Network
 import org.licash.wallet.ui.autoBackupState
 import org.licash.wallet.ui.autoBackupSummary
+import org.licash.wallet.ui.hubBackupLine
 
 class BackupTest {
     @Test fun aWrittenListOfWordsReadsAsTheWordsAlone() {
@@ -53,5 +55,16 @@ class BackupTest {
         assertEquals("Failing: too large", autoBackupSummary(Ui(systemBackup = true, systemBackupProblem = "too large")))
         // A folder chosen is what is told: its state is the page's own.
         assertEquals("On, none written yet", autoBackupSummary(Ui(systemBackup = true, backup = AutoBackup(at = null))))
+    }
+
+    private fun hubStatus(written: Long? = null, ok: Boolean? = null, why: String? = null, last: String? = null) =
+        HubBackupStatus("https://hub.example", 2uL, 90u, written, null, 0u, null, ok, why, last)
+
+    @Test fun aHubBackupIsToldWhenSavedAndHowTheCheckWent() {
+        assertEquals("Not saved yet", hubBackupLine(hubStatus()))
+        assertEquals("Not saved: too little", hubBackupLine(hubStatus(last = "too little")))
+        assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L)).startsWith("Saved "))
+        assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L, ok = true)).endsWith(", last check ok"))
+        assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L, ok = false, why = "gone")).endsWith(", last check failed: gone"))
     }
 }

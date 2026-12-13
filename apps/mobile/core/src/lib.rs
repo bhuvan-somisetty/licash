@@ -70,8 +70,9 @@ pub use wallet::{
     backup_file_most, find_backup, give_up_notes, state_bundle_most, upgrade_summary,
     wallet_exists, AppTerms, BalancePoint, BalanceSample, Bridge, BridgeAccount, BridgeApp,
     BridgeLine, BridgeTopUp, BudgetPeriod, ConnectedApp, Contact, DisputeTrial, Dust, DustPlace,
-    ExportedNotes, Flow, FoundBridge, FrozenHub, HubAmount, HubExport, ImportSource, ImportedNotes,
-    StatEvent, Stats, TopUpRules, UpgradeCount, UpgradeHub, UpgradeSummary, Wallet, Way,
+    ExportedNotes, Flow, FoundBridge, FrozenHub, HubAmount, HubBackupRound, HubBackupStatus,
+    HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, UpgradeCount, UpgradeHub,
+    UpgradeSummary, Wallet, Way,
 };
 
 pub use bearers::{BearerDropCode, BearerItem, BearerQuote, BearerScan, BearerStatus, ScanRead};

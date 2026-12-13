@@ -1,0 +1,139 @@
+//! Backups at the wallet's hubs ([`licash_wallet::Wallet::backup_round`]):
+//! on unless turned off, written and read back by the app's periodic
+//! rounds. Each hub has a time of day of its own, so a round is cheap
+//! whenever it is called. A hub frozen is passed over by the wallet itself,
+//! as it spends nothing there.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use licash_wallet::{AuditOutcome, BackupOutcome};
+
+use super::Wallet;
+use crate::LicashError;
+
+/// A day, in seconds.
+const DAY: i64 = 86_400;
+
+/// What a round did, hub by hub, counted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct HubBackupRound {
+    /// Hubs a backup was written to.
+    pub written: u32,
+    /// Hubs a write failed or was passed over at: tried again by the next round.
+    pub failed: u32,
+    /// Hubs an object was read back from.
+    pub audited: u32,
+    /// Hubs that lost an object or could not be asked.
+    pub audit_failed: u32,
+    /// The reasons the failures gave, once each.
+    pub reasons: Vec<String>,
+}
+
+/// A hub keeping backups, and where the wallet's stand there.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct HubBackupStatus {
+    pub hub: String,
+    /// What it asks to keep an object, in sats.
+    pub price_sat: u64,
+    pub kept_for_days: u32,
+    /// When the newest write was made, in Unix seconds.
+    pub last_written_at: Option<i64>,
+    /// When the oldest object of that write is forgotten.
+    pub kept_until: Option<i64>,
+    pub parts: u32,
+    pub last_audit_at: Option<i64>,
+    /// Whether the last audit found the object as written.
+    pub audit_ok: Option<bool>,
+    pub audit_reason: Option<String>,
+    /// Why the hub was last passed over or refused a write, until one is kept.
+    pub last_reason: Option<String>,
+}
+
+#[uniffi::export]
+impl Wallet {
+    /// Whether the wallet writes backups to its hubs: on unless turned off.
+    pub fn hub_backups(&self) -> Result<bool, LicashError> {
+        Ok(self.wallet.hub_backups()?)
+    }
+
+    /// Turn the writes of backups to hubs on or off. What was written stays
+    /// at its hubs until they forget it.
+    pub fn set_hub_backups(&self, on: bool) -> Result<(), LicashError> {
+        Ok(self.wallet.set_hub_backups(on)?)
+    }
+
+    /// Write a backup at each hub whose time of day has come and that needs
+    /// one, then read one back at each whose audit is due: what the app's
+    /// periodic rounds call. Nothing is done while the backups are off.
+    pub fn hub_backup_round(&self) -> Result<HubBackupRound, LicashError> {
+        self.hub_backup_round_at(now())
+    }
+
+    /// The backups at each hub that keeps them, by URL.
+    pub fn hub_backup_status(&self) -> Result<Vec<HubBackupStatus>, LicashError> {
+        Ok(self
+            .wallet
+            .backup_status()?
+            .into_iter()
+            .filter_map(|b| {
+                let terms = b.terms?;
+                Some(HubBackupStatus {
+                    hub: b.hub,
+                    price_sat: terms.price.sat_ceil(),
+                    kept_for_days: u32::try_from(terms.kept_for / DAY).unwrap_or(u32::MAX),
+                    last_written_at: b.last_write,
+                    kept_until: b.kept_until,
+                    parts: u32::try_from(b.parts).unwrap_or(u32::MAX),
+                    last_audit_at: b.last_audit.as_ref().map(|a| a.at),
+                    audit_ok: b.last_audit.as_ref().map(|a| a.ok),
+                    audit_reason: b.last_audit.and_then(|a| a.reason),
+                    last_reason: b.reason,
+                })
+            })
+            .collect())
+    }
+}
+
+impl Wallet {
+    /// [`Wallet::hub_backup_round`] at `now`, in Unix seconds: for tests,
+    /// which cannot wait for a hub's time of day.
+    #[doc(hidden)]
+    pub fn hub_backup_round_at(&self, now: u64) -> Result<HubBackupRound, LicashError> {
+        let mut done = HubBackupRound::default();
+        let round = self.runtime.block_on(self.wallet.backup_round(now))?;
+        for (_, outcome) in round.hubs {
+            match outcome {
+                BackupOutcome::NotDue => {}
+                BackupOutcome::Wrote { .. } => done.written += 1,
+                BackupOutcome::Skipped(why) | BackupOutcome::Failed(why) => {
+                    done.failed += 1;
+                    done.reasons.push(why);
+                }
+            }
+        }
+        let audits = self.runtime.block_on(self.wallet.backup_audit(now))?;
+        for (_, outcome) in audits {
+            match outcome {
+                AuditOutcome::NotDue | AuditOutcome::Nothing => {}
+                AuditOutcome::Passed => done.audited += 1,
+                AuditOutcome::Failed(why) | AuditOutcome::Unreachable(why) => {
+                    done.audited += 1;
+                    done.audit_failed += 1;
+                    done.reasons.push(why);
+                }
+            }
+        }
+        done.reasons.sort();
+        done.reasons.dedup();
+        for why in &done.reasons {
+            tracing::warn!(%why, "a hub backup did not go through");
+        }
+        Ok(done)
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}

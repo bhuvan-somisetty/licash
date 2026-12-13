@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 import org.licash.core.BackupFound
+import org.licash.core.HubBackupStatus
 import org.licash.wallet.AppLog
 import org.licash.wallet.AutoBackup
 import org.licash.wallet.Engine
@@ -92,6 +93,21 @@ internal fun autoBackupState(backup: AutoBackup?): String = when {
 internal const val SYSTEM_BACKUP_SAYS = "Also saves the sealed backup to your phone's system backup (Google's or your " +
     "phone maker's). It can be read only with your 24 words. The phone backs up about once a day."
 
+/** What the hub backups switch says it does. */
+internal const val HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. " +
+    "It can be read only with your 24 words."
+
+/** Where the backups at one hub stand, in a line: when last saved and how the last check went. */
+internal fun hubBackupLine(status: HubBackupStatus): String {
+    val saved = status.lastWrittenAt?.let { "Saved ${at(it)}" } ?: status.lastReason?.let { "Not saved: $it" } ?: "Not saved yet"
+    val check = when {
+        status.auditOk == true -> ", last check ok"
+        status.auditOk == false -> ", last check failed${status.auditReason?.let { ": $it" } ?: ""}"
+        else -> ""
+    }
+    return saved + check
+}
+
 /**
  * Automatic backups: a folder chosen, written to whenever the wallet changes.
  * `first`, from the page a new wallet is backed up on (which says what a
@@ -122,6 +138,12 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dis
             run { engine.setSystemBackup(it) }
         }
         if (ui.systemBackup) ui.systemBackupProblem?.let { Problem(it) }
+        Toggle("Hub backups", ui.hubBackups, sub = HUB_BACKUPS_SAYS, enabled = !busy) {
+            run { engine.setHubBackups(it) }
+        }
+        if (ui.hubBackups) {
+            ui.hubBackupStatus.forEach { Line(it.hub.substringAfter("://"), hubBackupLine(it), tag = "hub-backup") }
+        }
         if (backup != null) {
             Line("Last backup", backup.at?.let { at(it / 1000) } ?: "None yet", tag = "backup-at")
             backup.problem?.let { Problem(it) }

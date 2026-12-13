@@ -80,6 +80,7 @@ import org.licash.core.FolderFile
 import org.licash.core.FrozenHub
 import org.licash.core.Holding
 import org.licash.core.Hub
+import org.licash.core.HubBackupStatus
 import org.licash.core.HubExport
 import org.licash.core.HubWays
 import org.licash.core.HubsFound
@@ -224,6 +225,10 @@ data class Ui(
     val systemBackup: Boolean = false,
     /** Why the last system backup was not written, until one is: too large, or failing. In memory only. */
     val systemBackupProblem: String? = null,
+    /** Whether the wallet writes sealed backups to its hubs, as the core says: on unless turned off. */
+    val hubBackups: Boolean = true,
+    /** Where the backups at each hub that keeps them stand, as the core says. */
+    val hubBackupStatus: List<HubBackupStatus> = emptyList(),
     /**
      * Since when the wallet is set up, step by step, to a first vault
      * (seconds since 1970): from its making, or asked for again in
@@ -773,6 +778,38 @@ class Engine(context: Context) {
         }
     }
 
+    /** When the hubs were last asked for a backup round ([SystemClock.elapsedRealtime]), none yet if 0. */
+    private var hubBackupLooked = 0L
+
+    /**
+     * A round of backups at the wallet's hubs, at most every [HUB_BACKUP_EVERY_MS]: the core writes
+     * to each hub at its own time of day, reads one back to check it, and does nothing while the
+     * backups are off. Off the main thread; a failure is logged and tried again next time.
+     */
+    private suspend fun hubBackupRound() {
+        val w = wallet ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (hubBackupLooked != 0L && now - hubBackupLooked < HUB_BACKUP_EVERY_MS) return
+        hubBackupLooked = now
+        withContext(Dispatchers.IO) {
+            runCatching { w.hubBackupRound() }
+                .onSuccess { AppLog.info("hub backups: ${it.written} written, ${it.failed} failed, ${it.auditFailed} of ${it.audited} checks failed") }
+                .onFailure { AppLog.warn("hub backups", it) }
+        }
+        refresh()
+    }
+
+    /** The backups at the hubs on or off, and a round at once if on. */
+    suspend fun setHubBackups(on: Boolean): Result<Unit> = io {
+        val w = wallet ?: throw LicashException.Invalid("there is no wallet yet")
+        w.setHubBackups(on)
+        AppLog.info("hub backups ${if (on) "on" else "off"}")
+    }.onSuccess {
+        hubBackupLooked = 0L
+        state.update { it.copy(hubBackups = on) }
+        poke()
+    }
+
     /** [backupLocked] under [backupLock], off the main thread. */
     private suspend fun backupNow(tree: String?, force: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         backupLock.withLock {
@@ -984,6 +1021,7 @@ class Engine(context: Context) {
                 prefetchQuotes()
                 if (state.value.chain.synced) rounds.update { it + 1 }
                 autoBackup()
+                if (state.value.chain.synced) hubBackupRound()
             }
             // Out of sight, what is watched waits for blocks: no hurry,
             // unless catching up.
@@ -1428,9 +1466,15 @@ class Engine(context: Context) {
                     .map { names -> named.zip(names).mapNotNull { (a, name) -> name?.let { a.key to it } }.toMap() }
                     .onFailure { e -> AppLog.warn("reading the contacts", e) }
                     .getOrDefault(state.value.contacts)
+                val hubBackups = runCatching { it.hubBackups() }
+                    .onFailure { e -> AppLog.warn("reading the hub backups setting", e) }
+                    .getOrDefault(state.value.hubBackups)
+                val hubBackupStatus = runCatching { it.hubBackupStatus() }
+                    .onFailure { e -> AppLog.warn("reading the hub backups", e) }
+                    .getOrDefault(state.value.hubBackupStatus)
                 Shown(
                     it.network(), it.balance(), history, it.hubs(), raised, it.tor(), contracts, paid, recoveries,
-                    under, onTheirWay, cold, contacts,
+                    under, onTheirWay, cold, contacts, hubBackups, hubBackupStatus,
                 )
             }
         }.onFailure { AppLog.warn("reading the wallet", it) }.getOrNull()
@@ -1462,6 +1506,8 @@ class Engine(context: Context) {
                     contacts = shown.contacts,
                     backup = prefs.backupFolder?.let { _ -> it.backup ?: AutoBackup(prefs.backupAt) },
                     systemBackup = prefs.systemBackup,
+                    hubBackups = shown.hubBackups,
+                    hubBackupStatus = shown.hubBackupStatus,
                 )
             }
         }
@@ -1537,6 +1583,8 @@ class Engine(context: Context) {
         val onTheirWay: UInt,
         val cold: ColdStorage?,
         val contacts: Map<String, String>,
+        val hubBackups: Boolean,
+        val hubBackupStatus: List<HubBackupStatus>,
     )
 
     /**
@@ -2938,6 +2986,9 @@ class Engine(context: Context) {
         private const val BACKUP_MOST_MS = 5 * 60_000L
         private const val BACKUP_LOOK_MS = 3600_000L
         private const val BACKUP_RETRY_MS = 5 * 60_000L
+
+        /** How often the wallet's hubs are asked for a backup round: each hub keeps a time of day of its own. */
+        private const val HUB_BACKUP_EVERY_MS = 30 * 60_000L
 
         /** Other phones' backups copied in one run at most, to read what they name. */
         private const val BACKUP_OTHERS_MOST = 16

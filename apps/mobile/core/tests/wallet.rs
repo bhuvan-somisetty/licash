@@ -77,16 +77,21 @@ impl Net {
 
     /// The hub serving tweaks only if `tweaks`.
     fn with(relays: bool, tweaks: bool) -> Self {
-        Self::built(relays, tweaks, false)
+        Self::built(relays, tweaks, false, false)
     }
 
     /// [`Net::new`], with relays, the hub keeping the payments its wallets
     /// ask it to for their payees, as hubs do.
     fn keeping() -> Self {
-        Self::built(true, true, true)
+        Self::built(true, true, true, false)
     }
 
-    fn built(relays: bool, tweaks: bool, keeps: bool) -> Self {
+    /// [`Net::new`], the hub keeping the backups its wallets pay it for.
+    fn backing() -> Self {
+        Self::built(true, true, false, true)
+    }
+
+    fn built(relays: bool, tweaks: bool, keeps: bool, backs: bool) -> Self {
         let serves_tweaks = tweaks;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -135,7 +140,17 @@ impl Net {
                 let path = net.dir.path().join("hub.sqlite");
                 Arc::new(licash_hub_service::inbox::Inbox::open(&path, Default::default()).unwrap())
             }),
-            backups: None,
+            backups: backs.then(|| {
+                let path = net.dir.path().join("backups.sqlite");
+                Arc::new(
+                    licash_hub_service::backups::Backups::open(
+                        &path,
+                        licash_api::backups::Terms::default(),
+                        1_000,
+                    )
+                    .unwrap(),
+                )
+            }),
             relays,
             contracts: None,
             urls: Default::default(),
@@ -1260,6 +1275,72 @@ fn a_phone_exports_its_notes_at_a_hub_to_a_laptop_and_spends_none_there_until_un
     assert!(phone.exported_hubs().unwrap().is_empty());
     phone.pay(asked.qr, None, None, None).unwrap();
     assert!(notes(&phone) < held);
+}
+
+/// The last second of the day `days` after today.
+fn late(days: u64) -> u64 {
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86_400;
+    (today + days) * 86_400 + 86_399
+}
+
+#[test]
+fn a_phone_writes_its_backup_to_a_hub_keeping_them_reads_it_back_and_stops_when_told() {
+    let net = Net::backing();
+    let light = Light::new(&net);
+    let phone = funded(&net, &light, "phone");
+    assert!(phone.hub_backups().unwrap());
+    let status = phone.hub_backup_status().unwrap();
+    assert_eq!(status.len(), 1);
+    assert_eq!(status[0].hub, net.url);
+    assert_eq!((status[0].price_sat, status[0].kept_for_days), (2, 90));
+    assert_eq!((status[0].last_written_at, status[0].parts), (None, 0));
+
+    let before = notes(&phone);
+    let round = phone.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!((round.written, round.failed), (1, 0), "{round:?}");
+    assert!(notes(&phone) < before, "the write was paid for");
+    let status = phone.hub_backup_status().unwrap();
+    assert_eq!(status[0].parts, 1);
+    assert!(status[0].last_written_at.is_some() && status[0].kept_until.is_some());
+    assert_eq!(status[0].last_reason, None);
+    let again = phone.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!(
+        (again.written, again.failed),
+        (0, 0),
+        "nothing is due twice"
+    );
+
+    let next = phone.hub_backup_round_at(late(1)).unwrap();
+    assert_eq!((next.audited, next.audit_failed), (1, 0), "{next:?}");
+    let status = phone.hub_backup_status().unwrap();
+    assert_eq!(status[0].audit_ok, Some(true));
+    assert!(status[0].last_audit_at.is_some());
+
+    phone.set_hub_backups(false).unwrap();
+    assert!(!phone.hub_backups().unwrap());
+    let held = notes(&phone);
+    let off = phone.hub_backup_round_at(late(2)).unwrap();
+    assert_eq!(off, Default::default());
+    assert_eq!(notes(&phone), held, "nothing paid while off");
+    phone.set_hub_backups(true).unwrap();
+    assert!(phone.hub_backups().unwrap());
+}
+
+#[test]
+fn a_phone_at_a_hub_keeping_no_backups_has_none_to_show_or_write() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let phone = funded(&net, &light, "phone");
+    assert!(phone.hub_backups().unwrap());
+    assert!(phone.hub_backup_status().unwrap().is_empty());
+    assert_eq!(
+        phone.hub_backup_round_at(late(0)).unwrap(),
+        Default::default()
+    );
 }
 
 #[test]
