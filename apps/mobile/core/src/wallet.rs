@@ -753,9 +753,13 @@ impl Wallet {
             Target::Code { code, notes } => Scanned::Code {
                 amount_msat: code.amount.map(Msat::msat),
                 notes,
+                reference: code.reference,
+                memo: code.memo,
             },
             Target::Visit { code } => Scanned::Visit {
                 amount_msat: code.amount.map(Msat::msat),
+                reference: code.reference,
+                memo: code.memo,
             },
             Target::Bitcoin { address, amount } => Scanned::Bitcoin { address, amount },
             Target::Payment => Scanned::Payment,
@@ -929,9 +933,9 @@ impl Wallet {
         amount_msat: Option<u64>,
     ) -> Result<PayQuote, LicashError> {
         let _timed = crate::log::timed("pay_quote");
-        let (text, mut plans) = self.plans(&code, amount_msat.map(msat))?;
+        let (text, code, mut plans) = self.plans(&code, amount_msat.map(msat))?;
         let plan = plans.remove(0);
-        let quote = quoted(&plan);
+        let quote = quoted(&plan, &code);
         *self.planned.lock().unwrap_or_else(PoisonError::into_inner) = Some((text, plan));
         Ok(quote)
     }
@@ -956,7 +960,7 @@ impl Wallet {
             swap: None,
             trusted: true,
         };
-        let quote = quoted(&plan);
+        let quote = quoted(&plan, &parsed);
         *self.planned.lock().unwrap_or_else(PoisonError::into_inner) = Some((text, plan));
         Ok(quote)
     }
@@ -971,7 +975,7 @@ impl Wallet {
         amount_msat: Option<u64>,
     ) -> Result<Vec<PayOffer>, LicashError> {
         let _timed = crate::log::timed("pay_offers");
-        let (_, plans) = self.plans(&code, amount_msat.map(msat))?;
+        let (_, code, plans) = self.plans(&code, amount_msat.map(msat))?;
         Ok(plans
             .iter()
             .map(|plan| {
@@ -979,7 +983,7 @@ impl Wallet {
                 PayOffer {
                     provider: swap.map(|s| s.provider.url.clone()),
                     provider_name: swap.and_then(|s| s.provider.name.clone()),
-                    quote: quoted(plan),
+                    quote: quoted(plan, &code),
                 }
             })
             .collect())
@@ -993,7 +997,7 @@ impl Wallet {
         amount_msat: Option<u64>,
         provider: String,
     ) -> Result<PayQuote, LicashError> {
-        let (text, plans) = self.plans(&code, amount_msat.map(msat))?;
+        let (text, code, plans) = self.plans(&code, amount_msat.map(msat))?;
         let through = |plan: &licash_nostr::wallet::Plan| {
             let swap = plan.swap.as_ref();
             swap.is_some_and(|s| s.provider.url == provider)
@@ -1003,7 +1007,7 @@ impl Wallet {
                 "{provider} offers no swap for this payment now"
             )));
         };
-        let quote = quoted(&plan);
+        let quote = quoted(&plan, &code);
         *self.planned.lock().unwrap_or_else(PoisonError::into_inner) = Some((text, plan));
         Ok(quote)
     }
@@ -1878,7 +1882,7 @@ impl Wallet {
         &self,
         code: &str,
         amount: Option<Msat>,
-    ) -> Result<(String, Vec<licash_nostr::wallet::Plan>), LicashError> {
+    ) -> Result<(String, PaymentCode, Vec<licash_nostr::wallet::Plan>), LicashError> {
         let text = code.trim().to_owned();
         let code: PaymentCode = text.parse().map_err(LicashError::invalid)?;
         code.check(self.wallet.network())?;
@@ -1891,7 +1895,7 @@ impl Wallet {
         let (route, announced) = (&self.route, &self.announced);
         let plans = plans_with(&self.wallet, &code, amount, route, announced, agreed);
         match self.operation(plans) {
-            Ok(plans) => Ok((text, plans)),
+            Ok(plans) => Ok((text, code, plans)),
             Err(e) => {
                 // Lacking notes says the most: what is needed.
                 self.enough(&code, amount)?;
@@ -2321,8 +2325,8 @@ fn seen_paid(deposit: &licash_wallet::Deposit, reserved: &[(bitcoin::Txid, u64)]
     deposit.funding.is_some_and(|(paid, _)| !shown(&paid))
 }
 
-/// What paying as `plan` says costs, as quoted.
-fn quoted(plan: &licash_nostr::wallet::Plan) -> PayQuote {
+/// What paying `code` as `plan` says costs, as quoted.
+fn quoted(plan: &licash_nostr::wallet::Plan, code: &PaymentCode) -> PayQuote {
     PayQuote {
         hub: plan.hub.clone(),
         amount_msat: plan.amount.msat(),
@@ -2331,6 +2335,8 @@ fn quoted(plan: &licash_nostr::wallet::Plan) -> PayQuote {
         swapped_msat: (plan.swap.as_ref()).map_or(0, |s| s.provider.quote.amount.msat()),
         swap_fee_msat: (plan.swap.as_ref()).map_or(0, |s| s.provider.quote.fee.msat()),
         trusted: plan.trusted,
+        reference: code.reference.clone(),
+        memo: code.memo.clone(),
     }
 }
 

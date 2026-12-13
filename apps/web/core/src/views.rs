@@ -353,9 +353,13 @@ pub fn scanned<T: licash_wallet::Transport>(
         Target::Code { code, notes } => Scanned::Code {
             amount_msat: code.amount.map(Msat::msat),
             notes,
+            reference: code.reference,
+            memo: code.memo,
         },
         Target::Visit { code } => Scanned::Visit {
             amount_msat: code.amount.map(Msat::msat),
+            reference: code.reference,
+            memo: code.memo,
         },
         Target::Bitcoin { address, amount } => Scanned::Bitcoin { address, amount },
         Target::Payment => Scanned::Payment,
@@ -378,6 +382,10 @@ pub struct PayQuote {
     pub swapped_msat: u64,
     pub swap_fee_msat: u64,
     pub trusted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memo: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -665,6 +673,24 @@ mod tests {
             ],
         );
         keys(
+            PayQuote {
+                reference: Some("order-7".into()),
+                memo: Some("Two coffees".into()),
+                ..PayQuote::default()
+            },
+            &[
+                "hub",
+                "amount_msat",
+                "fee_msat",
+                "swap_from",
+                "swapped_msat",
+                "swap_fee_msat",
+                "trusted",
+                "reference",
+                "memo",
+            ],
+        );
+        keys(
             Paid::default(),
             &[
                 "id",
@@ -699,19 +725,44 @@ mod tests {
 
     #[test]
     fn scanned_variants_match_the_ui() {
-        let variants: [(Scanned, &str, &[&str]); 7] = [
+        let variants: [(Scanned, &str, &[&str]); 9] = [
             (
                 Scanned::Code {
                     amount_msat: None,
                     notes: true,
+                    reference: None,
+                    memo: None,
                 },
                 "code",
                 &["type", "amount_msat", "notes"],
             ),
             (
-                Scanned::Visit { amount_msat: None },
+                Scanned::Code {
+                    amount_msat: None,
+                    notes: true,
+                    reference: Some("order-7".into()),
+                    memo: Some("Two coffees".into()),
+                },
+                "code",
+                &["type", "amount_msat", "notes", "reference", "memo"],
+            ),
+            (
+                Scanned::Visit {
+                    amount_msat: None,
+                    reference: None,
+                    memo: None,
+                },
                 "visit",
                 &["type", "amount_msat"],
+            ),
+            (
+                Scanned::Visit {
+                    amount_msat: None,
+                    reference: Some("order-7".into()),
+                    memo: None,
+                },
+                "visit",
+                &["type", "amount_msat", "reference"],
             ),
             (
                 Scanned::Bitcoin {

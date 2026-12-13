@@ -23,6 +23,10 @@ required-features = ["native"]
 name = "moves"
 required-features = ["native"]
 
+[[test]]
+name = "references"
+required-features = ["native"]
+
 [dependencies]
 licash.workspace = true
 licash-api.workspace = true

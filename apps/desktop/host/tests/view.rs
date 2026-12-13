@@ -141,8 +141,14 @@ fn the_view_reads_what_the_host_answers() {
         Scanned::Code {
             amount_msat: Some(1_000),
             notes: true,
+            reference: None,
+            memo: None,
         },
-        Scanned::Visit { amount_msat: None },
+        Scanned::Visit {
+            amount_msat: None,
+            reference: None,
+            memo: None,
+        },
         Scanned::Bitcoin {
             address: "bcrt1q...".into(),
             amount: Some(1_000),
@@ -303,6 +309,8 @@ fn the_view_reads_what_the_host_answers() {
             swapped_msat: 0,
             swap_fee_msat: 0,
             trusted: true,
+            reference: None,
+            memo: None,
         },
     );
     fixtures += &constant(

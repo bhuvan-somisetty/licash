@@ -1070,7 +1070,11 @@ fn a_phone_pays_out_to_bitcoin_addresses_and_codes_of_hubs_it_does_not_trust() {
     let code = bob.payment_code(None).unwrap();
     assert_eq!(
         alice.scanned(code.qr.clone()).unwrap(),
-        Scanned::Visit { amount_msat: None }
+        Scanned::Visit {
+            amount_msat: None,
+            reference: None,
+            memo: None,
+        }
     );
     let onchain = bob.bitcoin_code(None).unwrap();
     let silent = onchain.silent.clone().unwrap();
@@ -1272,6 +1276,8 @@ fn a_phone_pays_a_code_as_quoted() {
         swapped_msat: 0,
         swap_fee_msat: 0,
         trusted: true,
+        reference: None,
+        memo: None,
     };
     assert_eq!(quote, wanted);
     let paid = alice.pay(asked.qr.clone(), None, None, None).unwrap();
@@ -1554,7 +1560,8 @@ fn a_phone_keeps_contacts_by_name_one_to_each_wallet() {
         alice.scanned(kept.code.clone()).unwrap(),
         Scanned::Code {
             amount_msat: None,
-            notes: true
+            notes: true,
+            ..
         }
     ));
     // Whom another of his codes pays: Bob.
@@ -1669,6 +1676,8 @@ fn a_phone_offers_the_ways_it_could_pay_to_choose_from() {
         swapped_msat: 0,
         swap_fee_msat: 0,
         trusted: true,
+        reference: None,
+        memo: None,
     };
     let direct = PayOffer {
         provider: None,
@@ -3542,6 +3551,8 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     let wanted = Scanned::Code {
         amount_msat: Some(500_000),
         notes: true,
+        reference: None,
+        memo: None,
     };
     assert_eq!(scanned, wanted);
     let paid = alice.pay(asked.qr, None, None, None).unwrap();

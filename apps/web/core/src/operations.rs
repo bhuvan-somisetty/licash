@@ -197,13 +197,15 @@ pub fn pay_quote(
     code: &str,
     amount_msat: Option<u64>,
 ) -> Result<PayQuote, Failure> {
-    let (_, hub, amount) = pay_at(wallet, code, amount_msat)?;
+    let (code, hub, amount) = pay_at(wallet, code, amount_msat)?;
     let fee = wallet.send_fee(&hub, amount)?;
     Ok(PayQuote {
         hub,
         amount_msat: amount.msat(),
         fee_msat: fee.msat(),
         trusted: true,
+        reference: code.reference,
+        memo: code.memo,
         ..PayQuote::default()
     })
 }
@@ -219,8 +221,21 @@ pub fn pay_all_quote(wallet: &WebWallet, code: &str) -> Result<PayQuote, Failure
         amount_msat: all.amount.msat(),
         fee_msat: all.fee.msat(),
         trusted: true,
+        reference: code.reference,
+        memo: code.memo,
         ..PayQuote::default()
     })
+}
+
+/// The note paying `code` sends: `typed`, if it says anything, else the
+/// code's reference ([`PaymentCode::note`]).
+fn payment_note(code: &PaymentCode, typed: Option<String>) -> Result<PaymentNote, Failure> {
+    let text = typed
+        .filter(|n| !n.trim().is_empty())
+        .as_deref()
+        .map(licash_wallet::note_text)
+        .transpose()?;
+    Ok(code.note(&PaymentNote { text, from: None })?)
 }
 
 pub async fn pay(
@@ -236,17 +251,11 @@ pub async fn pay(
         ));
     }
     let (code, hub, amount) = pay_at(wallet, text, amount_msat)?;
+    let note = payment_note(&code, note)?;
     let code = code
         .licash
         .ok_or_else(|| Failure::invalid("not a Licash code"))?;
-    let text = note
-        .filter(|n| !n.trim().is_empty())
-        .as_deref()
-        .map(licash_wallet::note_text)
-        .transpose()?;
-    let paid = wallet
-        .pay_code_saying(&hub, &code, amount, &PaymentNote { text, from: None })
-        .await?;
+    let paid = wallet.pay_code_saying(&hub, &code, amount, &note).await?;
     // A payment its hub does not keep is mailed to its payee's mailbox at
     // once, if the code names one; else, or if no relay takes it, mailed
     // again by the rounds, and handed over meanwhile.
@@ -664,5 +673,54 @@ pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> Round {
         changed,
         problem: (!errors.is_empty()).then(|| errors.join("\n")),
         looked,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(reference: Option<&str>) -> PaymentCode {
+        PaymentCode {
+            address: None,
+            amount: None,
+            silent: None,
+            licash: Some(licash_wallet::LicashCode {
+                network: licash::spend::ChainProfile::Core30DefaultRegtest,
+                address: licash::address::OwnerKeys::from_seed(&[1; 32])
+                    .unwrap()
+                    .address(),
+                mailbox: None,
+                hubs: vec![licash_wallet::HubId([1; 16])],
+                locations: vec![],
+            }),
+            reference: reference.map(Into::into),
+            memo: None,
+        }
+    }
+
+    #[test]
+    fn a_codes_reference_is_the_note_and_a_note_saying_otherwise_is_refused() {
+        let plain = payment_note(&code(None), Some("  rent ".into())).unwrap();
+        assert_eq!(plain.text.as_deref(), Some("rent"));
+        assert_eq!(
+            payment_note(&code(None), Some("  ".into())).unwrap().text,
+            None
+        );
+
+        let with = code(Some("order-7"));
+        assert_eq!(
+            payment_note(&with, None).unwrap().text.as_deref(),
+            Some("order-7")
+        );
+        let blank = payment_note(&with, Some(" ".into())).unwrap();
+        assert_eq!(blank.text.as_deref(), Some("order-7"));
+        let same = payment_note(&with, Some("order-7".into())).unwrap();
+        assert_eq!(same.text.as_deref(), Some("order-7"));
+        let refused = payment_note(&with, Some("another".into()))
+            .unwrap_err()
+            .json();
+        assert_eq!(refused["kind"], "invalid");
+        assert!(refused["message"].as_str().unwrap().contains("reference"));
     }
 }

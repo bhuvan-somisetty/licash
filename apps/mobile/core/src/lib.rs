@@ -1245,6 +1245,15 @@ pub struct PayQuote {
     /// hub proving it is the one their code names: what the swap brings
     /// past the payment stays there, apart ([`Wallet::visited`]).
     pub trusted: bool,
+    /// The code's reference, sent as the payment's note: a note of the
+    /// payer's saying otherwise is refused.
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// The code's memo, what the payment is for: shown, never sent.
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memo: Option<String>,
 }
 
 /// A way of paying a payment code ([`Wallet::pay_offers`]): through the
@@ -1277,17 +1286,28 @@ pub struct Code {
 #[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Scanned {
-    /// A payment code: to pay, `amount` if it says.
+    /// A payment code: to pay, `amount` if it says, and its `reference`
+    /// and `memo` if it has them ([`PayQuote`]).
     Code {
         amount_msat: Option<u64>,
         /// Whether it names a hub the wallet trusts, to pay in notes.
         notes: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memo: Option<String>,
     },
     /// A payment code naming no hub the wallet trusts that says where to
     /// reach its hubs: to pay in notes at one, visited, proving it is the
-    /// one named, if the owner agrees ([`Wallet::pay_quote`]); `amount` if
-    /// it says.
-    Visit { amount_msat: Option<u64> },
+    /// one named, if the owner agrees ([`Wallet::pay_quote`]); `amount`,
+    /// `reference` and `memo` if it says.
+    Visit {
+        amount_msat: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memo: Option<String>,
+    },
     /// An address on Bitcoin, a silent payment address, or a `bitcoin:`
     /// code naming either (the silent payment address first, as
     /// `address`): to pay out to from notes, through a swap provider
