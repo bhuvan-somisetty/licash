@@ -975,7 +975,13 @@ async fn a_spend_bumped_pays_the_same_its_change_paying_the_fee() {
         .unwrap();
     let txid = spend.compute_txid();
     let old_fee = s.wallet.silent_spend(&txid).unwrap().unwrap().fee.unwrap();
+    let (quoted, will) = s.wallet.bump_silent_fee(&txid, at(10)).unwrap();
+    assert_eq!(
+        s.wallet.silent_spends().unwrap(),
+        std::slice::from_ref(&spend)
+    );
     let bumped = s.wallet.bump_silent(&txid, at(10)).unwrap();
+    assert_eq!(bumped.compute_txid(), will);
     assert_signed(&s.chain.lock().unwrap(), &bumped);
     let spent = |tx: &Transaction| {
         tx.input
@@ -995,6 +1001,7 @@ async fn a_spend_bumped_pays_the_same_its_change_paying_the_fee() {
     assert_eq!(change(&bumped).script_pubkey, change(&spend).script_pubkey);
     let fee = change(&spend).value.to_sat() - change(&bumped).value.to_sat() + old_fee;
     assert_eq!(fee, at(10).fee_wu(bumped.weight()).unwrap().to_sat());
+    assert_eq!(fee, quoted);
     let bumped_txid = bumped.compute_txid();
     assert_eq!(
         s.wallet.silent_spends().unwrap(),

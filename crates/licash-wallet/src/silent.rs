@@ -1684,7 +1684,20 @@ impl<T: Transport> Wallet<T> {
     /// part of: what a user is asked before it, and a record of it to write
     /// first. Nothing recorded.
     pub fn bump_silent_send_fee(&self, txid: &Txid, rate: FeeRate) -> Result<(u64, Txid), Error> {
-        let tx = self.replace(txid, rate, Replace::Whole, false)?;
+        self.replace_fee(txid, rate, Replace::Whole)
+    }
+
+    /// The fee [`Wallet::bump_silent`] of the same arguments pays, in sat,
+    /// and the txid of the spend it makes: as
+    /// [`Wallet::bump_silent_send_fee`].
+    pub fn bump_silent_fee(&self, txid: &Txid, rate: FeeRate) -> Result<(u64, Txid), Error> {
+        self.replace_fee(txid, rate, Replace::Bump)
+    }
+
+    /// The fee, in sat, and the txid of [`Wallet::replace`] of the same
+    /// arguments, nothing recorded.
+    fn replace_fee(&self, txid: &Txid, rate: FeeRate, how: Replace) -> Result<(u64, Txid), Error> {
+        let tx = self.replace(txid, rate, how, false)?;
         let old = self.silent_spend(txid)?;
         let old = old.ok_or_else(|| Error::UnknownPayment(txid.to_string()))?;
         let old_fee = (old.fee).ok_or_else(|| invalid(format!("spend {txid}: its fee unknown")))?;
