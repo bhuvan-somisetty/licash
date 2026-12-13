@@ -15,7 +15,7 @@
 use bitcoin::{
     hashes::Hash,
     secp256k1::{Secp256k1, SecretKey, XOnlyPublicKey},
-    Amount, FeeRate, OutPoint, ScriptBuf, Transaction, Txid,
+    Amount, FeeRate, OutPoint, ScriptBuf, Transaction, Txid, Weight,
 };
 use licash_api::{Depositing, Hex};
 use licash_onchain::{cosign, deposit::Htlc};
@@ -23,6 +23,22 @@ use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{invalid, now, unavailable, Error, Transport, Wallet};
+
+/// The share of a deposit's coin its refund made unattended pays its
+/// miners at most: a twentieth, 5% ([`Wallet::refund_deposit_unattended`]).
+pub const REFUND_SHARE: u64 = 20;
+
+/// The rate of a refund weighing `weight` of a coin worth `value`, made
+/// unattended: `estimate`, no more than pays a [`REFUND_SHARE`]th of
+/// `value`, the least relayed at least.
+fn unattended_rate(estimate: Option<FeeRate>, value: Amount, weight: Weight) -> FeeRate {
+    let most = value.to_sat() / REFUND_SHARE;
+    let cap = FeeRate::from_sat_per_kwu(most.saturating_mul(1_000) / weight.to_wu().max(1));
+    estimate
+        .unwrap_or(FeeRate::BROADCAST_MIN)
+        .min(cap)
+        .max(FeeRate::BROADCAST_MIN)
+}
 
 /// Blocks a hub's tip may move between its info and its answer: the
 /// timeout it answers may be that much later than its info promises.
@@ -404,6 +420,36 @@ impl<T: Transport> Wallet<T> {
         to: ScriptBuf,
         rate: FeeRate,
     ) -> Result<Transaction, Error> {
+        self.make_refund(hash, funding, value, to, |_| rate)
+    }
+
+    /// [`Wallet::refund_deposit`] made with no one asked, at the chain's
+    /// `estimate` (the least relayed without one), its fee a
+    /// [`REFUND_SHARE`]th of `value` at most: a spike, or an estimate gone
+    /// wrong, takes no more of the coin, whose refund then waits for fees
+    /// to fall, or for its owner to pay more. At the least relayed even
+    /// should that pay more, or no refund would ever be taken.
+    pub fn refund_deposit_unattended(
+        &self,
+        hash: &str,
+        funding: OutPoint,
+        value: Amount,
+        to: ScriptBuf,
+        estimate: Option<FeeRate>,
+    ) -> Result<Transaction, Error> {
+        self.make_refund(hash, funding, value, to, |weight| {
+            unattended_rate(estimate, value, weight)
+        })
+    }
+
+    fn make_refund(
+        &self,
+        hash: &str,
+        funding: OutPoint,
+        value: Amount,
+        to: ScriptBuf,
+        rate: impl Fn(Weight) -> FeeRate,
+    ) -> Result<Transaction, Error> {
         let hash = hash_id(hash)?;
         type Row = ([u8; 32], Option<[u8; 32]>, Option<u32>, bool);
         let row: Option<Row> = self.store.read(|c| {
@@ -430,8 +476,11 @@ impl<T: Transport> Wallet<T> {
         };
         let secret = SecretKey::from_slice(&refund_key).map_err(invalid)?;
         let htlc = kept_htlc(&hash, &secret, &claim, timeout)?;
+        let sized = htlc
+            .refund_tx(funding, value, to.clone(), FeeRate::BROADCAST_MIN, &secret)
+            .map_err(invalid)?;
         let tx = htlc
-            .refund_tx(funding, value, to, rate, &secret)
+            .refund_tx(funding, value, to, rate(sized.weight()), &secret)
             .map_err(invalid)?;
         self.store.write(|t| {
             t.execute(
@@ -591,4 +640,30 @@ fn deposit_of(r: &Row<'_>) -> rusqlite::Result<Deposit> {
         created_at: r.get(13)?,
         provider: r.get(15)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refund_made_unattended_pays_the_estimate_up_to_a_twentieth_of_its_coin() {
+        let (weight, value) = (Weight::from_wu(600), Amount::from_sat(100_000));
+        let per_vb = |sat: u64| FeeRate::from_sat_per_vb(sat).unwrap();
+        let fee = |rate: FeeRate| rate.fee_wu(weight).unwrap().to_sat();
+        assert_eq!(unattended_rate(Some(per_vb(3)), value, weight), per_vb(3));
+        assert_eq!(unattended_rate(None, value, weight), FeeRate::BROADCAST_MIN);
+        // A spike, or an estimate gone wrong: a twentieth of the coin.
+        let capped = unattended_rate(Some(per_vb(500)), value, weight);
+        assert!(capped < per_vb(500));
+        assert!(
+            fee(capped) <= 5_000 && fee(capped) > 4_990,
+            "{}",
+            fee(capped)
+        );
+        // A coin too small for that: the least relayed all the same.
+        let small = Amount::from_sat(1_000);
+        let least = unattended_rate(Some(per_vb(10)), small, weight);
+        assert_eq!(least, FeeRate::BROADCAST_MIN);
+    }
 }

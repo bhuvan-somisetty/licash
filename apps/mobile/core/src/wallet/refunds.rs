@@ -5,13 +5,11 @@
 //! itself: the refund key is the wallet's alone.
 
 use bitcoin::{Amount, FeeRate, OutPoint, Txid};
+use licash_contracts::holder;
 use licash_wallet::{Deposit, DepositState};
 
 use super::Wallet;
 use crate::ChainSource;
-
-/// The fee rate of a refund, in sat/vB: no estimates known.
-const REFUND_RATE: u64 = 2;
 
 /// Blocks past a deposit's timeout within which its payment is looked
 /// for, and its refund handed the network again, every [`LOOK_EVERY`]
@@ -38,6 +36,7 @@ impl Wallet {
             Ok(due) => due,
             Err(e) => return tracing::warn!(%e, "the deposits to refund"),
         };
+        let mut estimate = None;
         for deposit in due {
             let Some(terms) = &deposit.terms else {
                 continue;
@@ -56,10 +55,16 @@ impl Wallet {
                 Ok(to) => to.script_pubkey(),
                 Err(e) => return tracing::warn!(%e, "an address to refund to"),
             };
-            let rate = FeeRate::from_sat_per_vb(REFUND_RATE).expect("a rate");
+            let rate = match estimate {
+                Some(rate) => rate,
+                None => match relaxed_rate(chain, tip) {
+                    Ok(rate) => *estimate.insert(rate),
+                    Err(e) => return tracing::warn!(%e, "the fee rate of a refund"),
+                },
+            };
             let value = Amount::from_sat(terms.pays);
             let hash = &deposit.hash;
-            match self.wallet.refund_deposit(hash, funding, value, to, rate) {
+            match (self.wallet).refund_deposit_unattended(hash, funding, value, to, rate) {
                 Ok(tx) => {
                     let txid = tx.compute_txid();
                     tracing::info!(%hash, %txid, %funding, "a deposit's coins taken back");
@@ -167,4 +172,24 @@ impl Wallet {
             }
         }
     }
+}
+
+/// What the chain's last blocks paid, the least of their rates as the
+/// light client reads them ([`holder::fee_rate_of`], no peer estimates):
+/// a refund has no deadline, and what got into a block lately likely
+/// gets into one again. None if they held nothing but their coinbases.
+fn relaxed_rate(chain: &dyn ChainSource, tip: u32) -> Result<Option<FeeRate>, String> {
+    let mut least: Option<FeeRate> = None;
+    for height in tip.saturating_sub(holder::RATE_BLOCKS - 1)..=tip {
+        let block = chain
+            .hash(height)
+            .and_then(|hash| chain.block(hash))
+            .map_err(|e| format!("block {height}: {e}"))?;
+        let block: bitcoin::Block =
+            bitcoin::consensus::deserialize(&block).map_err(|e| format!("block {height}: {e}"))?;
+        if let Some(rate) = holder::fee_rate_of(&block, height) {
+            least = Some(least.map_or(rate, |l| l.min(rate)));
+        }
+    }
+    Ok(least)
 }

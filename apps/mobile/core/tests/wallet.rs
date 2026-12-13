@@ -2717,8 +2717,10 @@ impl Depositing {
         Self::holding(net, 3_000)
     }
 
-    /// As [`Depositing::start`], holding `stock` sat at the hub.
+    /// As [`Depositing::start`], holding `stock` sat at the hub: as much
+    /// taken at once, 5000 at least.
     fn holding(net: &Net, stock: u64) -> Self {
+        let most = stock.max(5_000);
         let dir = tempfile::tempdir().unwrap();
         let wallet = licash_wallet::Wallet::create(
             &dir.path().join("wallet.sqlite"),
@@ -2750,7 +2752,7 @@ impl Depositing {
                         ppm: 0,
                     },
                     min: Msat::sats(5),
-                    max: Msat::sats(5_000),
+                    max: Msat::sats(most),
                     margin: 6,
                     confirm: 4,
                 };
@@ -2761,7 +2763,7 @@ impl Depositing {
                     },
                     miner: 200,
                     min: 100,
-                    max: 5_000,
+                    max: most,
                     depth: 2,
                     window: 10,
                     timeout: 1_008,
@@ -2977,12 +2979,22 @@ fn funded_by_move(net: &Net, light: &Arc<Light>, name: &str) -> Arc<Wallet> {
 /// claimed: what her payment spends, pays and times out at, and the move's
 /// id. She never resumed since, and knows none of it.
 fn moved_unclaimed(net: &Net, light: &Arc<Light>, alice: &Wallet) -> (OutPoint, u64, u32, String) {
+    moved_unclaimed_of(net, light, alice, 3_000)
+}
+
+/// [`moved_unclaimed`] of a coin worth `value`.
+fn moved_unclaimed_of(
+    net: &Net,
+    light: &Arc<Light>,
+    alice: &Wallet,
+    value: u64,
+) -> (OutPoint, u64, u32, String) {
     let code = alice.bitcoin_code(None).unwrap();
     net.mine(2, Vec::new());
-    let payment = net.pay_silent(&code.qr, 3_000, 1);
+    let payment = net.pay_silent(&code.qr, value, 1);
     net.mine(1, vec![payment]);
     net.mine(2, Vec::new());
-    assert_eq!(scan(alice, light), (1, 3_000));
+    assert_eq!(scan(alice, light), (1, value));
     let moving = alice.move_to_licash(light.clone()).unwrap();
     let sent = net.sent();
     let funding = OutPoint::new(sent[0].compute_txid(), 0);
@@ -3620,6 +3632,37 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     assert!(invalid(bob.receive(handover, false)).contains("received already"));
     assert_eq!(notes(&bob), 600_000);
     assert_eq!(notes(&alice), moving.amount_msat - 603_000);
+}
+
+/// A refund made with no one asked pays the least of what the chain's last
+/// blocks paid: it has no deadline. A twentieth of its coin at most, lest
+/// a spike, or blocks paying more than they look to, eat it.
+#[test]
+fn a_phone_refunds_at_the_least_its_last_blocks_paid_and_a_twentieth_of_its_coin_at_most() {
+    for (value, capped) in [(20_000, false), (3_000, true)] {
+        let net = Net::new(true);
+        let light = Light::new(&net);
+        let provider = Depositing::holding(&net, value);
+        provider.announce(&net);
+        let alice = net.wallet("alice", net.height());
+        let (funding, pays, timeout, _) = moved_unclaimed_of(&net, &light, &alice, value);
+        let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+        while net.height() < timeout - 3 {
+            net.mine(1, Vec::new());
+        }
+        for (n, rate) in [(10, 8), (11, 3), (12, 5)] {
+            net.mine_at_rate(rate, n, &to);
+        }
+        scan(&alice, &light);
+        let refunded = spending(&net, funding);
+        assert_eq!(refunded.len(), 1, "{refunded:?}");
+        let fee = pays - refunded[0].output[0].value.to_sat();
+        let at_three = (3 * refunded[0].weight().to_wu()).div_ceil(4);
+        match capped {
+            false => assert_eq!(fee, at_three),
+            true => assert!(fee <= pays / 20 && fee < at_three, "{fee} of {pays}"),
+        }
+    }
 }
 
 #[test]

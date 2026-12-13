@@ -28,10 +28,13 @@ use crate::{
 /// bounds how long a slice holds the wallet.
 pub const SCAN_BATCH: u32 = 36;
 
-/// The fee rate of a move to notes and of a refund, in sat/vB: no
-/// estimates known, as on Android.
+/// The fee rate of a move to notes, in sat/vB: no estimates known, as on
+/// Android.
 const DEPOSIT_RATE: u64 = 2;
-const REFUND_RATE: u64 = 2;
+
+/// The blocks a refund is to confirm within, as the Esplora estimates: a
+/// day, its coin the wallet's alone, with no deadline to meet.
+const REFUND_TARGET: u16 = 144;
 
 /// Blocks past a deposit's timeout within which its payment is looked for,
 /// and its refund handed the network again, every [`LOOK_EVERY`] blocks:
@@ -229,6 +232,7 @@ async fn refund_deposits<W: Wire>(
     let Ok(due) = wallet.deposits_to_refund(tip) else {
         return;
     };
+    let mut estimate = None;
     for deposit in due {
         let Some(terms) = &deposit.terms else {
             continue;
@@ -243,11 +247,16 @@ async fn refund_deposits<W: Wire>(
         let Ok(to) = wallet.fallback_address() else {
             return;
         };
-        let rate = FeeRate::from_sat_per_vb(REFUND_RATE).expect("a rate");
+        let rate = match estimate {
+            Some(rate) => rate,
+            None => match chain.estimate(REFUND_TARGET).await {
+                Ok(rate) => *estimate.insert(rate),
+                Err(_) => return,
+            },
+        };
         let value = bitcoin::Amount::from_sat(terms.pays);
-        if let Ok(tx) =
-            wallet.refund_deposit(&deposit.hash, funding, value, to.script_pubkey(), rate)
-        {
+        let to = to.script_pubkey();
+        if let Ok(tx) = wallet.refund_deposit_unattended(&deposit.hash, funding, value, to, rate) {
             let _ = chain.broadcast(&tx).await;
         }
     }

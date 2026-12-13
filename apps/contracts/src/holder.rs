@@ -38,7 +38,7 @@ use licash_contract::opening::{Ceilings, Holder, Out, Quote, Start};
 use licash_contract::wire::{Kind, Wanted};
 use licash_wallet::{SilentCoin, Transport, Wallet};
 
-pub use chain::Chain;
+pub use chain::{fee_rate_of, Chain, RATE_BLOCKS};
 use driver::Driver;
 pub use driver::{garbled, latest_opening, stepping, traffic, Traffic};
 pub use eta::{eta, Eta, Stage};
