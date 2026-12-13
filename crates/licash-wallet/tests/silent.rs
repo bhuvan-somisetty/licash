@@ -1036,6 +1036,85 @@ async fn a_spend_bumped_pays_the_same_its_change_paying_the_fee() {
 }
 
 #[tokio::test]
+async fn a_whole_coin_sent_and_bumped_pays_its_payee_the_fee_less() {
+    let s = setup().await;
+    s.wallet.watch_silent(HUB, 1).unwrap();
+    let paying = s.pay(&[s.address()], &[30_000]);
+    s.mine(vec![paying]);
+    s.scan().await.unwrap();
+    let at = |vb: u64| FeeRate::from_sat_per_vb(vb).unwrap();
+    let coin = s.wallet.silent_coins().unwrap()[0].outpoint;
+    let send = s
+        .wallet
+        .spend_silent_coin(elsewhere(), coin, None, rate())
+        .unwrap();
+    let txid = send.compute_txid();
+    assert_eq!(send.output.len(), 1);
+    let old_fee = 30_000 - send.output[0].value.to_sat();
+
+    let bumped = s.wallet.bump_silent_send(&txid, at(10)).unwrap();
+    assert_signed(&s.chain.lock().unwrap(), &bumped);
+    let spent = |tx: &Transaction| {
+        tx.input
+            .iter()
+            .map(|i| i.previous_output)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(spent(&bumped), spent(&send));
+    assert_eq!(bumped.output.len(), 1);
+    assert_eq!(bumped.output[0].script_pubkey, send.output[0].script_pubkey);
+    let fee = 30_000 - bumped.output[0].value.to_sat();
+    assert_eq!(fee, at(10).fee_wu(bumped.weight()).unwrap().to_sat());
+    assert!(fee >= old_fee + bumped.vsize() as u64);
+    let bumped_txid = bumped.compute_txid();
+    assert_eq!(
+        s.wallet.silent_spends().unwrap(),
+        std::slice::from_ref(&bumped)
+    );
+    assert_eq!(
+        s.wallet.silent_spender(&coin).unwrap(),
+        Some((bumped_txid, None))
+    );
+
+    // Bumped again at no higher rate: still past it by 1 sat/vB.
+    let again = s.wallet.bump_silent_send(&bumped_txid, at(1)).unwrap();
+    let fee_again = 30_000 - again.output[0].value.to_sat();
+    assert_eq!(fee_again, fee + again.vsize() as u64);
+    // The one it took the place of is the coin's no more.
+    let stale = s.wallet.bump_silent_send(&txid, at(50));
+    assert!(matches!(stale, Err(Error::Invalid(_))), "{stale:?}");
+    // Nothing but dust left to the payee: refused, not dropped.
+    let much = s.wallet.bump_silent_send(&again.compute_txid(), at(10_000));
+    assert!(matches!(much, Err(Error::Insufficient { .. })), "{much:?}");
+
+    // Mined: the coin spent by it, the payee paid what it says.
+    s.mine(vec![again.clone()]);
+    s.scan().await.unwrap();
+    let spender = s.wallet.silent_spender(&coin).unwrap();
+    assert_eq!(spender.map(|(t, _)| t), Some(again.compute_txid()));
+    assert!(spender.unwrap().1.is_some());
+}
+
+#[tokio::test]
+async fn a_spend_paying_change_is_no_whole_send_to_bump() {
+    let s = setup().await;
+    s.wallet.watch_silent(HUB, 1).unwrap();
+    let paying = s.pay(&[s.address()], &[30_000]);
+    s.mine(vec![paying]);
+    s.scan().await.unwrap();
+    let coin = s.wallet.silent_coins().unwrap()[0].outpoint;
+    let spend = s
+        .wallet
+        .spend_silent_coin(elsewhere(), coin, Some(10_000), rate())
+        .unwrap();
+    assert_eq!(spend.output.len(), 2);
+    let at = FeeRate::from_sat_per_vb(10).unwrap();
+    let refused = s.wallet.bump_silent_send(&spend.compute_txid(), at);
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert_eq!(s.wallet.silent_spends().unwrap(), vec![spend]);
+}
+
+#[tokio::test]
 async fn a_spend_canceled_that_confirms_after_all_gives_its_cancel_up() {
     let s = setup().await;
     s.wallet.watch_silent(HUB, 1).unwrap();

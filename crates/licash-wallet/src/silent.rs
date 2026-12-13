@@ -334,6 +334,32 @@ fn give_up(t: &Sql<'_>, txid: &Txid) -> Result<usize, Error> {
     Ok(freed.max(known))
 }
 
+/// How [`Wallet::replace`] makes a spend again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replace {
+    /// Paying nothing but change.
+    Cancel,
+    /// Paying the same, its change the fee's rise.
+    Bump,
+    /// Paying its one output, the payee the fee's rise.
+    Whole,
+}
+
+/// Record `tx` as the wallet's spend in place of its spend `txid`: of the
+/// coins `txid` spends, no block spending them.
+fn replaced(t: &Sql<'_>, txid: &Txid, tx: Transaction) -> Result<Transaction, Error> {
+    let new = tx.compute_txid().to_byte_array();
+    t.execute(
+        "INSERT INTO silent_spends (txid, tx, created_at) VALUES (?1, ?2, ?3)",
+        params![new, bitcoin::consensus::serialize(&tx), now()],
+    )?;
+    t.execute(
+        "UPDATE silent_coins SET spent_by = ?2 WHERE spent_by = ?1 AND spent_height IS NULL",
+        params![txid.to_byte_array(), new],
+    )?;
+    Ok(tx)
+}
+
 /// The wallet's spends made before its spend `txid` of any coin it spends,
 /// in [`pending_inputs`]' order: those it took the place of, but for those
 /// in a block.
@@ -1627,7 +1653,7 @@ impl<T: Transport> Wallet<T> {
     /// a block holds, a scan sees the coins spent by it, and the other
     /// given up.
     pub fn replace_silent(&self, txid: &Txid, rate: FeeRate) -> Result<Transaction, Error> {
-        let tx = self.replace(txid, rate, false)?;
+        let tx = self.replace(txid, rate, Replace::Cancel)?;
         tracing::info!(replaced = %txid, txid = %tx.compute_txid(), "silent payment spend canceled");
         Ok(tx)
     }
@@ -1637,13 +1663,25 @@ impl<T: Transport> Wallet<T> {
     /// change, the fee taken from its change, which must stay. Refused
     /// as a cancel is, or if its change is gone or would be dust.
     pub fn bump_silent(&self, txid: &Txid, rate: FeeRate) -> Result<Transaction, Error> {
-        let tx = self.replace(txid, rate, true)?;
+        let tx = self.replace(txid, rate, Replace::Bump)?;
         tracing::info!(replaced = %txid, txid = %tx.compute_txid(), "silent payment spend bumped");
         Ok(tx)
     }
 
-    /// [`Wallet::replace_silent`], or, `keep`, [`Wallet::bump_silent`].
-    fn replace(&self, txid: &Txid, rate: FeeRate, keep: bool) -> Result<Transaction, Error> {
+    /// Bump the wallet's send `txid` of whole coins, in no block yet: as
+    /// [`Wallet::bump_silent`], but of a spend paying one output and no
+    /// change, the payee given less by the fee's rise. Refused as a cancel
+    /// is, or unless `txid` pays one output, not to the wallet's change, or
+    /// if what is left it would be dust.
+    pub fn bump_silent_send(&self, txid: &Txid, rate: FeeRate) -> Result<Transaction, Error> {
+        let tx = self.replace(txid, rate, Replace::Whole)?;
+        tracing::info!(replaced = %txid, txid = %tx.compute_txid(), "silent payment send bumped");
+        Ok(tx)
+    }
+
+    /// [`Wallet::replace_silent`], [`Wallet::bump_silent`] or
+    /// [`Wallet::bump_silent_send`], as `how` says.
+    fn replace(&self, txid: &Txid, rate: FeeRate, how: Replace) -> Result<Transaction, Error> {
         let keys = &self.keys.silent;
         let tx = self.store.write(|t| {
             let old: Option<Vec<u8>> = t
@@ -1701,13 +1739,38 @@ impl<T: Transport> Wallet<T> {
                     false => paid.push(o.clone()),
                 }
             }
-            if !keep {
-                paid.clear();
-            } else if change.is_none() {
-                return Err(Error::Invalid(format!(
-                    "spend {txid} pays no change to bump it with"
-                )));
+            match how {
+                Replace::Cancel => paid.clear(),
+                Replace::Bump if change.is_none() => {
+                    return Err(Error::Invalid(format!(
+                        "spend {txid} pays no change to bump it with"
+                    )))
+                }
+                Replace::Bump => {}
+                Replace::Whole => {
+                    let [sole] = &paid[..] else {
+                        return Err(Error::Invalid(format!(
+                            "spend {txid} pays more than one output, or change"
+                        )));
+                    };
+                    if change.is_some() {
+                        return Err(Error::Invalid(format!("spend {txid} pays change")));
+                    }
+                    let outputs = vec![sole.clone()];
+                    let vsize = fee(inputs.len(), &outputs, FeeRate::from_sat_per_vb_u32(1));
+                    let fee = fee(inputs.len(), &outputs, rate).max(old_fee.saturating_add(vsize));
+                    let dust = sole.script_pubkey.minimal_non_dust().to_sat();
+                    let left = (held.checked_sub(fee))
+                        .filter(|left| *left >= dust)
+                        .ok_or(Error::insufficient_sats(fee.saturating_add(dust), held))?;
+                    let payee = TxOut {
+                        value: Amount::from_sat(left),
+                        script_pubkey: sole.script_pubkey.clone(),
+                    };
+                    return replaced(t, txid, sign(&inputs, &secrets, vec![payee])?);
+                }
             }
+            let keep = how == Replace::Bump;
             let pays = paid.iter().map(|o| o.value.to_sat()).sum::<u64>();
             let mut outputs = paid;
             let at = change.filter(|_| keep).unwrap_or(0).min(outputs.len());
@@ -1721,17 +1784,7 @@ impl<T: Transport> Wallet<T> {
                 .filter(|back| *back >= dust)
                 .ok_or(Error::insufficient_sats(needed, held))?;
             outputs[at] = output(back);
-            let tx = sign(&inputs, &secrets, outputs)?;
-            let new = tx.compute_txid().to_byte_array();
-            t.execute(
-                "INSERT INTO silent_spends (txid, tx, created_at) VALUES (?1, ?2, ?3)",
-                params![new, bitcoin::consensus::serialize(&tx), now()],
-            )?;
-            t.execute(
-                "UPDATE silent_coins SET spent_by = ?2 WHERE spent_by = ?1 AND spent_height IS NULL",
-                params![txid.to_byte_array(), new],
-            )?;
-            Ok(tx)
+            replaced(t, txid, sign(&inputs, &secrets, outputs)?)
         })?;
         Ok(tx)
     }
