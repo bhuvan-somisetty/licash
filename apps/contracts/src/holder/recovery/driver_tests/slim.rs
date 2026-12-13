@@ -389,6 +389,25 @@ async fn the_gate_counts_a_coin_for_a_challenge_besides_the_one_that_pays() {
     old.run(&file).await.coins_afford_close().unwrap();
 }
 
+#[tokio::test]
+async fn a_close_cannot_count_another_recoverys_challenge_coin() {
+    let w = World::slim();
+    let coins = w.fund(&[200_000, 70_000]).await;
+    let file = w.file();
+    let run = w.run(&file).await;
+    run.coins_afford_close().unwrap();
+    let other = challenge_marker(&[77; 32]);
+    w.wallet.reserve_silent(&coins[1], &other).unwrap();
+    assert!(run.coins_afford_close().is_err());
+    assert!(w
+        .wallet
+        .reserve_silent(&coins[1], &challenge_marker(&w.id))
+        .is_err());
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+    w.wallet.abandon_silent(&other).unwrap();
+    run.coins_afford_close().unwrap();
+}
+
 /// Her request of the slim graph hands her its slot and its anchor and no
 /// purse: her commitment spends coins of her wallet's, the smallest that pays
 /// it and the coin for a challenge left, and her publication spends R's
