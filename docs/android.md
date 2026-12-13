@@ -513,6 +513,13 @@ the address and shows the fee and difference from the requested amount.
 One whole coin goes to that address minus the fee, with no change. Never
 use a different amount for a recipient that requires exact payment.
 
+A coin sent whole that is in no block yet, and a deposit's refund on its
+way ("refund ... on its way"), offer "Speed up" in their details
+(`ui/SpeedUp.kt`). A sheet first shows "Fee now", "New fee" and "Arrives",
+read at the fee the chain estimates then; the button makes it again at
+exactly that fee. Waiting costs nothing, so nothing presses. A sent coin's
+line is a new one afterwards (its id is the new txid), so the details close.
+
 Payouts and moves on Bitcoin claim their coins by the taproot key path when
 the provider (or hub) names the `cosign` feature: the app and the provider
 sign the claim together (for a payout, the app telling it the preimage

@@ -106,6 +106,7 @@ import org.licash.core.Recovery
 import org.licash.core.Scan
 import org.licash.core.Scanned
 import org.licash.core.SendableCoin
+import org.licash.core.SpeedUpQuote
 import org.licash.core.State
 import org.licash.core.Stats
 import org.licash.core.TopUpRules
@@ -2169,6 +2170,22 @@ class Engine(context: Context) {
     suspend fun sendCoin(coin: String, to: String, feeRate: Double): Result<CoinSent> = io {
         val light = light ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
         val sent = locked { it.sendCoin(GoChain(light), coin, to, feeRate) }
+        refresh()
+        poke()
+        sent
+    }
+
+    /** What speeding up the pending send or the refund on its way of the line `id` costs, at the fee rate the chain estimates now. */
+    suspend fun speedUpQuote(id: String): Result<SpeedUpQuote> =
+        io { local { it.speedUpQuote(chainSource(), id) } }
+
+    /**
+     * Speed up the line `id` at `feeRate` sat/vB, as [speedUpQuote] said. Not
+     * sent yet if the network did not take it: the rounds broadcast it again.
+     */
+    suspend fun speedUp(id: String, feeRate: Double): Result<CoinSent> = io {
+        val light = light ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
+        val sent = locked { it.speedUp(GoChain(light), id, feeRate) }
         refresh()
         poke()
         sent

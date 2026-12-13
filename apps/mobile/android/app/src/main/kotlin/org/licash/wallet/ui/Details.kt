@@ -79,6 +79,7 @@ fun ActivityDetails(
     // Exporting it as JSON, in advanced mode: asked first, what it holds said.
     var exporting by remember { mutableStateOf(false) }
     var exportError by remember { mutableStateOf<String?>(null) }
+    var speedingUp by remember { mutableStateOf(false) }
     // A contract's reserve, what of its price is hers as its terms say, and the part of her coin that went into her balance.
     val contract = ui.contracts.find { activity.kind == Kind.CONTRACT && it.id == activity.id }
     LaunchedEffect(activity, ui.scan?.next) {
@@ -175,6 +176,11 @@ fun ActivityDetails(
                 }
             }
         }
+        // In no block yet: its cost shown first, then made again at that fee, if confirmed.
+        if (speedUpOffered(activity, details)) {
+            Spacer(Modifier.height(16.dp))
+            BigButton(SPEED_UP, Modifier.fillMaxWidth().testTag("speed-up-open"), quiet = true) { speedingUp = true }
+        }
         if (unopened) {
             Text(
                 "No app here opens web links.",
@@ -202,6 +208,10 @@ fun ActivityDetails(
             }
         }
         Spacer(Modifier.height(48.dp))
+    }
+    if (speedingUp) {
+        // A send's line is a new one once sped up: this page is of the old.
+        SpeedUpSheet(engine, activity.id, dismiss = { speedingUp = false }, done = { speedingUp = false; back() })
     }
     if (exporting) {
         Sheet("Export as JSON", dismiss = { exporting = false }) {
