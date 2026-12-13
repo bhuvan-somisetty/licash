@@ -55,6 +55,35 @@ export interface FolderBackup {
   problem: string | null;
 }
 
+/** Where the backups at one hub that keeps them stand (`hub_backup_status`); times in Unix seconds. */
+export interface HubBackupStatus {
+  hub: string;
+  /** What the hub asks to keep an object, in sat. */
+  price_sat: number;
+  kept_for_days: number;
+  last_written_at: number | null;
+  kept_until: number | null;
+  parts: number;
+  last_audit_at: number | null;
+  /** Whether the last check read the object back as written. */
+  audit_ok: boolean | null;
+  audit_reason: string | null;
+  /** Why the hub was last passed over or refused a write, until one is kept. */
+  last_reason: string | null;
+}
+
+/** What `restore_from_hubs` found and did: `made_at` (Unix seconds) is null where no hub kept a backup. */
+export interface HubRestore {
+  made_at: number | null;
+  from: string | null;
+  hubs: number;
+  notes: number;
+  balance_msat: number;
+  /** The hubs of the backup not reached: looking again, once they answer, takes their notes. */
+  unreachable: string[];
+  problems: string[];
+}
+
 /** One of the wallet's connections, as the Connections sheet lists it (after Android's). */
 export interface Connection {
   kind: "bitcoin" | "hub" | "relays" | "tor";

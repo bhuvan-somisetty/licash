@@ -162,6 +162,22 @@ const more = {
   bridge_account: { ...bridgeAccount, apps: [{ ...bridgeAccount.apps[0]!, name: "Damus" }, { ...bridgeAccount.apps[0]!, name: "Zeus", key: "k2", revoked: true }] },
   export_state_bundle: { name: "licash-state-mutinynet.bundle", base64: "AAAA" },
   prepare_backup: { step: { type: "unchanged" }, files: [] },
+  hub_backups: true,
+  hub_backup_status: [
+    {
+      hub: wallet.hubs[0]!.url,
+      price_sat: 2,
+      kept_for_days: 90,
+      last_written_at: 1_760_000_000,
+      kept_until: 1_767_776_000,
+      parts: 1,
+      last_audit_at: 1_760_050_000,
+      audit_ok: true,
+      audit_reason: null,
+      last_reason: null,
+    },
+  ],
+  restore_from_hubs: { made_at: 1_760_000_000, from: wallet.hubs[0]!.url, hubs: 1, notes: 3, balance_msat: 2_800_000, unreachable: [], problems: [] },
 };
 
 export const scenarios: Record<string, Scenario> = {
@@ -277,6 +293,7 @@ export const scenarios: Record<string, Scenario> = {
   "settings-backup": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup") },
   "settings-backup-words": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup", "backup-words") },
   "settings-backup-words-shown": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup", "backup-words", "show-words") },
+  "settings-backup-hubs": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup", "backup-hubs") },
   "settings-backup-file": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup", "backup-file") },
   "settings-hubs-advanced": { state: open, answers: { ...wallet, ...more }, script: advanced("to-hubs") },
   "hub-page": { state: open, answers: { ...wallet, ...more }, script: settings("to-hubs", "hub") },

@@ -81,6 +81,11 @@ mod history;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod hubbackups;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod identities;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

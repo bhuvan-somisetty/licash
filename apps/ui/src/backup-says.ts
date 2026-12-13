@@ -1,5 +1,8 @@
 // What a wallet with a vault must know of its backups.
 
+import { msat } from "./format";
+import type { HubBackupStatus, HubRestore } from "./types";
+
 /** A vault is not in the 24 words: what they bring back is the keys and the coins onchain (docs/web.md, docs/desktop.md). */
 export const WORDS_NOT_VAULT = "The 24 words don't restore a contract. A backup file does: keep one.";
 
@@ -20,6 +23,42 @@ export const BACKUP_SAVES = "Licash saves your wallet to the folder you choose a
 
 /** Said where a file holding everything is made or restored (Backup.kt `ONE_COPY`). */
 export const ONE_COPY = "Use it on one phone only: a wallet live on two phones can lose money.";
+
+/** What the hub backups switch says it does (Backup.kt `HUB_BACKUPS_SAYS`). */
+export const HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. It can be read only with your 24 words.";
+
+/** Where the backups at one hub stand, in a line: when last saved and how the last check went (Backup.kt `hubBackupLine`); `at` words a moment in Unix seconds. */
+export function hubBackupLine(status: HubBackupStatus, at: (seconds: number) => string): string {
+  const saved = status.last_written_at !== null ? `Saved ${at(status.last_written_at)}` : status.last_reason ? `Not saved: ${status.last_reason}` : "Not saved yet";
+  const check = status.audit_ok === true ? ", last check ok" : status.audit_ok === false ? `, last check failed${status.audit_reason ? `: ${status.audit_reason}` : ""}` : "";
+  return saved + check;
+}
+
+/** The hubs to ask for a backup, once each: those the wallet trusts, those recommended and those found, by address without a closing slash. */
+export function candidateHubs(...lists: string[][]): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const url of lists.flat()) {
+    const key = url.trim().replace(/\/+$/, "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    urls.push(key);
+  }
+  return urls;
+}
+
+/** What a look for the backups at the hubs found, in a line or two; `at` words a moment in Unix seconds. */
+export function hubRestoreSays(found: HubRestore, at: (seconds: number) => string): string {
+  const missed = found.unreachable.length
+    ? ` ${found.unreachable.length === 1 ? "A hub" : `${found.unreachable.length} hubs`} of it did not answer: look again later to take the notes there.`
+    : "";
+  if (found.made_at === null) {
+    const trouble = found.problems.length ? ` ${found.problems.length === 1 ? "A hub" : `${found.problems.length} hubs`} could not be asked.` : "";
+    return `No backup of these words was found at the hubs asked.${trouble}`;
+  }
+  const notes = found.notes === 0 ? "No notes to add" : `${found.notes} ${found.notes === 1 ? "note" : "notes"} taken`;
+  return `The backup of ${at(found.made_at)} was read: ${notes}, ${msat(found.balance_msat)} to spend at your hubs.${missed}`;
+}
 
 /** Whether `typed` is a wallet birthday: a block number above 0 (Backup.kt `badBirthday`). */
 export const birthdayOk = (typed: string): boolean => /^[1-9]\d*$/.test(typed.trim());

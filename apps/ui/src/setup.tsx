@@ -11,6 +11,7 @@ import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { BACKUP_BOTH, BACKUP_SYNC } from "./backup-says";
 import { Cheer } from "./cheer";
+import { FindHubBackups } from "./hub-backups";
 import { NetworkChoices } from "./network-choices";
 import { Restore } from "./restore";
 import { Phrase } from "./settings-backup";
@@ -20,7 +21,7 @@ import { Tour } from "./tour";
 import { UpgradeWallet } from "./upgrade";
 import type { Failure, FoundHub, Hub, HostState, HubsFound, Network } from "./types";
 
-type Page = "welcome" | "restore" | "backup" | "words" | "hub";
+type Page = "welcome" | "restore" | "find" | "backup" | "words" | "hub";
 
 export function setupPage(state: Pick<HostState, "open" | "stored" | "upgrade">) {
   if (state.open) return "home";
@@ -126,7 +127,10 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
 
   switch (page) {
     case "restore":
-      return <Restore back={() => setPage("welcome")} making={making} onStarted={props.onStarted} onRestored={() => setPage("hub")} onFailed={props.onDone} />;
+      return <Restore back={() => setPage("welcome")} making={making} onStarted={props.onStarted} onRestored={(keysOnly) => setPage(keysOnly ? "find" : "hub")} onFailed={props.onDone} />;
+    case "find":
+      // A wallet of its words alone: the hubs asked for the backup they keep of it, and the hubs it had come back with it.
+      return <FindHubBackups network={network} done={(found) => (found ? props.onDone() : setPage("hub"))} />;
     case "backup":
       return <BackupFirst next={() => setPage("hub")} />;
     case "words":

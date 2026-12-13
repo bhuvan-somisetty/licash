@@ -22,7 +22,8 @@ type Making = {
   reset?: never;
   making: () => Record<string, unknown>;
   onStarted: () => void;
-  onRestored: () => void;
+  /** `keysOnly`: made of the words alone, the notes and hubs to be looked for at the hubs. */
+  onRestored: (keysOnly: boolean) => void;
   onFailed: () => void;
 };
 
@@ -66,12 +67,12 @@ export function Restore(
     const { chain, tor } = props.reset ? ({} as Record<string, unknown>) : props.making();
     return { ...(chain ? { chain } : {}), ...(tor ? { tor } : {}) };
   };
-  const restoreWith = async (restore: () => Promise<unknown>) => {
+  const restoreWith = async (restore: () => Promise<unknown>, keysOnly = false) => {
     setFailure(null);
     if (!props.reset) props.onStarted();
     try {
       await restore();
-      if (!props.reset) props.onRestored();
+      if (!props.reset) props.onRestored(keysOnly);
     } catch (e) {
       if (!props.reset) props.onFailed();
       setFailure(failureOf(e));
@@ -133,8 +134,9 @@ export function Restore(
               label={props.reset ? "Set a new password" : "Restore"}
               disabled={count !== 24 || badBirthday || !passwordOk}
               onClick={() =>
-                restoreWith(() =>
-                  core.call("restore", { ...target(), words: phrase, ...(birthday.trim() ? { birthday: Number(birthday.trim()) } : {}), ...(core.caps.lock ? { password } : {}) }),
+                restoreWith(
+                  () => core.call("restore", { ...target(), words: phrase, ...(birthday.trim() ? { birthday: Number(birthday.trim()) } : {}), ...(core.caps.lock ? { password } : {}) }),
+                  true,
                 )
               }
               testid="restore"

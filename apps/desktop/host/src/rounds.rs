@@ -40,6 +40,8 @@ pub struct Background {
     /// A thread is carrying on with the vaults, or opening one
     /// ([`Host::open_early`]): no other starts meanwhile.
     pub(crate) contracting: bool,
+    /// When the hub backups may next be written and read back.
+    pub(crate) hub_backups_next: Option<Instant>,
 }
 
 /// How long a wait for the mailbox's relays to push lasts at most.
@@ -289,6 +291,8 @@ impl Host {
         self.look_into_bearers(w);
         self.find_providers(&open);
         self.finish(&open, asked, &urls, problems);
+        // After the round is told over: a write at a hub waits on the network.
+        self.hub_backups(&open, caught_up || chain.is_none());
     }
 
     /// If a bearer note waits and no round asked the hubs about one for

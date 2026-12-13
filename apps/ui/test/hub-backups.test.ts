@@ -1,0 +1,116 @@
+// Backups at the hubs: how each hub's standing and a look's outcome are worded, which hubs are asked, and the host's calls.
+
+import { describe, expect, test } from "bun:test";
+import { HUB_BACKUPS_SAYS, candidateHubs, hubBackupLine, hubRestoreSays } from "../src/backup-says";
+import { NO_HUBS_TO_ASK, lookForHubBackups } from "../src/hub-backups-logic";
+import { hubBackupsState } from "../src/hub-backups";
+import type { HubBackupStatus, HubRestore } from "../src/types";
+
+const at = (seconds: number) => `at ${seconds}`;
+const status: HubBackupStatus = { hub: "https://hub.example.org", price_sat: 2, kept_for_days: 90, last_written_at: null, kept_until: null, parts: 0, last_audit_at: null, audit_ok: null, audit_reason: null, last_reason: null };
+const found: HubRestore = { made_at: 1_760_000_000, from: "https://hub.example.org", hubs: 2, notes: 3, balance_msat: 2_800_000, unreachable: [], problems: [] };
+
+describe("what a hub's backups say", () => {
+  test("none yet, or why none was kept", () => {
+    expect(hubBackupLine(status, at)).toBe("Not saved yet");
+    expect(hubBackupLine({ ...status, last_reason: "it asks 5 sat" }, at)).toBe("Not saved: it asks 5 sat");
+  });
+  test("when last saved, and how the last check went", () => {
+    const saved = { ...status, last_written_at: 100, last_reason: "stale" };
+    expect(hubBackupLine(saved, at)).toBe("Saved at 100");
+    expect(hubBackupLine({ ...saved, audit_ok: true }, at)).toBe("Saved at 100, last check ok");
+    expect(hubBackupLine({ ...saved, audit_ok: false, audit_reason: "object gone" }, at)).toBe("Saved at 100, last check failed: object gone");
+    expect(hubBackupLine({ ...saved, audit_ok: false }, at)).toBe("Saved at 100, last check failed");
+  });
+  test("the switch says what it does, and where the page stands", () => {
+    expect(HUB_BACKUPS_SAYS).toContain("sealed copy of your notes at your hubs");
+    expect(HUB_BACKUPS_SAYS).toContain("24 words");
+    expect(hubBackupsState(true)).toBe("On, at your hubs");
+    expect(hubBackupsState(false)).toBe("Off");
+    expect(hubBackupsState(null)).toContain("hubs");
+  });
+});
+
+describe("which hubs are asked", () => {
+  test("each once, however written, in the order given", () => {
+    expect(candidateHubs(["https://a.example/", " https://b.example "], ["https://a.example", ""], ["https://c.example"])).toEqual(["https://a.example", "https://b.example", "https://c.example"]);
+    expect(candidateHubs([], [])).toEqual([]);
+  });
+});
+
+describe("what a look found", () => {
+  test("the backup read, the notes taken and what spends", () => {
+    expect(hubRestoreSays(found, at)).toBe("The backup of at 1760000000 was read: 3 notes taken, 2,800 sat to spend at your hubs.");
+    expect(hubRestoreSays({ ...found, notes: 1 }, at)).toContain("1 note taken");
+    expect(hubRestoreSays({ ...found, notes: 0 }, at)).toContain("No notes to add");
+  });
+  test("the hubs of it that did not answer, to look again for", () => {
+    expect(hubRestoreSays({ ...found, unreachable: ["https://x"] }, at)).toContain("A hub of it did not answer: look again later");
+    expect(hubRestoreSays({ ...found, unreachable: ["a", "b"] }, at)).toContain("2 hubs of it did not answer");
+  });
+  test("none found, and the hubs that could not be asked", () => {
+    const none = { ...found, made_at: null, from: null, hubs: 0, notes: 0, balance_msat: 0 };
+    expect(hubRestoreSays(none, at)).toBe("No backup of these words was found at the hubs asked.");
+    expect(hubRestoreSays({ ...none, problems: ["x"] }, at)).toContain("A hub could not be asked.");
+    expect(hubRestoreSays({ ...none, problems: ["x", "y"] }, at)).toContain("2 hubs could not be asked.");
+  });
+});
+
+/** A core answering by `answers`, the calls kept. */
+function core(answers: Record<string, unknown>) {
+  const calls: [string, unknown][] = [];
+  return {
+    calls,
+    call: async <T>(method: string, args?: Record<string, unknown>): Promise<T> => {
+      calls.push([method, args]);
+      const answer = answers[method];
+      if (answer instanceof Error) throw answer;
+      if (answer === undefined) throw { kind: "unavailable", message: `no ${method}` };
+      return answer as T;
+    },
+  };
+}
+
+describe("looking for the backups at the hubs", () => {
+  test("asks the hubs the wallet has and those announced, once each, and says each step", async () => {
+    const stages: string[] = [];
+    const c = core({
+      hubs: [{ url: "https://a.example" }],
+      find_hubs: { hubs: [{ name: null, hub: { url: "https://a.example/" } }, { name: null, hub: { url: "https://b.example" } }], silent: 0, silent_onion: 0 },
+      restore_from_hubs: found,
+    });
+    expect(await lookForHubBackups(c, "mutinynet", (s) => stages.push(s))).toEqual(found);
+    expect(c.calls.at(-1)).toEqual(["restore_from_hubs", { urls: ["https://a.example", "https://b.example"] }]);
+    expect(stages).toEqual(["Finding hubs", "Looking for a backup at 2 hubs"]);
+  });
+  test("goes on with the hubs it has when none could be found, and with none asks nothing", async () => {
+    const some = core({ hubs: [{ url: "https://a.example" }], restore_from_hubs: found });
+    await lookForHubBackups(some, null, () => {});
+    expect(some.calls.at(-1)).toEqual(["restore_from_hubs", { urls: ["https://a.example"] }]);
+    const none = core({ hubs: [] });
+    expect(await lookForHubBackups(none, null, () => {})).toEqual(NO_HUBS_TO_ASK);
+    expect(none.calls.map(([m]) => m)).toEqual(["hubs", "find_hubs"]);
+  });
+  test("a failure of the restore itself is the caller's to say", async () => {
+    const c = core({ hubs: [{ url: "https://a.example" }], restore_from_hubs: new Error("boom") });
+    await expect(lookForHubBackups(c, null, () => {})).rejects.toThrow("boom");
+  });
+});
+
+describe("where the view looks for backups at the hubs", () => {
+  test("a wallet made of its words alone looks at the hubs before Setup goes on; any other restore does not", async () => {
+    const restore = await Bun.file("src/restore.tsx").text();
+    expect(restore).toMatch(/core\.call\("restore"[\s\S]*?\),\s*true,\s*\)/);
+    expect(restore).toContain("props.onRestored(keysOnly)");
+    const setup = await Bun.file("src/setup.tsx").text();
+    expect(setup).toContain('setPage(keysOnly ? "find" : "hub")');
+    expect(setup).toContain("<FindHubBackups");
+  });
+  test("Settings, Backup has the switch and the look again", async () => {
+    const backup = await Bun.file("src/settings-backup.tsx").text();
+    expect(backup).toContain('testid="backup-hubs"');
+    const sheet = await Bun.file("src/hub-backups.tsx").text();
+    for (const id of ["hub-backups", "hub-backup", "hub-backups-look", "find-hub-backups-skip", "find-hub-backups-again"]) expect(sheet).toContain(`testid="${id}"`);
+    expect(sheet).toContain('"Look for hub backups again"');
+  });
+});

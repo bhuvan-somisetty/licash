@@ -12,6 +12,7 @@ mod backups;
 mod chain;
 mod connections;
 mod folder_backup;
+mod hub_backups;
 mod keeping;
 mod log;
 mod rounds;
@@ -1216,6 +1217,14 @@ impl Host {
             "prepare_backup" false (present: Value, force: bool, others: Vec<Staged>) =>
                 self.prepare_backup(w, present, force, others);
             "export_state_bundle" false () => self.export_state_bundle(w);
+
+            // Backups at the hubs: written by the rounds unless turned off.
+            "hub_backups" false () => w.hub_backups();
+            "set_hub_backups" true (on: bool) => w.set_hub_backups(on);
+            "hub_backup_status" false () => w.hub_backup_status()
+                .map(|hubs| hubs.iter().map(hub_backups::status).collect::<Vec<_>>());
+            "restore_from_hubs" true (urls: Vec<String>) =>
+                w.restore_from_hubs(urls).map(hub_backups::restored);
         }
     }
 }

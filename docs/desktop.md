@@ -140,8 +140,9 @@ Sending everything and a bridge's "Withdraw all" (the most its account can pay o
 ## What the 24 words bring back
 
 The same as on Android: the wallet's keys and what it holds on Bitcoin,
-but not its balance at hubs (notes), which only a backup holds. Two
-copies of one wallet running at once can lose money.
+but not its balance at hubs (notes), which only a backup holds, or the
+backup the hubs keep of it (Backups, Hub backups). Two copies of one wallet
+running at once can lose money.
 
 ## Backups
 
@@ -160,6 +161,10 @@ After "Create wallet", the page says "Wallet created, Back up your wallet", as A
 - Turn off stops further backups and forgets the folder; the files in it stay.
 
 What is kept, in `desktop.json`: `backup_folder` (the path) and `backup_at` (ms). Both absent, as in the settings of a version before this one, or of a wallet whose person never chose a folder: off, and nothing is written anywhere. The folder is recorded before the first backup is written. A desktop upgrading finds no folder chosen, and stays that way until the person chooses one. The web page has no such folder (`backupFolder` is false there).
+
+**Hub backups**, on by default (Settings, Backup, "Hub backups"; the wallet's `hub_backups` and `set_hub_backups`, so the setting lives in the wallet's file). The wallet writes a sealed checkpoint of its notes, hubs and keysets (readable only with the recovery words, under ids that link nothing) to each trusted hub that keeps backups, and reads one back each day to check the hub still holds it. Each write costs about 2 sats beyond the spend's fee per 32 KiB object at the default terms, kept for 90 days, so about 2 sats a day for each hub; a hub frozen or asking more than the wallet accepts is passed over. The rounds (`hub_backups.rs`) call the wallet's `hub_backup_round` once the scan has caught up (or the wallet reads no chain), at most every 30 minutes, after the round is told over, logging failures: each hub has its own random time of day, so most calls do nothing. The sheet shows the switch and, per hub (`hub_backup_status`), when it was last saved and whether the last check passed or why it failed. Turning it off stops writes and checks; what was written stays at the hubs until they forget it. It is independent of the folder backup.
+
+**Restoring from the hubs.** Restore, Recovery words (keys only) goes on to a step that asks the hubs the wallet has, those the build recommends and those announced for the backup of these words (`restore_from_hubs {urls}`): the newest whole checkpoint is merged in (its hubs added, its notes taken and checked against their hubs, the mailboxes looked through from where it was) and the step says its date, the notes taken and what can be spent, and how many of its hubs did not answer. It can be skipped at any time, and nothing found is no error. Settings, Backup, Hub backups has "Look for hub backups again", which asks the same and only adds, so a hub that was down is taken by a later look. A restore from a backup folder or file already holds the hubs and notes it had and does not look at the hubs by itself. A desktop upgrading finds the backups on: its first round writes one at each hub that keeps them, as soon as the hub's time of day has come, and nothing else changes.
 
 ## Building
 

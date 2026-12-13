@@ -6,6 +6,7 @@ import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { useAnswer, useCore, useHostState } from "./app";
+import { HubBackupsSheet, hubBackupsState } from "./hub-backups";
 import { BACKUP_BOTH, ONE_COPY, WORDS_NOT_VAULT, WRITE_DOWN, phraseCopy } from "./backup-says";
 import { canShare, saveFile, shareFile } from "./files";
 import { COPY_ADVICE, COPY_WARNING, WORDS_COPIED, copySecret } from "./secret-copy";
@@ -17,9 +18,10 @@ export const when = (seconds: number) => new Date(seconds * 1000).toLocaleString
 
 export function Backup() {
   const core = useCore();
-  const [sheet, setSheet] = useState<"words" | "file" | "files" | "auto" | null>(null);
+  const [sheet, setSheet] = useState<"words" | "file" | "files" | "auto" | "hubs" | null>(null);
   const backup = useHostState()?.backup;
   const contracts = useAnswer<Contract[]>("contracts");
+  const hubBackups = useAnswer<boolean>("hub_backups");
   // A vault is not in the words: the page says so while the wallet holds one.
   const vault = core.caps.vaults && (contracts ?? []).length > 0;
   return (
@@ -30,6 +32,7 @@ export function Backup() {
       <Group>
         {/* As Android's page: words, the backup kept by itself (here, the encrypted one), the file as of now; no glyphs. */}
         <Entry title="Recovery words" sub="Your keys, on paper" onClick={() => setSheet("words")} testid="backup-words" />
+        <Entry title="Hub backups" sub={hubBackupsState(hubBackups)} onClick={() => setSheet("hubs")} testid="backup-hubs" />
         {core.caps.backupFolder ? <Entry title="Automatic backup" sub={autoBackupState(backup)} onClick={() => setSheet("auto")} testid="backup-auto" /> : null}
         {core.caps.backupFiles ? (
           <>
@@ -42,6 +45,7 @@ export function Backup() {
       {sheet === "file" ? <BackupFile close={() => setSheet(null)} /> : null}
       {sheet === "files" ? <EncryptedBackup close={() => setSheet(null)} /> : null}
       {sheet === "auto" ? <AutoBackupSheet close={() => setSheet(null)} /> : null}
+      {sheet === "hubs" ? <HubBackupsSheet close={() => setSheet(null)} /> : null}
     </>
   );
 }

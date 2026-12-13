@@ -6,6 +6,8 @@
 mod chain;
 #[path = "../../../hub/tests/esplora/mod.rs"]
 mod esplora;
+#[path = "../../../mobile/core/tests/mint/mod.rs"]
+mod mint;
 
 use std::sync::{Arc, Mutex};
 
@@ -54,6 +56,15 @@ struct Net {
 
 impl Net {
     fn new() -> Self {
+        Self::built(false)
+    }
+
+    /// [`Net::new`], the hub keeping the backups its wallets pay it for.
+    fn backing() -> Self {
+        Self::built(true)
+    }
+
+    fn built(backs: bool) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -93,7 +104,11 @@ impl Net {
         let services = Services {
             tweaks: Some(net.tweaks.clone()),
             inbox: None,
-            backups: None,
+            backups: backs.then(|| {
+                let path = net.dir.path().join("backups.sqlite");
+                let terms = licash_api::backups::Terms::default();
+                Arc::new(licash_hub_service::backups::Backups::open(&path, terms, 1_000).unwrap())
+            }),
             relays: Vec::new(),
             contracts: None,
             urls: Default::default(),
@@ -1514,4 +1529,123 @@ fn giving_up_notes_is_refused_without_an_old_wallet() {
         refused(&host, "give_up_notes", Value::Null)["kind"],
         "invalid"
     );
+}
+
+/// The last second of the day `days` after today.
+fn late(days: u64) -> u64 {
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86_400;
+    (today + days) * 86_400 + 86_399
+}
+
+/// A wallet at the hub of `net`, paid 2,800 sat in notes there.
+fn funded(net: &Net, name: &str) -> Arc<Host> {
+    let host = wallet_at(net, name);
+    let code = call(&host, "payment_code", json!({}));
+    let code: PaymentCode = code["qr"].as_str().unwrap().parse().unwrap();
+    let payment = mint::paid(
+        (&net.hub, &net.dir("seed"), &net.url),
+        &code.licash.unwrap().address,
+        Msat::sats(2_800),
+    );
+    call(
+        &host,
+        "receive",
+        json!({"payment": serde_json::to_string(&payment).unwrap(), "trust": false}),
+    );
+    host
+}
+
+/// Backups at the hubs are on by default, written at a hub that keeps them
+/// when due and read back the day after, shown hub by hub, and stopped
+/// when turned off.
+#[test]
+fn backups_at_a_hub_are_written_read_back_shown_and_turned_off_through_calls() {
+    let net = Net::backing();
+    let host = funded(&net, "keeper");
+    assert_eq!(call(&host, "hub_backups", Value::Null), json!(true));
+    let shown = call(&host, "hub_backup_status", Value::Null);
+    let shown = shown.as_array().unwrap();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0]["hub"], net.url.as_str());
+    assert_eq!(shown[0]["price_sat"], 2);
+    assert_eq!(shown[0]["kept_for_days"], 90);
+    assert_eq!(shown[0]["last_written_at"], Value::Null);
+
+    let round = host.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!(
+        (round["written"].as_u64(), round["failed"].as_u64()),
+        (Some(1), Some(0)),
+        "{round}"
+    );
+    let shown = call(&host, "hub_backup_status", Value::Null);
+    assert_eq!(shown[0]["parts"], 1, "{shown}");
+    assert!(shown[0]["last_written_at"].is_u64() && shown[0]["kept_until"].is_u64());
+
+    let next = host.hub_backup_round_at(late(1)).unwrap();
+    assert_eq!(next["audited"], 1, "{next}");
+    let shown = call(&host, "hub_backup_status", Value::Null);
+    assert_eq!(shown[0]["audit_ok"], true, "{shown}");
+
+    call(&host, "set_hub_backups", json!({"on": false}));
+    assert_eq!(call(&host, "hub_backups", Value::Null), json!(false));
+    let off = host.hub_backup_round_at(late(2)).unwrap();
+    assert_eq!(
+        (off["written"].as_u64(), off["audited"].as_u64()),
+        (Some(0), Some(0)),
+        "{off}"
+    );
+    call(&host, "set_hub_backups", json!({"on": true}));
+    assert_eq!(call(&host, "hub_backups", Value::Null), json!(true));
+}
+
+/// A hub keeping no backups has none to show; a round at it does nothing.
+#[test]
+fn a_hub_keeping_no_backups_has_none_to_show_or_write() {
+    let net = Net::new();
+    let host = funded(&net, "bare");
+    assert_eq!(call(&host, "hub_backup_status", Value::Null), json!([]));
+    let round = host.hub_backup_round_at(late(0)).unwrap();
+    assert_eq!(round["written"], 0, "{round}");
+}
+
+/// A wallet made again of the words alone restores its notes from the hub
+/// that kept its backup, given the hub's address; a hub that answers no
+/// backup says so and loses nothing.
+#[test]
+fn a_wallet_made_of_its_words_restores_its_notes_from_the_hubs() {
+    let net = Net::backing();
+    let host = funded(&net, "first");
+    host.hub_backup_round_at(late(0)).unwrap();
+    let words = call(&host, "words", Value::Null);
+
+    let (again, _) = start(&net.dir("again"));
+    call(
+        &again,
+        "restore",
+        json!({"network": "regtest", "words": words}),
+    );
+    let nothing = call(&again, "restore_from_hubs", json!({"urls": []}));
+    assert_eq!(nothing["made_at"], Value::Null, "{nothing}");
+    let bad = call(
+        &again,
+        "restore_from_hubs",
+        json!({"urls": ["http://127.0.0.1:1"]}),
+    );
+    assert_eq!(bad["made_at"], Value::Null, "{bad}");
+    assert_eq!(bad["problems"].as_array().unwrap().len(), 1, "{bad}");
+
+    let found = call(&again, "restore_from_hubs", json!({"urls": [net.url]}));
+    assert!(found["made_at"].is_u64(), "{found}");
+    assert_eq!(found["from"], net.url.as_str());
+    assert!(found["notes"].as_u64().unwrap() > 0, "{found}");
+    assert_eq!(
+        call(&again, "hubs", Value::Null).as_array().unwrap().len(),
+        1
+    );
+    let balance = call(&again, "balance", Value::Null);
+    assert!(balance["notes_msat"].as_u64().unwrap() > 0, "{balance}");
 }

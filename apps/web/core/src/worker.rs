@@ -28,7 +28,7 @@ use crate::{
     fetch::Fetch,
     filters::Filters,
     health::{Bitcoin, Health},
-    identities,
+    hubbackups, identities,
     metadata::{self, Metadata, Stored},
     moves,
     nostr_ops::Nostr,
@@ -172,6 +172,8 @@ struct Worker {
     bearers_looked: Option<Instant>,
     // How many such looks in a row no hub answered.
     bearers_unanswered: u32,
+    // When the backups at the hubs may next be written and read back.
+    hub_backups_next: Option<Instant>,
     // The contacts, as the settings file keeps them, where there is none
     // (a wallet kept in memory): gone with the wallet.
     contacts_in_memory: Option<String>,
@@ -346,6 +348,7 @@ impl Worker {
         self.relearned = None;
         self.bearers_looked = None;
         self.bearers_unanswered = 0;
+        self.hub_backups_next = None;
         self.health.forget();
         self.checking = false;
         self.chain_checked = false;
@@ -530,6 +533,49 @@ fn keeps_wallet_free(method: &str) -> bool {
 pub async fn round(progress: Option<js_sys::Function>) {
     round_of_the_wallet().await;
     catch_up(progress.as_ref()).await;
+    hub_backups().await;
+}
+
+/// The least time between two rounds of the backups at the hubs.
+const HUB_BACKUPS: Duration = Duration::from_secs(30 * 60);
+
+/// The backups at the hubs written where due and read back where an audit is
+/// due, at most every [`HUB_BACKUPS`], once the look in blocks has caught up
+/// (or there is none). Each hub has a time of day of its own, so most rounds
+/// do nothing; a failure is logged, and tried again by a later round.
+async fn hub_backups() {
+    let due = WORKER.with_borrow_mut(|worker| {
+        let caught_up = worker
+            .scan
+            .as_ref()
+            .is_none_or(|scan| scan.next > scan.height);
+        let due = caught_up
+            && worker
+                .hub_backups_next
+                .is_none_or(|next| Instant::now() >= next);
+        if due {
+            worker.hub_backups_next = Some(Instant::now() + HUB_BACKUPS);
+        }
+        due
+    });
+    if !due {
+        return;
+    }
+    let _busy = BUSY.lock().await;
+    let Ok(wallet) = current_wallet() else { return };
+    match hubbackups::round(wallet.as_ref(), now()).await {
+        Ok(done) => {
+            for why in &done.reasons {
+                tracing::warn!("a hub backup did not go through: {why}");
+            }
+            if done.written > 0 {
+                WORKER.with_borrow_mut(|worker| {
+                    worker.revision = worker.revision.saturating_add(1);
+                });
+            }
+        }
+        Err(e) => tracing::warn!("hub backups: {e}"),
+    }
 }
 
 async fn round_of_the_wallet() {
@@ -1744,6 +1790,12 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "export_hub" true (hub: String, code: String) => devices::export_hub(w()?.as_ref(), hub, &code)?;
         "exported_hubs" false () => devices::exported_hubs(w()?.as_ref())?;
         "unfreeze_hub" true (hub: String) => devices::unfreeze_hub(w()?.as_ref(), &hub)?;
+        // Backups at the hubs: written by the rounds unless turned off.
+        "hub_backups" false () => hubbackups::enabled(w()?.as_ref())?;
+        "set_hub_backups" true (on: bool) => hubbackups::set_enabled(w()?.as_ref(), on)?;
+        "hub_backup_status" false () => hubbackups::status(w()?.as_ref())?;
+        "restore_from_hubs" true (urls: Vec<String>) =>
+            hubbackups::restore(w()?.as_ref(), &urls, now()).await?;
         "bridges" false () => licash_mobile::bridges::list(w()?.as_ref()).map_err(Failure::from)?;
         // The wallet's own choice, kept: asked nothing of the network where a bridge is kept.
         "adopt_bridge" true (relays: Vec<String>) => {
