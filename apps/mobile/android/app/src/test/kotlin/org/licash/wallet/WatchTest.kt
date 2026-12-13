@@ -38,6 +38,7 @@ class WatchTest {
     private fun payout(steps: PayoutSteps) = Details.Payout(
         hub = "https://hub.example", provider = "https://swaps.example", address = "bc1q", coin = steps.coin,
         claim = steps.claim, failure = null, progress = steps, providerFeeMsat = 0u, claimFee = 0u, lockFeeMsat = 0u,
+        quotedAmount = 0uL, quotedClaimFee = 0uL, settlementKnown = false,
     )
 
     private fun deposit(paid: Boolean) = Details.Moved(

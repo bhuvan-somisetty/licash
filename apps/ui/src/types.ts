@@ -1052,8 +1052,15 @@ export type Details =
       failure: string | null;
       progress: PayoutSteps;
       provider_fee_msat: number;
+      /** In sat: the claim's confirmed fee when `settlement_known`, else its quote. */
       claim_fee: number;
       lock_fee_msat: number;
+      /** In sat: what was quoted before the payout was made. Absent from older hosts. */
+      quoted_amount?: number;
+      /** In sat: the claim fee as quoted. Absent from older hosts. */
+      quoted_claim_fee?: number;
+      /** Whether the amount and fees are the confirmed ones, not the quote. Absent from older hosts: not known. */
+      settlement_known?: boolean;
     }
   | { type: "contract"; hub: string; funding: string | null }
   /** `sent_by`: the transaction of the send that spent it, present only for a coin that was sent. */

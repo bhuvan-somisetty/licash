@@ -31,6 +31,7 @@ class DetailsTest {
     private fun payout(steps: PayoutSteps) = Details.Payout(
         hub = "https://hub.example", provider = "https://swaps.example", address = "bc1q", coin = steps.coin,
         claim = steps.claim, failure = null, progress = steps, providerFeeMsat = 0u, claimFee = 0u, lockFeeMsat = 0u,
+        quotedAmount = 0uL, quotedClaimFee = 0uL, settlementKnown = false,
     )
 
     private fun deposit(confirmations: UInt?, depth: UInt? = 2u) = Details.Moved(
@@ -75,6 +76,55 @@ class DetailsTest {
         assertEquals("On its way", status(under, false, payout(steps())))
         assertEquals("Sent. Confirming, about 10 min", status(under, false, payout(steps(claim = "t"))))
         assertEquals("Arrived", status(line(Kind.PAYOUT, State.DONE), false, payout(steps(claim = "t"))))
+    }
+
+    @Test
+    fun a_payout_done_cut_by_the_miners_shows_its_quote_and_says_why() {
+        val done = line(Kind.PAYOUT, State.DONE).copy(amountMsat = 90_000_000uL)
+        val cut = payout(steps(claim = "t")).copy(quotedAmount = 100_000uL, quotedClaimFee = 300uL, claimFee = 9_000uL, settlementKnown = true)
+        assertEquals(10_000_000uL, payoutShortfall(done, cut))
+        assertEquals(
+            "Bitcoin network fees rose after the quote: sending it cost 9,000 sat instead of 300 sat, " +
+                "so 10,000 sat less arrived.",
+            payoutSettlement(done, cut),
+        )
+        assertEquals(
+            "10,000 sat less arrived than quoted.",
+            payoutSettlement(done, cut.copy(claimFee = 300uL)),
+        )
+    }
+
+    @Test
+    fun a_payout_done_as_quoted_or_more_says_nothing() {
+        val done = line(Kind.PAYOUT, State.DONE).copy(amountMsat = 100_000_000uL)
+        val whole = payout(steps(claim = "t")).copy(quotedAmount = 100_000uL, quotedClaimFee = 300uL, claimFee = 300uL, settlementKnown = true)
+        assertEquals(0uL, payoutShortfall(done, whole))
+        assertNull(payoutSettlement(done, whole))
+        val more = done.copy(amountMsat = 101_000_000uL)
+        assertEquals(0uL, payoutShortfall(more, whole))
+        assertNull(payoutSettlement(more, whole))
+    }
+
+    @Test
+    fun a_payout_done_with_its_settlement_unknown_says_its_figures_are_the_quote() {
+        val done = line(Kind.PAYOUT, State.DONE).copy(amountMsat = 90_000_000uL)
+        val unknown = payout(steps(claim = "t")).copy(quotedAmount = 100_000uL, quotedClaimFee = 300uL, claimFee = 9_000uL, settlementKnown = false)
+        assertEquals("Amount and fee are as quoted. What arrived and its network fee were not recorded.", payoutSettlement(done, unknown))
+        // Never a reduction shown that is not known.
+        assertEquals(0uL, payoutShortfall(done, unknown))
+    }
+
+    @Test
+    fun a_payout_pending_or_failed_says_nothing_of_its_settlement() {
+        val cut = payout(steps()).copy(quotedAmount = 100_000uL, quotedClaimFee = 300uL, claimFee = 9_000uL, settlementKnown = true)
+        for (state in listOf(State.PENDING, State.FAILED)) {
+            val under = line(Kind.PAYOUT, state).copy(amountMsat = 90_000_000uL)
+            assertNull(payoutSettlement(under, cut))
+            assertNull(payoutSettlement(under, cut.copy(settlementKnown = false)))
+            assertEquals(0uL, payoutShortfall(under, cut))
+        }
+        assertEquals("On its way", status(line(Kind.PAYOUT), false, cut))
+        assertEquals("Arrived", status(line(Kind.PAYOUT, State.DONE), false, cut.copy(claim = "t")))
     }
 
     @Test

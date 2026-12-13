@@ -440,6 +440,30 @@ internal fun needs(
     }
 }
 
+/** What a payout done paid less than it was quoted, in msat; none unless its settlement is known. */
+internal fun payoutShortfall(activity: Activity, p: Details.Payout): ULong {
+    val quoted = satToMsat(p.quotedAmount)
+    return if (activity.state == State.DONE && p.settlementKnown && activity.amountMsat < quoted) quoted - activity.amountMsat else 0uL
+}
+
+/**
+ * What a payout done says of its figures: that the miners' rise cut what
+ * arrived below its quote, or that they are the quote, its actual unknown.
+ * Nothing of one pending or failed, nor of one paid as quoted.
+ */
+internal fun payoutSettlement(activity: Activity, p: Details.Payout): String? {
+    if (activity.state != State.DONE) return null
+    if (!p.settlementKnown) return "Amount and fee are as quoted. What arrived and its network fee were not recorded."
+    val short = payoutShortfall(activity, p)
+    return when {
+        short == 0uL -> null
+        p.claimFee > p.quotedClaimFee ->
+            "Bitcoin network fees rose after the quote: sending it cost ${sat(p.claimFee)} instead of " +
+                "${sat(p.quotedClaimFee)}, so ${msat(short)} less arrived."
+        else -> "${msat(short)} less arrived than quoted."
+    }
+}
+
 /** The confirmations of a transaction in block `height`, at `tip`. */
 private fun depthOf(height: UInt?, tip: UInt): Int =
     height?.let { if (tip >= it) (tip - it + 1u).toInt() else 0 } ?: 0
@@ -573,11 +597,11 @@ private fun Summary(
     val failed = activity.state == State.FAILED
     Group("") {
         // What it cost on top, and what it came to: nothing of one that failed.
-        val costs = @Composable { breakdown: FeeBreakdown ->
+        val costs = @Composable { breakdown: FeeBreakdown, label: String ->
             if (!failed) {
                 // The fee and the total, read against each other: to the same decimals.
                 val (fee, total) = msatGroup(listOf(activity.feeMsat, activity.amountMsat + activity.feeMsat))
-                FeeLine("Fee", activity.feeMsat, activity.amountMsat, value = if (activity.feeMsat == 0uL) "None" else fee, breakdown = breakdown)
+                FeeLine(label, activity.feeMsat, activity.amountMsat, value = if (activity.feeMsat == 0uL) "None" else fee, breakdown = breakdown)
                 if (activity.feeMsat > 0uL) Line("Total", total, tag = "total")
             }
         }
@@ -586,7 +610,7 @@ private fun Summary(
             Line("From", "Contract at ${name(activity.detail)}", tag = "closed-from")
             Line("To", "Onchain", tag = "closed-to")
         } else if (activity.kind == Kind.DUST_DONATION) {
-            costs(recordedFee(activity.amountMsat, activity.feeMsat))
+            costs(recordedFee(activity.amountMsat, activity.feeMsat), "Fee")
             Line("To", name((details as? Details.Notes)?.hub ?: activity.detail), tag = "donated-to")
         } else when (details) {
             is Details.Moved -> {
@@ -613,13 +637,19 @@ private fun Summary(
                 if (failed) {
                     FeeLine("Refund fee", activity.feeMsat, activity.amountMsat, value = msat(activity.feeMsat), breakdown = recordedFee(activity.amountMsat, activity.feeMsat))
                 } else {
-                    costs(recordedFee(activity.amountMsat, activity.feeMsat))
+                    costs(recordedFee(activity.amountMsat, activity.feeMsat), "Fee")
                 }
                 Line("From", name(details.hub))
                 Line("Through", host(details.provider), tag = "through")
             }
             is Details.Payout -> {
-                costs(payoutFee(activity.amountMsat, activity.feeMsat, details.lockFeeMsat, details.providerFeeMsat, satToMsat(details.claimFee), quoted = false))
+                val asQuoted = activity.state == State.DONE && !details.settlementKnown
+                costs(
+                    payoutFee(activity.amountMsat, activity.feeMsat, details.lockFeeMsat, details.providerFeeMsat, satToMsat(details.claimFee), quoted = asQuoted),
+                    if (asQuoted) "Fee, as quoted" else "Fee",
+                )
+                if (payoutShortfall(activity, details) > 0uL) Line("Quoted", sat(details.quotedAmount), tag = "payout-quoted")
+                payoutSettlement(activity, details)?.let { Say(it) }
                 Line("To", short(details.address), tag = "to")
                 Line("From", name(details.hub))
                 if (developer) Line("Through", host(details.provider))
@@ -639,13 +669,13 @@ private fun Summary(
                 Line("At", name(details.hub), tag = "at")
             }
             is Details.Swap -> {
-                costs(swapFee(activity.amountMsat, activity.feeMsat, details.lockFeeMsat, details.providerFeeMsat))
+                costs(swapFee(activity.amountMsat, activity.feeMsat, details.lockFeeMsat, details.providerFeeMsat), "Fee")
                 Line("From", name(details.from))
                 Line("To", name(details.to))
                 if (developer) Line("Through", host(details.provider))
             }
             else -> if (activity.kind == Kind.SENT || activity.kind == Kind.BEARER || activity.kind == Kind.SENT_TO_SELF) {
-                costs(recordedFee(activity.amountMsat, activity.feeMsat))
+                costs(recordedFee(activity.amountMsat, activity.feeMsat), "Fee")
                 (details as? Details.Notes)?.let { Line("From", name(it.hub)) }
             } else {
                 // A note taken: its amount as it was, less what taking it cost.

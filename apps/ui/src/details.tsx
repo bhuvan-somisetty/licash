@@ -153,6 +153,34 @@ export function needsOf(a: Activity, p: PayoutSteps, advanced: boolean, secs = 6
   return `Open the app within ${blocksSpan(by - p.tip, secs)} to finish it${block}`;
 }
 
+/** How a finished payout's numbers stand against its quote: confirmed (maybe reduced by a rise of the mining fee) or only the quote. */
+export interface PayoutSettlement {
+  /** The numbers shown are the quote; what was finally paid is not known. */
+  quoted: boolean;
+  /** msat sent less than quoted, for a confirmed payout. */
+  reducedMsat: number;
+  quotedAmount: number | null;
+  quotedClaimFee: number | null;
+}
+
+/** A done payout's settlement, null for one pending or failed (those say nothing of it). A host that does not say it is confirmed leaves it unknown. */
+export function payoutSettlement(a: Activity, d: Extract<Details, { type: "payout" }>): PayoutSettlement | null {
+  if (a.state !== "done") return null;
+  const quotedAmount = d.quoted_amount ?? null;
+  const quotedClaimFee = d.quoted_claim_fee ?? null;
+  if (d.settlement_known !== true) return { quoted: true, reducedMsat: 0, quotedAmount, quotedClaimFee };
+  const reducedMsat = quotedAmount === null ? 0 : Math.max(0, quotedAmount * 1000 - a.amount_msat);
+  return { quoted: false, reducedMsat, quotedAmount, quotedClaimFee };
+}
+
+const UNKNOWN_SETTLEMENT = "Quoted, actual unknown. The amount and fees are what was quoted; the final ones were not reported to this app.";
+
+/** Why a payout paid less than it was quoted to: the mining fee of its claim rose. */
+export function reducedWords(s: PayoutSettlement, claimFee: number): string {
+  const claim = s.quotedClaimFee === null ? "" : ` Mining fee: ${sat(s.quotedClaimFee)} quoted, ${sat(claimFee)} paid.`;
+  return `The mining fee rose after the quote, so ${msat(s.reducedMsat)} less was sent than quoted.${claim}`;
+}
+
 const at = (seconds: number) => new Date(seconds * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 const shorten = (address: string) => (address.length <= 20 ? address : `${address.slice(0, 10)}…${address.slice(-8)}`);
 
@@ -207,6 +235,7 @@ export function DetailsPage() {
   const failed = activity.state === "failed";
   const sign = isComing ? "+" : signOf(activity.kind, activity.state);
   const needs = details?.type === "payout" ? needsOf(activity, details.progress, advanced, secs) : null;
+  const amountQuoted = details?.type === "payout" && payoutSettlement(activity, details)?.quoted === true;
   const contact = names[keyOf(activity)];
   const noted = activity.kind === "sent" || activity.kind === "received";
   // The transaction it is, as Android links it: its own coin, else a payout's claim or the provider's coin, else a vault's funding.
@@ -231,7 +260,7 @@ export function DetailsPage() {
             <span class="figure-number">
               <Value value={`${sign}${msatDigits(activity.amount_msat)}`} />
             </span>
-            <span class="figure-unit"> sat</span>
+            <span class="figure-unit">{amountQuoted ? " sat, quoted" : " sat"}</span>
           </>
         )}
       </div>
@@ -298,13 +327,13 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
   const { activity: a, details: d, advanced } = props;
   const failed = a.state === "failed";
   // The fee and the total, read against each other: to the same decimals (Details.kt).
-  const costs = (parts: FeeBreakdown = recordedFee(a.amount_msat, a.fee_msat), fee = a.fee_msat) => {
+  const costs = (parts: FeeBreakdown = recordedFee(a.amount_msat, a.fee_msat), fee = a.fee_msat, quoted = false) => {
     if (failed) return null;
     const [said, total] = msatGroup([fee, a.amount_msat + fee]) as [string, string];
     return (
       <>
-        <Fee label="Fee" fee={fee} of={a.amount_msat} said={said} parts={parts} testid="fee" />
-        {fee > 0 ? <Line label="Total" value={total} testid="total" /> : null}
+        <Fee label={quoted ? "Fee, quoted" : "Fee"} fee={fee} of={a.amount_msat} said={said} parts={parts} testid="fee" />
+        {fee > 0 ? <Line label={quoted ? "Total, quoted" : "Total"} value={total} testid="total" /> : null}
       </>
     );
   };
@@ -368,16 +397,25 @@ function Summary(props: { activity: Activity; details: Details | null; contract?
           </>
         );
         break;
-      case "payout":
+      case "payout": {
+        const settled = payoutSettlement(a, d);
         rows = (
           <>
-            {costs(payoutFee(a.amount_msat, a.fee_msat, d.lock_fee_msat, d.provider_fee_msat, d.claim_fee * 1000, false))}
+            {costs(payoutFee(a.amount_msat, a.fee_msat, d.lock_fee_msat, d.provider_fee_msat, d.claim_fee * 1000, settled?.quoted ?? false), a.fee_msat, settled?.quoted ?? false)}
+            {settled?.quoted ? <Say text={UNKNOWN_SETTLEMENT} /> : null}
+            {settled && !settled.quoted && settled.reducedMsat > 0 && settled.quotedAmount !== null ? (
+              <>
+                <Line label="Quoted amount" value={sat(settled.quotedAmount)} testid="payout-quoted" />
+                <Say text={reducedWords(settled, d.claim_fee)} />
+              </>
+            ) : null}
             <Line label="To" value={shorten(d.address)} testid="to" />
             {hub("From", d.hub)}
             {advanced ? <Line label="Through" value={<Host url={d.provider} />} /> : null}
           </>
         );
         break;
+      }
       case "invoice": {
         const asks = d.asks_msat !== null && d.asks_msat > a.amount_msat ? d.asks_msat - a.amount_msat : 0;
         rows = (

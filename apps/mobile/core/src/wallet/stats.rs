@@ -101,7 +101,7 @@ pub struct StatEvent {
     pub hub_fee_msat: Option<u64>,
     /// Of `fee_msat`, what a swap provider took, its miners' fee included.
     pub provider_fee_msat: Option<u64>,
-    /// Of `fee_msat`, the claim's on Bitcoin, as budgeted.
+    /// Of `fee_msat`, the wallet's share of the claim fee, if confirmed and recorded.
     pub network_fee_msat: Option<u64>,
 }
 
@@ -522,7 +522,7 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
                     let hub = lock_fee(records, p.lock.as_ref());
                     event.hub_fee_msat = Some(hub);
                     event.provider_fee_msat = Some(p.fee.msat());
-                    event.network_fee_msat = Some(onchain_msat(p.budget));
+                    event.network_fee_msat = p.settlement.map(|s| onchain_msat(s.fee));
                 }
             }
         }

@@ -662,8 +662,11 @@ fn payout_details<T: Transport>(
         failure,
         progress: payout_steps(wallet.payout_progress(hash)?, tip),
         provider_fee_msat: payout.fee.msat(),
-        claim_fee: payout.budget,
+        claim_fee: payout.settlement.map_or(payout.budget, |s| s.fee),
         lock_fee_msat: lock_fee.msat(),
+        quoted_amount: payout.amount,
+        quoted_claim_fee: payout.budget,
+        settlement_known: payout.settlement.is_some(),
     })
 }
 
@@ -702,7 +705,7 @@ fn payout_steps(progress: PayoutProgress, tip: u32) -> PayoutSteps {
 /// it costs on top, `lock_fee` the hub's; nothing once it failed, its
 /// notes back once its lock expires.
 pub fn payout_activity(payout: &licash_wallet::Payout, lock_fee: Msat) -> Activity {
-    let fee = crate::onchain(payout.budget)
+    let fee = crate::onchain(payout.settlement.map_or(payout.budget, |s| s.fee))
         .saturating_add(payout.fee)
         .saturating_add(lock_fee);
     let (state, detail, fee) = match &payout.state {
@@ -714,7 +717,7 @@ pub fn payout_activity(payout: &licash_wallet::Payout, lock_fee: Msat) -> Activi
         id: payout.hash.clone(),
         kind: Kind::Payout,
         state,
-        amount_msat: onchain_msat(payout.amount),
+        amount_msat: onchain_msat(payout.settlement.map_or(payout.amount, |s| s.amount)),
         fee_msat: fee.msat(),
         detail,
         at: Some(payout.created_at),
@@ -1072,6 +1075,42 @@ fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_higher_claim_fee_reduces_the_recorded_payout_without_changing_the_total() {
+        let txid = "34".repeat(32).parse().unwrap();
+        let mut payout = licash_wallet::Payout {
+            hash: "56".repeat(32),
+            provider: "provider".into(),
+            from: "hub".into(),
+            address: "address".into(),
+            amount: 10_000,
+            budget: 930,
+            fee: Msat::sats(51),
+            lock: None,
+            funding: None,
+            claim: Some(txid),
+            settlement: None,
+            state: PayoutState::Done,
+            created_at: 1,
+        };
+        let activity = |p| payout_activity(p, Msat::from_msat(1_100));
+        let quoted = activity(&payout);
+        assert_eq!(quoted.amount_msat, 10_000_000);
+        payout.settlement = Some(licash_wallet::PayoutSettlement {
+            txid,
+            amount: 330,
+            fee: 10_600,
+            miner_fee: 10_800,
+        });
+        let paid = activity(&payout);
+        assert_eq!(paid.amount_msat, 330_000);
+        assert_eq!(paid.fee_msat, 10_652_100);
+        assert_eq!(
+            paid.amount_msat + paid.fee_msat,
+            quoted.amount_msat + quoted.fee_msat
+        );
+    }
 
     #[test]
     fn a_bridge_top_up_is_named_not_shown_with_the_key_of_its_account() {

@@ -1711,6 +1711,9 @@ pub enum Details {
         provider_fee_msat: u64,
         claim_fee: u64,
         lock_fee_msat: u64,
+        quoted_amount: u64,
+        quoted_claim_fee: u64,
+        settlement_known: bool,
     },
     /// A recovery contract opened at `hub`, by its `funding`'s id once
     /// signed: none while it is being opened, or if given up before.
