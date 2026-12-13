@@ -84,7 +84,8 @@ export const state: HostState = {
       "at": 1700000000,
       "memo": "coffee",
       "from": null,
-      "code": null
+      "code": null,
+      "to": null
     }
   ],
   "exits": [],
@@ -139,7 +140,8 @@ export const history: Activity[] = [
     "at": 1700000000,
     "memo": "coffee",
     "from": null,
-    "code": null
+    "code": null,
+    "to": null
   }
 ];
 export const upgrade: UpgradeSummary = {
@@ -370,6 +372,7 @@ export const payout: PayoutQuote = {
   "provider_fee_msat": 100000,
   "claim_fee": 150,
   "lock_fee_msat": 1000,
+  "least_amount": 7600,
   "hub": "https://hub.example",
   "provider": "https://swaps.example",
   "provider_name": "Swaps",
@@ -774,6 +777,7 @@ export const paidQuote: PaidContractQuote = {
     "depth": 1,
     "fee_msat": 300000,
     "hub": "https://hub.example",
+    "least_amount": 7600,
     "lock_fee_msat": 1000,
     "provider": "https://swaps.example",
     "provider_fee_msat": 100000,

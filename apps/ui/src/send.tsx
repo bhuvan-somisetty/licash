@@ -45,6 +45,7 @@ import {
   sendIntent,
   shortAddress,
   shortCode,
+  spikeLeast,
   takes,
   takesWords,
 } from "./send-logic";
@@ -729,7 +730,12 @@ export function Send() {
           arrives={arrives(q.depth, secs).replace(/^./, (c) => c.toUpperCase())}
           parts={payoutFee(q.amount * 1000, q.fee_msat, q.lock_fee_msat, q.provider_fee_msat, q.claim_fee * 1000, true)}
           to={q.address === own ? "This wallet" : shortAddress(q.address)}
-          rows={several ? <Line label="From" value={<Host url={q.hub} />} /> : null}
+          rows={
+            <>
+              {several ? <Line label="From" value={<Host url={q.hub} />} /> : null}
+              {spikeLeast(q) ? <Line label="If fees spike" value={spikeLeast(q)} testid="spike-least" /> : null}
+            </>
+          }
           providers={advanced ? <Providers load={offers} /> : null}
         />
       );

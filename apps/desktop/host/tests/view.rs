@@ -54,6 +54,7 @@ fn payout() -> PayoutQuote {
         provider_fee_msat: 100_000,
         claim_fee: 150,
         lock_fee_msat: 1_000,
+        least_amount: 7_600,
         hub: "https://hub.example".into(),
         provider: "https://swaps.example".into(),
         provider_name: Some("Swaps".into()),

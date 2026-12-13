@@ -424,7 +424,7 @@ mod tests {
             "payout": {
                 "address": "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "amount": 10000,
                 "fee_msat": 0, "provider_fee_msat": 0, "claim_fee": 0, "lock_fee_msat": 0,
-                "hub": "https://nowhere.test", "provider": "https://provider.test",
+                "least_amount": 10000, "hub": "https://nowhere.test", "provider": "https://provider.test",
                 "provider_name": null, "depth": 1
             }
         });

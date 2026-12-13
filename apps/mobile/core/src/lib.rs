@@ -1183,6 +1183,10 @@ pub struct PayoutQuote {
     pub provider_fee_msat: u64,
     pub claim_fee: u64,
     pub lock_fee_msat: u64,
+    /// The least the address gets, in sat: should the claim be in no
+    /// block as the provider's coin times out, it is made again at a
+    /// higher fee, up to many times `claim_fee`, the address paid less.
+    pub least_amount: u64,
     pub hub: String,
     /// The provider, by its URL, and the name it announced, if any.
     pub provider: String,

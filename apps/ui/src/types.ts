@@ -349,6 +349,8 @@ export interface PayoutQuote {
   provider_fee_msat: number;
   claim_fee: number;
   lock_fee_msat: number;
+  /** The least the address gets, in sat, should fees spike before the claim confirms. */
+  least_amount: number;
   hub: string;
   provider: string;
   provider_name: string | null;

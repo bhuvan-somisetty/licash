@@ -168,6 +168,7 @@ mod tests {
                 provider_fee_msat: 0,
                 claim_fee: 0,
                 lock_fee_msat: 0,
+                least_amount: 10_000,
                 hub: "https://nowhere.test".into(),
                 provider: "https://provider.test".into(),
                 provider_name: None,

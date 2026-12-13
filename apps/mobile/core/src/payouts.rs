@@ -310,6 +310,7 @@ pub async fn offer<T: Transport>(
         provider_fee_msat: quote.fee.msat(),
         claim_fee: quote.budget,
         lock_fee_msat: quote.lock_fee.msat(),
+        least_amount: quote.least_amount,
         hub: hub.clone(),
         provider: url,
         provider_name: name,

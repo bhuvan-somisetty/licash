@@ -125,6 +125,11 @@ export function payoutOffer(o: PayoutQuote, current: string): Offer {
   return { name: o.provider_name ?? shortHost(o.provider), cost: feeOf(o.fee_msat, o.amount * 1000), detail: null, current: o.provider === current };
 }
 
+/** What a payout's address gets at least should fees spike before its claim confirms (Send.kt `spikeLeast`): nothing said if no less than the amount. */
+export function spikeLeast(q: PayoutQuote): string | null {
+  return q.least_amount < q.amount ? `At least ${sat(q.least_amount)} arrives` : null;
+}
+
 /**
  * The base of the block explorer of `network`, as Android links it: the one
  * chosen in Settings (an address, or none), else the network's own, none for

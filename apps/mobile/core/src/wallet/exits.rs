@@ -285,6 +285,7 @@ mod tests {
             provider_fee_msat: fee_msat,
             claim_fee: 0,
             lock_fee_msat: 0,
+            least_amount: amount,
             hub: "https://hub.test".into(),
             provider: provider.into(),
             provider_name: None,
