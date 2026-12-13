@@ -2202,6 +2202,8 @@ mod tests {
         *hub = Hub::load(&h, ctx).unwrap();
         assert_eq!(holder.to_bytes(), a);
         assert_eq!(hub.to_bytes(), h);
+        let compact = Holder::load_compact(&holder.to_compact_bytes(), &[1; 32], ctx).unwrap();
+        assert_eq!(compact.to_bytes(), a);
     }
     pub(super) fn sign_deposit(
         tx: &mut Transaction,
@@ -3694,6 +3696,54 @@ mod tests {
         forged.input[0].witness = Witness::from_slice(&items);
         assert!(ho.babe.assertion(&forged).is_err());
         let _ = ctx;
+    }
+
+    /// A compact snapshot leaves out the dealing, which the seed regenerates:
+    /// it loads to the same contract, under no other seed, and the whole and
+    /// the compact formats are not taken for each other.
+    #[test]
+    fn a_compact_snapshot_regenerates_its_dealing_and_is_not_a_whole_one() {
+        let (a, _, ctx, _) = funded_opening(&testing::base(&[3; 32]));
+        let whole = a.to_bytes();
+        let compact = a.to_compact_bytes();
+        let loaded = Holder::load_compact(&compact, &[1; 32], &ctx).unwrap();
+        assert_eq!(loaded.to_bytes(), whole);
+        assert_eq!(loaded.to_compact_bytes(), compact);
+        let commit = a.commit.as_ref().unwrap();
+        let dealing = {
+            let mut w = wire::Writer::default();
+            w.dealing(&commit.dealing);
+            w.0.len()
+        };
+        let sizes = format!(
+            "whole {} compact {} dealing {dealing} offer {} terms {} open {} hmsg {} commitments {}",
+            whole.len(),
+            compact.len(),
+            a.offer.as_ref().unwrap().encode().len(),
+            a.terms.as_ref().unwrap().encode().len(),
+            a.open.encode().len(),
+            a.hmsg.len() * 32,
+            commit.commitments.len() * 32,
+        );
+        println!("{sizes}");
+        assert_eq!(whole.len() - compact.len(), dealing);
+        assert!(compact.len() < whole.len() * 2 / 3, "{sizes}");
+        let e = Holder::load_compact(&compact, &[2; 32], &ctx)
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("another seed"), "{e}");
+        let e = Holder::load_compact(&whole, &[1; 32], &ctx).err().unwrap();
+        assert!(e.to_string().contains("not opening state"), "{e}");
+        let e = Holder::load(&compact, &[1; 32], &ctx).err().unwrap();
+        assert!(e.to_string().contains("not opening state"), "{e}");
+        assert!(Holder::reserve(&compact).is_err());
+        assert!(Hub::load(&compact, &ctx).is_err());
+        let mut cut = compact[..compact.len() - 32].to_vec();
+        cut[10] ^= 1;
+        let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&cut);
+        cut.extend_from_slice(digest.as_byte_array());
+        assert!(Holder::load_compact(&cut, &[1; 32], &ctx).is_err());
+        assert!(Holder::load_compact(&compact[..compact.len() - 1], &[1; 32], &ctx).is_err());
     }
 
     /// One complete opening, restarted at every boundary. It also exercises

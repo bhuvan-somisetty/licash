@@ -8,6 +8,10 @@ use crate::wire::{Reader, Writer};
 use lichen_btc::bitcoin::hashes::sha256;
 
 const MAGIC: [u8; 4] = *b"LCOS";
+/// The magic of a compact snapshot ([`Holder::to_compact_bytes`]): the
+/// format numbers are the full one's, the header says the dealing is left
+/// out. [`Holder::load`] and [`Hub::load`] refuse it as not opening state.
+const COMPACT: [u8; 4] = *b"LCOC";
 /// 10: of a contract of value notes, its Base of form 8 (its proofs verify
 /// under SP1's Groth16 setup). 9 and 8, before, are of notes in
 /// denominations: refused by name, played to their end by the release
@@ -61,9 +65,9 @@ fn keyed(format: u16, open: Option<&wire::Open>) -> Result<()> {
     );
     Ok(())
 }
-fn begin(side: u8, phase: u8, format: u16) -> Writer {
+fn begin(magic: [u8; 4], side: u8, phase: u8, format: u16) -> Writer {
     let mut w = Writer::default();
-    w.bytes(&MAGIC);
+    w.bytes(&magic);
     w.u16(format);
     w.u8(DERIVATION);
     w.u8(side);
@@ -77,6 +81,9 @@ fn finish(mut w: Writer) -> Vec<u8> {
 }
 /// A snapshot's body after its header, its phase and its format.
 fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u16)> {
+    read_as(MAGIC, bytes, side)
+}
+fn read_as(magic: [u8; 4], bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u16)> {
     ensure!(bytes.len() >= 41, "state cut short");
     let (body, digest) = bytes.split_at(bytes.len() - 32);
     ensure!(
@@ -84,7 +91,7 @@ fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u16)> {
         "state checksum mismatch"
     );
     let mut r = Reader(body);
-    ensure!(r.array::<4>()? == MAGIC, "not opening state");
+    ensure!(r.array::<4>()? == magic, "not opening state");
     let format = r.u16()?;
     ensure!(
         format > WHOLE_SATOSHIS,
@@ -124,6 +131,27 @@ fn get<T>(r: &mut Reader<'_>, decode: impl FnOnce(&[u8]) -> Result<T>) -> Result
         1 => Ok(Some(decode(r.blob()?)?)),
         _ => bail!("invalid state flag"),
     }
+}
+/// A commit without its dealing: her public keys and the commitments.
+fn commit_without_dealing(c: &wire::Commit) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.holder_pub(&c.holder);
+    w.hashes(&c.commitments);
+    w.0
+}
+/// A commit read as [`commit_without_dealing`] wrote it, its dealing empty
+/// until [`Holder::restore`] regenerates it.
+fn commit_missing_dealing(bytes: &[u8]) -> Result<wire::Commit> {
+    let mut r = Reader(bytes);
+    let commit = wire::Commit {
+        holder: r.holder_pub()?,
+        commitments: r.hashes()?,
+        dealing: lichen_babe::vsss::Dealing {
+            commitments: Vec::new(),
+        },
+    };
+    r.end()?;
+    Ok(commit)
 }
 fn tx(bytes: &[u8]) -> Result<Transaction> {
     Ok(lichen_btc::bitcoin::consensus::deserialize(bytes)?)
@@ -176,14 +204,33 @@ impl Holder {
         Ok(r.quote()?.graph.reserve_alice)
     }
 
+    /// Every section of the contract, the dealing included: what
+    /// [`Holder::load`] reads.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = begin(0, self.phase() as u8, format_of(Some(&self.open)));
+        self.write(MAGIC, wire::Commit::encode)
+    }
+    /// The snapshot of [`Holder::to_bytes`] without the dealing, which her
+    /// seed and the contract's id regenerate ([`Holder::load_compact`]): the
+    /// commit keeps her public keys and her commitments, and the dealing's
+    /// commitments to the polynomials' coefficients, a share of the
+    /// snapshot that grows with the instances, are left out. The rest stays,
+    /// as none of it follows from her seed alone: the hashlocks and the
+    /// commitments are the garbled instances' (rebuilt only by garbling
+    /// them again), and the hub's signatures and adaptor presignatures, the
+    /// graph's offer, are the hub's. The header's magic is `LCOC`, not
+    /// `LCOS`: [`Holder::load`] refuses a compact snapshot, and
+    /// [`Holder::load_compact`] a whole one.
+    pub fn to_compact_bytes(&self) -> Vec<u8> {
+        self.write(COMPACT, commit_without_dealing)
+    }
+    fn write(&self, magic: [u8; 4], commit: impl FnOnce(&wire::Commit) -> Vec<u8>) -> Vec<u8> {
+        let mut w = begin(magic, 0, self.phase() as u8, format_of(Some(&self.open)));
         w.bytes(&self.id);
         w.quote(&self.quote);
         w.blob(&self.checkpoint.to_bytes());
         w.blob(&self.open.encode());
         put(&mut w, self.terms.as_ref(), wire::Terms::encode);
-        put(&mut w, self.commit.as_ref(), wire::Commit::encode);
+        put(&mut w, self.commit.as_ref(), commit);
         w.hashes(&self.hmsg);
         put(&mut w, self.kept.as_ref(), |k| {
             wire::Choose { kept: k.clone() }.encode()
@@ -198,7 +245,17 @@ impl Holder {
         finish(w)
     }
     pub fn load(bytes: &[u8], seed: &[u8; 32], ctx: &Context) -> Result<Self> {
-        let (mut r, phase, format) = read(bytes, 0)?;
+        Self::restore(MAGIC, bytes, seed, ctx)
+    }
+    /// A snapshot of [`Holder::to_compact_bytes`], its dealing regenerated
+    /// from `seed` and the contract's id, then checked as
+    /// [`Holder::load`] checks a whole one: another seed is refused.
+    pub fn load_compact(bytes: &[u8], seed: &[u8; 32], ctx: &Context) -> Result<Self> {
+        Self::restore(COMPACT, bytes, seed, ctx)
+    }
+    fn restore(magic: [u8; 4], bytes: &[u8], seed: &[u8; 32], ctx: &Context) -> Result<Self> {
+        let compact = magic == COMPACT;
+        let (mut r, phase, format) = read_as(magic, bytes, 0)?;
         let phase = *Phase::ALL
             .get(phase as usize)
             .context("unknown holder phase")?;
@@ -208,7 +265,10 @@ impl Holder {
         let open = wire::Open::decode(r.blob()?)?;
         keyed(format, Some(&open))?;
         let terms = get(&mut r, wire::Terms::decode)?;
-        let commit = get(&mut r, wire::Commit::decode)?;
+        let commit = match compact {
+            true => get(&mut r, commit_missing_dealing)?,
+            false => get(&mut r, wire::Commit::decode)?,
+        };
         let hmsg = r.hashes()?;
         let kept = get(&mut r, |b| Ok(wire::Choose::decode(b)?.kept))?;
         let offer = get(&mut r, wire::Offer::decode)?;
@@ -221,7 +281,7 @@ impl Holder {
             ))
         })?;
         r.end()?;
-        let h = Self {
+        let mut h = Self {
             id,
             keys: HolderKeys::derive(seed, &id),
             quote,
@@ -272,10 +332,14 @@ impl Holder {
                 c.holder == h.keys.public() && c.commitments.len() == n && h.hmsg.len() == n,
                 "invalid stored commitments"
             );
-            ensure!(
-                c.dealing == *h.garbler()?.dealing(),
-                "stored dealing of another garbler"
-            );
+            let dealing = h.garbler()?.dealing().clone();
+            match compact {
+                true => h.commit.as_mut().unwrap().dealing = dealing,
+                false => ensure!(
+                    h.commit.as_ref().unwrap().dealing == dealing,
+                    "stored dealing of another garbler"
+                ),
+            }
         } else {
             ensure!(h.hmsg.is_empty(), "hashlocks before terms");
         }
@@ -352,7 +416,7 @@ impl Holder {
 
 impl Hub {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = begin(1, self.phase() as u8, format_of(self.open.as_ref()));
+        let mut w = begin(MAGIC, 1, self.phase() as u8, format_of(self.open.as_ref()));
         w.bytes(&self.secret);
         w.quote(&self.quote);
         put(&mut w, self.id.as_ref(), |id| id.to_vec());
