@@ -32,22 +32,18 @@ pub fn stats<T: Transport>(
     Ok(shared::stats(wallet, parts)?)
 }
 
+type ContractStats = (HashMap<String, (u64, u64)>, Vec<Txid>);
+
 /// What each contract protects and costs, and the transactions funding
 /// those signed, as the Android core counts them: none without the `vaults`
 /// feature.
 #[cfg(feature = "vaults")]
-fn of_contracts<T: Transport>(
-    wallet: &Wallet<T>,
-    tip: u32,
-) -> Result<(HashMap<String, (u64, u64)>, Vec<Txid>), Failure> {
+fn of_contracts<T: Transport>(wallet: &Wallet<T>, tip: u32) -> Result<ContractStats, Failure> {
     Ok(licash_mobile::contracts::stats_of_contracts(wallet, tip)?)
 }
 
 #[cfg(not(feature = "vaults"))]
-fn of_contracts<T: Transport>(
-    _wallet: &Wallet<T>,
-    _tip: u32,
-) -> Result<(HashMap<String, (u64, u64)>, Vec<Txid>), Failure> {
+fn of_contracts<T: Transport>(_wallet: &Wallet<T>, _tip: u32) -> Result<ContractStats, Failure> {
     Ok((HashMap::new(), Vec::new()))
 }
 
