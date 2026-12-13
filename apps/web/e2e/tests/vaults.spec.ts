@@ -13,7 +13,7 @@
 // screen polls) take. All are always printed, with each wait over a second.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { ESPLORA, serveEsplora } from "../esplora";
+import { calmFees, ESPLORA, serveEsplora, type FeeSchedule } from "../esplora";
 import { confirmations, mine } from "../stack";
 import { hubLends, persistentContext, probeWorker, sats, vaultHelper, workerCall } from "../vault-stack";
 
@@ -132,6 +132,26 @@ async function untroubled(page: Page) {
   await page.getByTestId("connections").click();
   await expect(page.getByTestId("link-bitcoin")).toBeVisible();
   await expect(page.getByTestId("link-bitcoin")).not.toContainText("Carrying on contracts");
+}
+
+/**
+ * What the force close sheet says of the first vault, once its fees were checked (the chain source asked for them), and
+ * the sheet closed again, the page on Home.
+ */
+async function forceSheetSays(page: Page, fees: FeeSchedule): Promise<string> {
+  const asked = fees.asked;
+  await page.getByRole("button", { name: "Home" }).click();
+  await page.getByTestId("to-money").click();
+  await page.getByTestId("to-vaults").click();
+  await page.getByTestId("contract-toggle").click();
+  await page.getByTestId("force-close").click();
+  await expect(page.getByText("Checking the network's fees…")).toHaveCount(0, { timeout: MINUTE });
+  expect(fees.asked, "the check read the chain source's estimates").toBeGreaterThan(asked);
+  const said = (await page.getByRole("dialog").textContent()) ?? "";
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("force-close-confirm")).toHaveCount(0);
+  await page.getByRole("button", { name: "Home" }).click();
+  return said;
 }
 
 /** The vault's state on its card, or "gone" if the page shows none. */
@@ -315,7 +335,8 @@ test("a vault is opened in the background, shows on its hub's page, and is close
 test("a vault is forced closed: its fees are checked, its claim made, and its request published", async ({ browser }) => {
   test.setTimeout(25 * MINUTE);
   const { context, page } = await watched(browser);
-  const esplora = await serveEsplora();
+  const fees = calmFees();
+  const esplora = await serveEsplora(fees);
   try {
     await fundedWallet(page);
     // Forcing is for advanced mode.
@@ -336,8 +357,33 @@ test("a vault is forced closed: its fees are checked, its claim made, and its re
     await expect(page.getByTestId("force-close-confirm")).toHaveCount(0);
     expect(await stood(page)).toBe("Protecting");
 
-    // Coins of hers on Bitcoin: asked again, it is made.
+    // Coins of hers on Bitcoin: its fees are checked as they move, then it is made.
     await coinsForForcedClose(page);
+
+    // Quiet fees: nothing to warn of in the claim's fees.
+    const high = /Fees are high now/;
+    const blind = /fees could not be checked now/i;
+    const quiet = await forceSheetSays(page, fees);
+    expect(quiet).not.toMatch(high);
+    expect(quiet).not.toMatch(blind);
+    // A spike past what the wallet takes for an estimate: the claim, paid from her coins at its floor, is warned to wait
+    // for fees to fall, in words, and the close is not refused.
+    fees.estimates = { "1": 5_000, "6": 5_000, "144": 5_000 };
+    const spiked = await forceSheetSays(page, fees);
+    expect(spiked).toMatch(high);
+    expect(spiked).toContain("waits for fees to fall");
+    // The source cannot say: the check says so, rather than reading quiet.
+    fees.down = true;
+    const unchecked = await forceSheetSays(page, fees);
+    expect(unchecked).toMatch(blind);
+    expect(unchecked).not.toMatch(high);
+    // Fees fall: the warnings are gone, and the close is made.
+    fees.down = false;
+    fees.estimates = { "1": 2, "6": 2, "144": 2 };
+    const fallen = await forceSheetSays(page, fees);
+    expect(fallen).not.toMatch(high);
+    expect(fallen).not.toMatch(blind);
+
     await page.getByTestId("to-money").click();
     await page.getByTestId("to-vaults").click();
     await page.getByTestId("contract-toggle").click();

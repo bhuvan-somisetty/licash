@@ -105,7 +105,21 @@ async function blockDn(path: string, range: string | undefined): Promise<{ statu
   return { status: 404, type: "text/plain", body: "Not found" };
 }
 
-async function answer(method: string, path: string, body: string, range?: string): Promise<{ status: number; type: string; body: string | Buffer }> {
+/**
+ * What an Esplora's `/fee-estimates` says (confirmation target in blocks to sat/vB), as a test moves it: handed to one
+ * `serveEsplora`, so the fees of a test are never another's. `down` has the endpoint fail (a source that cannot say);
+ * `asked` counts what the wallet read of it.
+ */
+export interface FeeSchedule {
+  estimates: Record<string, number>;
+  down: boolean;
+  asked: number;
+}
+
+/** A quiet mempool: 2 sat/vB at every target. */
+export const calmFees = (): FeeSchedule => ({ estimates: { "1": 2, "6": 2, "144": 2 }, down: false, asked: 0 });
+
+async function answer(method: string, path: string, body: string, fees: FeeSchedule, range?: string): Promise<{ status: number; type: string; body: string | Buffer }> {
   const text = (value: string | number) => ({ status: 200, type: "text/plain", body: String(value) });
   if (path.startsWith("/cdn/")) return blockDn(path, range);
   if (method === "POST" && path === "/tx") {
@@ -134,7 +148,11 @@ async function answer(method: string, path: string, body: string, range?: string
     return { status: 200, type: "application/octet-stream", body: Buffer.from(await rpc<string>("getrawtransaction", [m[1], false]), "hex") };
   }
   // What a vault's driver asks on a stall or a forced close: a rate for each target, and whether a transaction is known.
-  if (path === "/fee-estimates") return { status: 200, type: "application/json", body: JSON.stringify({ "1": 2, "6": 2, "144": 2 }) };
+  if (path === "/fee-estimates") {
+    fees.asked++;
+    if (fees.down) return { status: 503, type: "text/plain", body: "Service Unavailable" };
+    return { status: 200, type: "application/json", body: JSON.stringify(fees.estimates) };
+  }
   if ((m = path.match(/^\/tx\/([0-9a-f]{64})$/))) {
     const known = await rpc("getmempoolentry", [m[1]]).then(
       () => true,
@@ -156,8 +174,8 @@ async function answer(method: string, path: string, body: string, range?: string
   return { status: 404, type: "text/plain", body: "Not found" };
 }
 
-/** Serve the Esplora API at [`ESPLORA`] until the returned server is closed. */
-export async function serveEsplora(): Promise<Server> {
+/** Serve the Esplora API at [`ESPLORA`] until the returned server is closed, its fee estimates those of `fees`, read at each ask. */
+export async function serveEsplora(fees: FeeSchedule = calmFees()): Promise<Server> {
   const server = createServer((request, response) => {
     if (request.method === "OPTIONS") {
       response.writeHead(204, CORS).end();
@@ -176,7 +194,7 @@ export async function serveEsplora(): Promise<Server> {
         response.writeHead(200, { ...CORS, "content-type": "text/plain" }).end("private");
         return;
       }
-      answer(request.method ?? "GET", path, Buffer.concat(chunks).toString(), request.headers.range)
+      answer(request.method ?? "GET", path, Buffer.concat(chunks).toString(), fees, request.headers.range)
         .then((a) => response.writeHead(a.status, { ...CORS, "content-type": a.type, "cache-control": kept(path) }).end(a.body))
         .catch((e: Error) => response.writeHead(500, CORS).end(String(e.message)));
     });

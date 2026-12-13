@@ -6,7 +6,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from "@pla
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blockDnAsked, ESPLORA, redirectFollowed, serveEsplora } from "../esplora";
+import { blockDnAsked, calmFees, ESPLORA, redirectFollowed, serveEsplora } from "../esplora";
 import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo, startDevice } from "../stack";
 import { workerCall } from "../vault-stack";
 
@@ -947,6 +947,118 @@ test("12b. a coin held onchain is sent whole from Money to an address, and the r
     await expect(f.getByTestId("problem")).toHaveCount(0);
   } finally {
     await frank.close();
+    esplora.close();
+  }
+});
+
+// An onchain fee spike under a person sending a coin whole: the fee is what the chain source estimates at each review,
+// so a spike shows in the quote, an estimate no source sane gives (above 1,000 sat/vB) and a fee that eats the coin are
+// refused in words with nothing spent, and once fees fall the same coin is quoted at its old fee and sent. A quote
+// reviewed before a spike is sent at its fee, as the sheet showed it.
+test("12c. a fee spike raises the quote of a coin sent, absurd or coin-eating fees are refused, and it is sent once fees fall", async () => {
+  test.setTimeout(15 * MINUTE);
+  const fees = calmFees();
+  const esplora = await serveEsplora(fees);
+  const gina = await browser.newContext();
+  await watch(gina, "gina");
+  try {
+    const g = await gina.newPage();
+    await makeWallet(g);
+    await g.getByRole("button", { name: "Settings" }).click();
+    await g.getByTestId("to-network").click();
+    await g.getByTestId("to-bitcoin").click();
+    await g.getByTestId("chain").fill(ESPLORA);
+    await g.getByTestId("save-chain").click();
+    await expect(g.getByTestId("problem")).toHaveCount(0);
+    await g.getByRole("button", { name: "Home" }).click();
+    await g.getByTestId("to-receive").click();
+    await g.getByTestId("way-onchain").click();
+    await expect.poll(async () => (await g.getByTestId("address").textContent()) ?? "", { timeout: 2 * MINUTE }).toMatch(/bcrt1p/);
+    const address = ((await g.getByTestId("address").textContent()) ?? "").match(/bcrt1p[0-9a-z]+/)![0];
+    await g.getByTestId("back").click();
+    sendTo(address, 12_000);
+    mine(1);
+    await expect.poll(() => balanceOf(g), { timeout: 3 * MINUTE }).toBe(12_000);
+    await g.getByTestId("to-money").click();
+    await g.getByTestId("onchain").click();
+    await expect(g.getByTestId("coin-row")).toHaveCount(1, { timeout: MINUTE });
+    await g.getByTestId("coin-row").click();
+    await g.getByTestId("coin-send").click();
+
+    const sats = async (tag: string) => Number((((await g.getByTestId(tag).textContent()) ?? "").split("sat")[0] ?? "").replace(/[^\d]/g, ""));
+    /** The coin reviewed for a fresh address (a typed one is a new review), at the fees now: the address, and what it said or refused. */
+    const review = async () => {
+      const to = newAddress();
+      const before = fees.asked;
+      await g.getByTestId("send-coin-address").fill(to);
+      await g.getByTestId("send-coin-review").click();
+      await expect(g.getByTestId("coin-pays").or(g.getByTestId("problem"))).toBeVisible({ timeout: MINUTE });
+      expect(fees.asked, "the review read the chain source's estimates").toBeGreaterThan(before);
+      return to;
+    };
+    const refused = async () => {
+      await expect(g.getByTestId("coin-pays")).toHaveCount(0);
+      await expect(g.getByTestId("send-coin-confirm")).toHaveCount(0);
+    };
+
+    // Quiet: the fee at 2 sat/vB, all but it paid.
+    const quiet = await review();
+    await expect(g.getByTestId("problem")).toHaveCount(0);
+    const calmFee = await sats("coin-fee");
+    const calmPays = await sats("coin-pays");
+    expect(calmFee).toBeGreaterThan(0);
+    expect(calmPays + calmFee).toBe(12_000);
+
+    // Spiked to 40 sat/vB for six blocks: the same coin pays some twenty times the fee, still all of it accounted for.
+    fees.estimates = { "1": 60, "6": 40, "144": 10 };
+    const spiked = await review();
+    await expect(g.getByTestId("problem")).toHaveCount(0);
+    const spikedFee = await sats("coin-fee");
+    expect(spikedFee).toBeGreaterThan(15 * calmFee);
+    expect(spikedFee).toBeLessThan(25 * calmFee);
+    expect((await sats("coin-pays")) + spikedFee).toBe(12_000);
+
+    // A spike no source sane reports: refused in words, no quote, nothing to send.
+    fees.estimates = { "1": 5_000, "6": 3_000, "144": 2_000 };
+    const absurd = await review();
+    await expect(g.getByTestId("problem")).toContainText(/fee estimate of 3,000 sat\/vB looks wrong/i);
+    await refused();
+
+    // A fee that takes the whole coin (some 110 vB at 300 sat/vB against 12,000 sat): refused, the coin as it was.
+    fees.estimates = { "1": 400, "6": 300, "144": 100 };
+    const eaten = await review();
+    await expect(g.getByTestId("problem")).toContainText(/too small to send after the fee/i);
+    await refused();
+
+    // The source cannot say at all: nothing is quoted at a guess.
+    fees.down = true;
+    const unknown = await review();
+    await expect(g.getByTestId("problem")).toContainText(/fee rate could not be read/i);
+    await refused();
+
+    // Fees fall: the same coin is quoted at its old fee again.
+    fees.down = false;
+    fees.estimates = { "1": 2, "6": 2, "144": 2 };
+    const fallen = await review();
+    await expect(g.getByTestId("problem")).toHaveCount(0);
+    expect(await sats("coin-fee")).toBe(calmFee);
+    expect(await sats("coin-pays")).toBe(calmPays);
+
+    // A spike after the review, before Send: it is sent at the fee reviewed.
+    fees.estimates = { "1": 600, "6": 400, "144": 200 };
+    await g.getByTestId("send-coin-confirm").click();
+    await expect(g.getByTestId("send-coin-outcome")).toBeVisible({ timeout: MINUTE });
+    await expect(g.getByTestId("send-coin-outcome")).toContainText(/Sent|Sending/);
+    await g.getByTestId("send-coin-done").click();
+    await expect.poll(async () => (mine(1), receivedBy(fallen)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe(calmPays);
+    // None of the refused or unsent reviews spent anything.
+    for (const unspent of [quiet, spiked, absurd, eaten, unknown]) expect(receivedBy(unspent)).toBe(0);
+    await expect(g.getByTestId("coin-row")).toHaveCount(0, { timeout: 3 * MINUTE });
+    await g.getByRole("button", { name: "Home" }).click();
+    await expect(g.getByTestId("activity").first()).toContainText("Sent onchain", { timeout: MINUTE });
+    await expect(g.getByTestId("problem")).toHaveCount(0);
+  } finally {
+    await gina.close();
     esplora.close();
   }
 });
