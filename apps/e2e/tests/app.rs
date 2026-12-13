@@ -1062,7 +1062,7 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.link(&text).await?;
     let preview = phone.by_id("paying", 60).await?;
     ensure!(
-        msat_amount(&preview.text) == 10_000_000 && preview.text == "10,000 sat",
+        msat_amount(&preview.text) == 10_000_000 && preview.text == "10,000.000 sat",
         "{:?} shown for a note of 10000 sat",
         preview.text
     );
@@ -1097,8 +1097,8 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // Its line in the history is the note's amount, its fee in the details.
     let lines = history(phone).await?;
     ensure!(
-        lines.iter().any(|v| v.text == "+10,000 sat"),
-        "no line of +10,000 sat in the history"
+        lines.iter().any(|v| v.text == "+10,000.000 sat"),
+        "no line of +10,000.000 sat in the history"
     );
     phone.back_to("receive").await?;
     opened(phone, "Received").await?;
