@@ -1052,7 +1052,7 @@ async fn a_whole_coin_sent_and_bumped_pays_its_payee_the_fee_less() {
     assert_eq!(send.output.len(), 1);
     let old_fee = 30_000 - send.output[0].value.to_sat();
 
-    let quoted = s.wallet.bump_silent_send_fee(&txid, at(10)).unwrap();
+    let (quoted, will) = s.wallet.bump_silent_send_fee(&txid, at(10)).unwrap();
     assert_eq!(
         s.wallet.silent_spends().unwrap(),
         std::slice::from_ref(&send)
@@ -1070,7 +1070,7 @@ async fn a_whole_coin_sent_and_bumped_pays_its_payee_the_fee_less() {
     assert_eq!(bumped.output[0].script_pubkey, send.output[0].script_pubkey);
     let fee = 30_000 - bumped.output[0].value.to_sat();
     assert_eq!(fee, at(10).fee_wu(bumped.weight()).unwrap().to_sat());
-    assert_eq!(fee, quoted);
+    assert_eq!((fee, bumped.compute_txid()), (quoted, will));
     assert!(fee >= old_fee + bumped.vsize() as u64);
     let bumped_txid = bumped.compute_txid();
     assert_eq!(
