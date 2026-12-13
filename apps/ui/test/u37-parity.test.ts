@@ -141,6 +141,8 @@ describe("the meanings behind an (i) are Android's", () => {
     ["Words.kt", "NOT_PROTECTED_MEANS", "money.tsx"],
     ["Words.kt", "RAISED_MEANS", "fees.ts"],
     ["Cold.kt", "COLD_MEANS", "settings-apps.tsx"],
+    ["Bridges.kt", "ADDRESS_AUTO", "settings-apps.tsx"],
+    ["Bridges.kt", "ADDRESS_RECEIVING", "settings-apps.tsx"],
     ["Protect.kt", "CLAIM_MEANS", "vaults.tsx"],
     ["Protect.kt", "OUTPUT_MEANS", "vault-logic.ts"],
     ["Choose.kt", "NO_RANGE", "choose-logic.ts"],

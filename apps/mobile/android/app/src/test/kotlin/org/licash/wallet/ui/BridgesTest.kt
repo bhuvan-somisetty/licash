@@ -104,6 +104,16 @@ class BridgesTest {
     }
 
     @Test
+    fun an_address_says_making_it_is_free_and_that_receiving_at_it_is_not() {
+        assertTrue(ADDRESS_AUTO.contains("at random"))
+        assertTrue(ADDRESS_AUTO.contains("at no cost"))
+        assertTrue(ADDRESS_FREE.contains("costs nothing"))
+        assertTrue(ADDRESS_RECEIVING.contains("Receiving is separate"))
+        assertTrue(ADDRESS_RECEIVING.contains("fee on receiving"))
+        assertTrue(ADDRESS_RECEIVING.contains("taken out of what the payer sends"))
+    }
+
+    @Test
     fun a_typed_amount_is_sat_to_the_msat_or_none() {
         assertEquals(1_500_000uL, msatOf(" 1,500 "))
         assertEquals(1_500uL, msatOf("1.5"))

@@ -1,5 +1,6 @@
 package org.licash.wallet.ui
 
+import android.content.ClipData
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,19 @@ internal const val BRIDGES_MEANS =
 internal const val BRIDGE_CHOSEN =
     "The wallet picks one at a hub you use when it can, else the cheapest, and keeps it. " +
         "After a restore it looks for your earlier account first."
+
+/** Said before an account is got: its Lightning Address is named for it, at no cost. */
+internal const val ADDRESS_AUTO =
+    "A bridge that serves Lightning Addresses names one for your account at random, like amber-falcon-27, at no cost. " +
+        "You can rename or clear it."
+
+/** Said where an address is named: naming it is free, as the bridge asks no fee for it. */
+internal const val ADDRESS_FREE =
+    "Creating, renaming or clearing a Lightning Address costs nothing: the bridge charges no fee for it."
+
+/** Said wherever an address is made or shown: what receiving at it costs is not what making it costs. */
+internal const val ADDRESS_RECEIVING =
+    "Receiving is separate: each payment to it arrives less its provider's fee on receiving, taken out of what the payer sends."
 
 private const val EXPORT_MEANS =
     "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. " +
@@ -195,6 +209,8 @@ private fun GetAccount(engine: Engine, added: (Bridge) -> Unit) {
         Sheet("Get a Lightning account", dismiss = { asking = false; error = null }, dismissable = !choosing) {
             Say(BRIDGES_MEANS)
             Say(BRIDGE_CHOSEN)
+            Say(ADDRESS_AUTO)
+            Say(ADDRESS_RECEIVING)
             BigButton(
                 if (choosing) "Choosing…" else "Choose a bridge for me",
                 Modifier.fillMaxWidth().testTag("adopt-bridge-confirm"),
@@ -256,8 +272,10 @@ private fun AddBridge(engine: Engine, added: (Bridge) -> Unit) {
 @Composable
 private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboard.current
     var bridge by remember { mutableStateOf(start) }
     var account by remember { mutableStateOf<BridgeAccount?>(null) }
+    var copied by remember(account?.lightningAddress) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var naming by remember { mutableStateOf(false) }
     var zapping by remember { mutableStateOf(false) }
@@ -289,6 +307,16 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
                 tag = "bridge-address",
                 onClick = { naming = true },
             )
+            account?.lightningAddress?.let { address ->
+                TextButton(
+                    onClick = {
+                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Lightning Address", address))) }
+                        copied = true
+                    },
+                    modifier = Modifier.testTag("copy-bridge-address"),
+                ) { Text(if (copied) "Copied" else "Copy address") }
+                Say(ADDRESS_RECEIVING)
+            }
             Line(
                 "Zap key",
                 zapKeyWords(account?.zapKey),
@@ -567,6 +595,8 @@ private fun NameAddress(engine: Engine, url: String, address: String?, done: (Br
     }
     Sheet("Lightning Address", dismiss = { done(null) }, dismissable = !busy) {
         Say("Any Lightning wallet pays it, again and again, into this account, and zaps are receipted on Nostr.")
+        Say(ADDRESS_FREE)
+        Say(ADDRESS_RECEIVING)
         Field(typed, "Name", "address-name") { typed = it }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilledTonalButton(enabled = typed.isNotBlank() && !busy, onClick = { name(typed.trim()) }, modifier = Modifier.testTag("save-address")) {

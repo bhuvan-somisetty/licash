@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
-import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawLimit, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
+import { ADDRESS_AUTO, ADDRESS_RECEIVING, appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawLimit, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torSwitch, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
@@ -179,5 +179,27 @@ describe("a withdrawal the account cannot cover", () => {
 
   test("leaves any other failure as it is", () => {
     expect(withdrawTooMuch("error sending request: timed out", 19_000)).toBeNull();
+  });
+});
+
+describe("a bridge's Lightning Address", () => {
+  test("is said free to make, named at random, and its receiving fee told apart, before the account is got", async () => {
+    expect(ADDRESS_AUTO).toContain("at random");
+    expect(ADDRESS_AUTO).toContain("at no cost");
+    expect(ADDRESS_RECEIVING).toContain("Receiving is separate");
+    expect(ADDRESS_RECEIVING).toContain("fee on receiving");
+    const page = await Bun.file("src/settings-apps.tsx").text();
+    const sheet = page.slice(page.indexOf("function GetAccount"), page.indexOf("function AddBridge"));
+    expect(sheet).toContain("{ADDRESS_AUTO}");
+    expect(sheet).toContain("{ADDRESS_RECEIVING}");
+  });
+
+  test("is shown with a copy control and the receiving fee, as Android does", async () => {
+    const page = await Bun.file("src/settings-apps.tsx").text();
+    expect(page).toContain('<Copy text={account.lightning_address} full label="Lightning Address" testid="bridge-address" />');
+    expect(page).toContain("{ADDRESS_RECEIVING}</p>");
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Bridges.kt").text();
+    expect(kotlin).toContain('Modifier.testTag("copy-bridge-address")');
+    expect(kotlin).toContain('if (copied) "Copied" else "Copy address"');
   });
 });

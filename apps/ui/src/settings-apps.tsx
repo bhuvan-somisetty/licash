@@ -41,6 +41,12 @@ export const BRIDGE_CUSTODIAL = "Custodial: the bridge holds what the account do
 export const BRIDGE_CHOSEN =
   "The wallet picks one at a hub you use when it can, else the cheapest, and keeps it. After a restore it looks for your earlier account first.";
 
+export const ADDRESS_AUTO =
+  "A bridge that serves Lightning Addresses names one for your account at random, like amber-falcon-27, at no cost. You can rename or clear it.";
+
+export const ADDRESS_RECEIVING =
+  "Receiving is separate: each payment to it arrives less its provider's fee on receiving, taken out of what the payer sends.";
+
 export const EXPORT_MEANS =
   "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. What it holds comes to this wallet, for a recovery of your contract with its hub to claim.";
 
@@ -258,6 +264,8 @@ function GetAccount(props: { open: (sub: string) => void }) {
           <p class="hint">{BRIDGES_MEANS}</p>
           <p class="hint">{BRIDGE_CUSTODIAL}</p>
           <p class="hint">{BRIDGE_CHOSEN}</p>
+          <p class="hint" data-testid="adopt-bridge-address-cost">{ADDRESS_AUTO}</p>
+          <p class="hint">{ADDRESS_RECEIVING}</p>
           {failure ? <Problem title="Couldn't get an account" failure={failure} /> : null}
           <Button
             label="Choose a bridge for me"
@@ -327,7 +335,13 @@ export function BridgePage(props: { url: string; gone: () => void }) {
       <Group title="Account">
         <Line label="Balance" value={account ? msat(account.balance_msat) : "…"} testid="bridge-balance" />
         {account && account.reserved_msat > 0 ? <Line label="Held for payments" value={msat(account.reserved_msat)} /> : null}
-        {account ? <Line label="Lightning Address" value={account.lightning_address ?? "None"} /> : null}
+        {account && !account.lightning_address ? <Line label="Lightning Address" value="None" /> : null}
+        {account?.lightning_address ? (
+          <div class="stack">
+            <Copy text={account.lightning_address} full label="Lightning Address" testid="bridge-address" />
+            <p class="hint" data-testid="bridge-address-cost">{ADDRESS_RECEIVING}</p>
+          </div>
+        ) : null}
         {account && bridge?.addresses ? (
           <Entry title="Zap key" value={zapKeyWords(account.zap_key)} tooltip={account.zap_key ?? undefined} onClick={() => setSheet("zap")} testid="bridge-zap-key" valueTestid="bridge-zap-key-value" />
         ) : null}
