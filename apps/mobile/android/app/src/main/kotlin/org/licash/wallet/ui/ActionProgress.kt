@@ -49,18 +49,29 @@ class ActionProgress(private val clock: () -> Long = SystemClock::elapsedRealtim
     /** The action ended: a word from it after that is ignored. */
     private var over = false
 
-    /** A new action: its stages from now, to pass as the context it is launched in. One begun while another is under way is a step of it: the total counts from the first. */
+    /**
+     * A new action: its stages from now, to pass as the context it is launched
+     * in. One begun while another is under way is a step of it: its stages
+     * follow those said so far, and the total counts from the first.
+     */
     @Synchronized
     fun begin(): Observing {
-        stages = emptyList()
+        if (startedAt == null) {
+            startedAt = clock()
+            stages = emptyList()
+        }
         summary = null
         over = false
-        if (startedAt == null) startedAt = clock()
         val mine = ++action
         return Observing { label -> stage(mine, label, clock()) }
     }
 
-    /** The action under way ends as `ending` at `now`: its summary is kept, and later words are ignored. Not under way, nothing. */
+    /**
+     * The action under way ends as `ending` at `now`: its summary is kept, and
+     * later words are ignored. Not under way, nothing. The time before its
+     * first stage is one of its own ([GETTING_READY]), so that the stages
+     * add up to the total.
+     */
     @Synchronized
     internal fun finish(ending: Ending, now: Long, owner: Any? = null) {
         val began = startedAt ?: return
@@ -68,7 +79,9 @@ class ActionProgress(private val clock: () -> Long = SystemClock::elapsedRealtim
         over = true
         val closed = stages.map { if (it.ended == null) it.copy(ended = now) else it }
         stages = closed
-        summary = ActionSummary(closed, (now - began).coerceAtLeast(0), ending, owner)
+        val first = closed.firstOrNull()?.at
+        val ready = if (first != null && first - began >= UNSAID_MS) listOf(ActionStage(GETTING_READY, began, first)) else emptyList()
+        summary = ActionSummary(ready + closed, (now - began).coerceAtLeast(0), ending, owner)
     }
 
     /** What is shown has moved on from the last action's end: its summary goes. */
@@ -106,9 +119,15 @@ class ActionProgress(private val clock: () -> Long = SystemClock::elapsedRealtim
         stages = (closed + ActionStage(label, now)).takeLast(KEPT)
     }
 
-    private companion object {
+    internal companion object {
         /** More than any action has: a runaway one's early stages are forgotten. */
-        const val KEPT = 40
+        private const val KEPT = 40
+
+        /** What a summary calls the time before the first stage the core said. */
+        const val GETTING_READY = "Getting ready"
+
+        /** Less time than that before the first stage is not one of its own: it would read 0.0 s. */
+        private const val UNSAID_MS = 100L
     }
 }
 

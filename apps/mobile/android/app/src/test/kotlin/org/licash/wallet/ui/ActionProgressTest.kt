@@ -30,17 +30,73 @@ class ActionProgressTest {
     }
 
     @Test
-    fun aNewActionStartsAfreshAndIgnoresALateWordFromTheLast() {
+    fun aStepBegunUnderWayFollowsTheStagesSoFarAndIgnoresALateWordFromTheFirst() {
         val progress = ActionProgress { 1_000L }
         val first = progress.begin()
         first.listener.stage("Contacting the hub")
         assertEquals(listOf("Contacting the hub"), progress.stages.map { it.label })
         val second = progress.begin()
-        assertEquals(emptyList<ActionStage>(), progress.stages)
+        assertEquals(listOf("Contacting the hub"), progress.stages.map { it.label })
         first.say("Late")
-        assertEquals(emptyList<ActionStage>(), progress.stages)
+        assertEquals(listOf("Contacting the hub"), progress.stages.map { it.label })
         second.say("Signing")
-        assertEquals(listOf("Signing"), progress.stages.map { it.label })
+        assertEquals(listOf("Contacting the hub", "Signing"), progress.stages.map { it.label })
+    }
+
+    @Test
+    fun aWaitBeforeAStepBegunUnderWayStaysInItsSummary() {
+        val now = longArrayOf(0)
+        val progress = clocked(now)
+        val approving = progress.begin()
+        now[0] = 10
+        approving.say("Waiting for the wallet to finish another task")
+        now[0] = 12_000
+        val paying = progress.begin()
+        now[0] = 12_100
+        paying.say("Waiting for the wallet to finish another task")
+        now[0] = 14_000
+        paying.say("Preparing payment")
+        now[0] = 17_000
+        progress.settle(waiting = false, failed = false, pending = false, owner = "Sent")
+        val summary = progress.summary!!
+        assertEquals(17_000L, summary.total)
+        assertEquals(
+            listOf(
+                ActionStage("Waiting for the wallet to finish another task", 10, 14_000),
+                ActionStage("Preparing payment", 14_000, 17_000),
+            ),
+            summary.stages,
+        )
+    }
+
+    @Test
+    fun theTimeBeforeTheFirstStageIsOneOfItsOwnSoTheStagesAddUpToTheTotal() {
+        val now = longArrayOf(1_000)
+        val progress = clocked(now)
+        val observing = progress.begin()
+        now[0] = 13_000
+        observing.say("Contacting the hub")
+        now[0] = 18_000
+        progress.settle(waiting = false, failed = false, pending = false, owner = "Sent")
+        val summary = progress.summary!!
+        assertEquals(
+            listOf(ActionStage(ActionProgress.GETTING_READY, 1_000, 13_000), ActionStage("Contacting the hub", 13_000, 18_000)),
+            summary.stages,
+        )
+        assertEquals(summary.total, summary.stages.sumOf { it.ended!! - it.at })
+        assertEquals(listOf("Contacting the hub"), progress.stages.map { it.label })
+    }
+
+    @Test
+    fun aMomentBeforeTheFirstStageIsNoStageOfItsOwn() {
+        val now = longArrayOf(1_000)
+        val progress = clocked(now)
+        val observing = progress.begin()
+        now[0] = 1_090
+        observing.say("Signing")
+        now[0] = 2_000
+        progress.settle(waiting = false, failed = false, pending = false, owner = "Sent")
+        assertEquals(listOf("Signing"), progress.summary!!.stages.map { it.label })
     }
 
     @Test
@@ -82,7 +138,11 @@ class ActionProgressTest {
         assertEquals(Ending.DONE, summary.ending)
         assertEquals(3_450L, summary.total)
         assertEquals(
-            listOf(ActionStage("Contacting the hub", 1_200, 2_000), ActionStage("Signing", 2_000, 4_450)),
+            listOf(
+                ActionStage(ActionProgress.GETTING_READY, 1_000, 1_200),
+                ActionStage("Contacting the hub", 1_200, 2_000),
+                ActionStage("Signing", 2_000, 4_450),
+            ),
             summary.stages,
         )
         now[0] = 9_000
