@@ -19,7 +19,7 @@ reads it. A wallet can instead keep its on-chain coins and give up the rest
   expand_message_xmd with SHA-256, DST `LICASH-VALUE-H\x01`): its discrete
   log is unknown, and a test pins its bytes.
 - $H_s(\mathit{tag}, \dots)$ is a tagged SHA-256 hash reduced mod $n$.
-- $\mathrm{PK}\{\dots\}$ is a Schnorr proof of knowledge made
+- $\mathrm{PK}\lbrace\dots\rbrace$ is a Schnorr proof of knowledge made
   non-interactive by Fiat-Shamir ([Transcripts](#transcripts)).
 
 ## Keys
@@ -61,7 +61,7 @@ what a claim, a spend and a second claim name it by. A wallet refuses an
 output whose $P \Vert Q$ it ever held.
 
 Issued, the note keeps $(U, V')$ and the hub's issuance proof; its MAC is
-$(U, V' - s\,U)$.
+$(U, V' - sU)$.
 
 ## Issuance
 
@@ -86,14 +86,14 @@ U = u\,G, \qquad V' = x_0\,U + u\,C''
 \pi_{\mathrm{is}} = \mathrm{PK}\{(x_0, u) : U = u\,G \land X_0 = x_0 H \land V' = x_0\,U + u\,C''\}
 ```
 
-A grant seals the answer: with the spend's $T = t\,G$ the hub answers
-$\tilde V = V' + t\,U$ and
+A grant seals the answer: with the spend's $T = tG$ the hub answers
+$\tilde V = V' + tU$ and
 
 ```math
 \pi_{\mathrm{seal}} = \mathrm{PK}\{(x_0, u, t) : U = u\,G \land X_0 = x_0 H \land T = t\,G \land \tilde V = x_0\,U + u\,C'' + t\,U\}
 ```
 
-Releasing $t$ opens every output: $V' = \tilde V - t\,U$. Both proofs are
+Releasing $t$ opens every output: $V' = \tilde V - tU$. Both proofs are
 statistically sound ($X_0$, $U$, $T$ fix the witnesses), so anyone holding
 the keyset, the opening and $(U, V')$, or $(U, \tilde V, T, t)$, can check
 that the note was issued. That is what a claim publishes.
@@ -150,7 +150,7 @@ $U^* \neq 0$:
 U^* = r\,U \qquad C_V = r\,(V' - s\,U) + r' H \qquad C_v = v\,U^* + r_v G \qquad D = v\,X_v + \rho\,G
 ```
 
-The hub computes $Z = (x_0 + x_r + m\,x_m)\,U^* + x_v C_v - C_V$ and the
+The hub computes $Z = (x_0 + x_r + m x_m) U^* + x_v C_v - C_V$ and the
 payer proves, hashing $Z$ into the challenge without sending it,
 
 ```math
