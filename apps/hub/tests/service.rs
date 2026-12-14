@@ -448,12 +448,12 @@ mod backups {
     async fn a_full_hub_refuses_new_objects_and_an_expired_one_is_gone() {
         let mut service = service(2);
         let terms = Terms {
-            kept_for: 1,
+            kept_for: 3,
             ..Default::default()
         };
         with_backups(&mut service, terms, 1);
         let (first, _, _) = spend_paying(&service, 4).await;
-        kept(write(&service, 1, &first, object(1)).await);
+        let until = kept(write(&service, 1, &first, object(1)).await);
         let (second, _, coin) = spend_paying(&service, 4).await;
         let (status, body) = write(&service, 2, &second, object(2)).await;
         assert_eq!(
@@ -462,7 +462,9 @@ mod backups {
         );
         assert!(!retired(&service, &coin), "a refused write takes no spend");
 
-        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let expiry = std::time::UNIX_EPOCH + Duration::from_secs(until as u64);
+        let left = expiry.duration_since(std::time::SystemTime::now());
+        tokio::time::sleep(left.unwrap_or_default()).await;
         let (status, _) = service
             .call(Method::GET, &backups::path(&[1; 32]), None)
             .await;
