@@ -344,6 +344,57 @@ fn a_spend_below_the_fee_is_no_dust_donation_unless_it_pays_the_hub_nothing_once
     assert_eq!(stats.offers, 0);
 }
 
+/// A note of 0 msat is issued and spent as any other, its range and the
+/// balance proven with nothing in it, so that a payer may pad a spend's
+/// outputs and inputs with notes the hub cannot tell from the rest. Each
+/// costs its output fee.
+#[test]
+fn a_note_of_nothing_is_issued_and_spent_as_any_other() {
+    let files = files();
+    let policy = Policy {
+        spend: SpendFee { base: sats(1) },
+        output_msat: Msat::from_msat(500),
+        ..Policy::default()
+    };
+    let hub = open(&files, policy);
+    let due = |n: usize| policy.fees().spending().due(n);
+    let keys = issuer(&files);
+    let keyset = keys.keyset().clone();
+    let (alice, bob, carol) = (owner(1), owner(2), owner(3));
+
+    let some = sats(10) - due(2);
+    let paying = Spend::new(
+        &keyset,
+        &[mint(&keys, &alice, sats(10))],
+        &[(bob.address(), some), (bob.address(), Msat::ZERO)],
+        due(2),
+    );
+    let notes = paying.complete(&hub);
+    assert_eq!(notes[1].amount(), Msat::ZERO);
+    notes[1].verify(&keyset).unwrap();
+    let held = [paying.coin(&notes, 0, &bob), paying.coin(&notes, 1, &bob)];
+
+    let spending = Spend::new(&keyset, &held, &[(carol.address(), some - due(1))], due(1));
+    let paid = spending.complete(&hub);
+    assert_eq!(paid[0].amount(), some - due(1));
+    let spent: Vec<_> = held.iter().map(|c| c.note.message().clone()).collect();
+    assert_eq!(hub.spent(&spent).unwrap(), [true, true]);
+    // Spent, it is spent: it pads no other spend.
+    let again = Spend::new(
+        &keyset,
+        &[held[1].clone(), mint(&keys, &bob, sats(2))],
+        &[(carol.address(), sats(2) - due(1))],
+        due(1),
+    );
+    assert_eq!(refused(again.offer_held(&hub)), Refusal::Spent);
+    let granted = again.offer(&hub).unwrap();
+    let signed = again.sign(Authorization::Granted(Box::new(granted)));
+    assert_eq!(
+        refused(hub.release(&signed, &again.witness())),
+        Refusal::Spent
+    );
+}
+
 #[test]
 fn a_hub_advertises_that_it_takes_dust_donations() {
     let files = files();
