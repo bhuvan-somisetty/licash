@@ -88,6 +88,7 @@ CLI says rates and shares the same way, in its terminal form (rule 9).
   even for whole sats (`12.500`, `2.000`), so their lengths compare. A lone
   amount shows a fraction only when it has one (`89,508.5 sat`,
   `55,000 sat`). `msatGroup` says a list of them.
+- **The observatory** compares the fees of ways and services at one amount, so there a fee leads with its share, to two decimals in a column (`0.81%`, `12.49%`, ppm below 0.01%), and its amount follows under it, smaller and to the msat (`805.000 sat`); a success rate leads with its percent, never rounded to all or none, its count (`283 of 288`) under it.
 - **A fee's bar** is as wide as the fee alone, not the amount (its share
   of the amount is on the row). Its parts are told apart by who gets
   them, in colors that differ in light and dark: the hub (primary green),

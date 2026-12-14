@@ -381,14 +381,24 @@ async fn the_pages_show_what_was_seen() {
     assert!(page.contains("class=\"fee-row\""));
     assert!(page.contains("class=\"sortable services"));
     assert!(!page.contains("the most one contract may borrow"));
-    // Pay in Licash: 1 sat flat, and 0.1 sat for each note made.
-    assert!(page.contains("1.2 sat"), "the hub's fee at the amount");
+    // Pay in Licash: 1 sat flat, and 0.1 sat for each note made; its
+    // share first, the fee under it to the msat, its decimals smaller.
+    let fraction = |sats: &str, decimals: &str| {
+        format!("{sats}<span class=\"fraction\">.{decimals}</span> sat")
+    };
+    assert!(
+        page.contains(&format!("0.01%<small>{}</small>", fraction("1", "200"))),
+        "the hub's fee at the amount"
+    );
     // Pay onchain: 100 sat + 0.10% of 10,000, and 400 for miners.
-    assert!(page.contains("510 sat"));
+    assert!(page.contains(&format!("5.10%<small>{}</small>", fraction("510", "000"))));
     assert!(page.contains("Nobody offers it now"), "a way nobody offers");
     assert!(page.contains("1 of 1"), "the provider is up");
     assert!(page.contains("127.0.0.1"));
-    assert!(page.contains("50%"), "half the moves succeeded");
+    assert!(
+        page.contains("50%<small>1 of 2 · Few tests</small>"),
+        "half the moves succeeded"
+    );
     assert!(
         page.contains("5,000 sat held"),
         "the balance, in the budget"
@@ -401,7 +411,10 @@ async fn the_pages_show_what_was_seen() {
     assert_eq!(status, 200);
     assert!(page.contains("What you can do with 100,000 sat"));
     // Pay onchain: 100 sat + 0.10% of 100,000, and 400 for miners.
-    assert!(page.contains("600 sat"), "Pay onchain at 100,000 sat");
+    assert!(
+        page.contains(&format!("0.60%<small>{}</small>", fraction("600", "000"))),
+        "Pay onchain at 100,000 sat"
+    );
     assert!(page.contains("href=\"/signet?range=24h&amp;amount=100000#hubs\""));
     let (_, page) = get_page(router.clone(), "/signet?amount=12345").await;
     assert!(

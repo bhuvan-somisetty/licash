@@ -345,34 +345,40 @@ fn summary(view: &View, market: &Market) -> String {
     )
 }
 
-/// What a way says at the amount, in a figure and a line under it.
+/// A fee on `of` in a value slot, as HTML: its share first, the fee in sat
+/// smaller under it, to the msat so that a column of them compares;
+/// `None` for no fee.
+fn fee_figure(fee: Msat, of: Msat) -> String {
+    match fee.is_zero() {
+        true => "None".into(),
+        false => format!(
+            "{}<small>{}</small>",
+            esc(&format::share(fee, of)),
+            format::compared_html(fee)
+        ),
+    }
+}
+
+/// What a way says at the amount: a figure, as HTML, and a line on its
+/// offers.
 fn headline(way: &WayMarket, amount: Msat) -> (String, String) {
     if let Some(best) = way.best() {
-        let fee = best.fee.unwrap_or(Msat::ZERO);
-        let share = match fee.is_zero() {
-            true => "free".into(),
-            false => format::percent(fee.msat() as f64 / amount.msat().max(1) as f64),
-        };
         let others = match way.taking() {
-            1 => "the only offer".to_owned(),
-            n => format!("cheapest of {n}"),
+            1 => "The only offer".to_owned(),
+            n => format!("Cheapest of {n}"),
         };
-        let fee = match fee.is_zero() {
-            true => "None".into(),
-            false => format::msat(fee),
-        };
-        return (fee, format!("{share} · {others}"));
+        return (fee_figure(best.fee.unwrap_or(Msat::ZERO), amount), others);
     }
     if way.quotes.is_empty() {
         return ("–".into(), "Nobody offers it now".into());
     }
     match (way.least(), way.most()) {
         (Some(least), _) if least > amount => (
-            format!("from {}", format::msat(least)),
+            format!("from {}", format::msat_html(least)),
             format!("Nobody takes as little as {}", format::msat(amount)),
         ),
         (_, Some(most)) if most < amount => (
-            format!("up to {}", format::msat(most)),
+            format!("up to {}", format::msat_html(most)),
             format!("Nobody takes {} now", format::msat(amount)),
         ),
         _ => ("–".into(), "Not at this amount".into()),
@@ -441,10 +447,10 @@ fn way_card(view: &View, way: &WayMarket, amount: Msat, here: Here) -> String {
         _ => way.way.label().to_owned(),
     };
     let mut out = format!(
-        "<details class=\"fee-row\" id=\"way-{}\"><summary><strong>{}</strong><span class=\"trend\">{spark}</span>\
-         <span class=\"price\">{}<small>{}</small></span></summary>\
+        "<details class=\"fee-row\" id=\"way-{}\"><summary><span><strong>{}</strong><small>{}</small></span>\
+         <span class=\"trend\">{spark}</span><span class=\"price\">{figure}</span></summary>\
          <div class=\"offer-detail\"><p class=\"about\">{}</p>",
-        way.way.key(), esc(&name), esc(&figure), esc(&line), esc(way.way.about())
+        way.way.key(), esc(&name), esc(&line), esc(way.way.about())
     );
     if let (Some(best), Some(offer)) = (way.best(), offer) {
         match offer.price {
@@ -483,7 +489,7 @@ fn way_card(view: &View, way: &WayMarket, amount: Msat, here: Here) -> String {
                 .unwrap_or_else(|| format::short(&q.service));
             let (fee, bar) = match q.fee {
                 Some(fee) => (
-                    format::fee_of(fee, amount),
+                    fee_figure(fee, amount),
                     viz::bar("ok", sat_f(fee) / dearest, "Its fee, against the dearest"),
                 ),
                 None => (
@@ -591,7 +597,7 @@ fn pairs(view: &View, market: &Market, here: Here) -> String {
                     p.most.map_or_else(|| "?".into(), format::msat),
                     p.fee.map_or_else(
                         || format!("up to {}", compact(p.most.map_or(0.0, sat_f))),
-                        format::msat
+                        |fee| fee_figure(fee, market.amount)
                     )
                 ),
             };
@@ -747,11 +753,11 @@ fn measured(view: &View, here: Here) -> String {
                     "1 failed"
                 }
                 .to_owned(),
-                Some(share) => format!(
-                    "{} of {}<small>{}{}</small>",
+                Some(_) => format!(
+                    "{}<small>{} of {}{}</small>",
+                    esc(&format::rate(rate.done, rate.total)),
                     rate.done,
                     rate.total,
-                    esc(&format::percent(share)),
                     if rate.total < 5 { " · Few tests" } else { "" }
                 ),
             };
@@ -779,7 +785,7 @@ fn measured(view: &View, here: Here) -> String {
                 "warn"
             };
             let _ = write!(out, "<tr><th scope=\"row\">{label}{last}</th><td class=\"{status}\">{result}</td><td>{}</td><td>{}</td></tr>",
-                opt(took), opt(kind.cost.map(format::msat)));
+                opt(took), opt(kind.cost.map(format::compared_html)));
         }
         out.push_str("</tbody></table>");
     }
@@ -826,8 +832,8 @@ fn measured(view: &View, here: Here) -> String {
             out,
             "<li><div class=\"line\"><span>{}</span><span class=\"num\">{} of {} · {}</span></div>{}{why}</li>",
             esc(k.kind.label()),
-            format::msat(k.spent),
-            format::msat(k.allowance),
+            format::msat_html(k.spent),
+            format::msat_html(k.allowance),
             esc(&next),
             viz::bar(class, used, &format!("{} of its share spent", format::percent(used.min(1.0)))),
         );
@@ -1091,13 +1097,15 @@ fn its_ways(view: &View, market: &Market, id: &str) -> String {
         let _ = write!(
             out,
             "<article class=\"way\"><div class=\"route\">{} → {}</div><h3>{}</h3>\
-             <div class=\"figure\">{}</div><div class=\"line\">{}</div>\
+             <div class=\"figure\">{figure}</div>{}\
              <dl class=\"mini\"><dt>Takes</dt><dd>{limits}</dd></dl><div class=\"sparks\">",
             esc(from),
             esc(to),
             esc(way.way.label()),
-            esc(&figure),
-            esc(line.split(" · ").next().unwrap_or_default())
+            match way.best() {
+                Some(_) => String::new(),
+                None => format!("<div class=\"line\">{}</div>", esc(&line)),
+            }
         );
         let range = view.range.label();
         for (values, class, what) in [(&fees, "c1", "Fee"), (&mosts, "c2", "Largest")] {
@@ -1170,7 +1178,7 @@ pub fn hub(view: &View, market: &Market, here: Here, hub: &HubView) -> String {
                 if fees.output_msat.is_zero() {
                     "None".into()
                 } else {
-                    format::msat(fees.output_msat)
+                    format::msat_html(fees.output_msat)
                 },
             ));
             terms.push(("Locking", format::flat(&fees.lock)));
@@ -1219,7 +1227,7 @@ pub fn hub(view: &View, market: &Market, here: Here, hub: &HubView) -> String {
     if !hub.inbound.is_zero() {
         terms.push((
             "Into it, through providers",
-            format!("up to {}", format::msat(hub.inbound)),
+            format!("up to {}", format::msat_html(hub.inbound)),
         ));
     }
     out.push_str("<div class=\"split\"><section><h2>Terms</h2>");
@@ -1289,7 +1297,7 @@ pub fn provider(view: &View, market: &Market, here: Here, provider: &ProviderVie
     match &t.lightning {
         Some(l) => {
             terms.push(("Pay over Lightning", format::terms(&l.fee)));
-            terms.push(("Largest Lightning payment", format::msat(l.max)));
+            terms.push(("Largest Lightning payment", format::msat_html(l.max)));
         }
         None => terms.push(("Pay over Lightning", "Not offered".into())),
     }

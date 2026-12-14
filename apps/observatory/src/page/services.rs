@@ -120,7 +120,7 @@ fn fee_cell(market: &Market, id: &str, way: Way, otherwise: Option<&str>) -> Str
             Some(fee) => td(
                 label,
                 &sat_value(fee),
-                &format!("<b class=\"open\">{}</b>", esc(&format::msat(fee))),
+                &format!("<b class=\"open\">{}</b>", fee_figure(fee, market.amount)),
             ),
             None => td(
                 label,
@@ -155,15 +155,14 @@ fn offered_of(market: &Market, id: &str, ways: &[Way]) -> String {
         any = true;
         let fee = match q.fee {
             Some(fee) if fee.is_zero() => "free".to_owned(),
-            Some(fee) => format::msat(fee),
+            Some(fee) => fee_figure(fee, market.amount),
             None => "not this amount".into(),
         };
         let _ = write!(
             out,
-            "<li class=\"{}\"><span>{}</span><b>{}</b></li>",
+            "<li class=\"{}\"><span>{}</span><b>{fee}</b></li>",
             if q.fee.is_some() { "open" } else { "closed" },
             esc(way.label()),
-            esc(&fee)
         );
     }
     out.push_str("</ul>");

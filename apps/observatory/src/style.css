@@ -51,6 +51,8 @@ h3 { font-size:15px }
 .lead { font-size:14px; margin-bottom:16px }
 .small, small, .tag { font-size:12px }
 small { display:block; font-weight:450 }
+.fraction { font-size:.8em; color:var(--dim) }
+.line .num, .offers b { text-align:right }
 .ok, .open { color:var(--accent) }
 .bad { color:var(--bad) }
 .why, .warn { color:var(--warn) }

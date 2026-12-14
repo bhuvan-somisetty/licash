@@ -26,6 +26,31 @@ pub fn msat_grouped(amount: Msat) -> String {
     format!("{}.{decimals}", grouped(amount.sat_floor()))
 }
 
+/// [`msat`] as HTML, its decimals drawn smaller (`.fraction`) as the app
+/// draws an amount alone in a value slot: `12,345<span …>.5</span> sat`.
+pub fn msat_html(amount: Msat) -> String {
+    let decimals = format!("{:03}", amount.sub_sat().msat());
+    with_fraction(amount.sat_floor(), decimals.trim_end_matches('0'))
+}
+
+/// An amount read against others in a column, as HTML: its three
+/// decimals always, even of whole sats, so their lengths compare
+/// (`805.000 sat`), drawn smaller as in [`msat_html`].
+pub fn compared_html(amount: Msat) -> String {
+    let decimals = format!("{:03}", amount.sub_sat().msat());
+    with_fraction(amount.sat_floor(), &decimals)
+}
+
+fn with_fraction(sats: u64, decimals: &str) -> String {
+    match decimals {
+        "" => sat(sats),
+        decimals => format!(
+            "{}<span class=\"fraction\">.{decimals}</span> sat",
+            grouped(sats)
+        ),
+    }
+}
+
 /// `12,345`.
 pub fn grouped(n: u64) -> String {
     let digits = n.to_string();
@@ -53,6 +78,35 @@ pub fn percent(share: f64) -> String {
         format!("{p:.1}%")
     } else {
         format!("{p:.0}%")
+    }
+}
+
+/// A fee's share of `of`, read against others in a column: a percent to
+/// two decimals always (`0.80%`, `12.49%`), so their lengths compare, and
+/// in ppm below 0.01% as the app says it (`12 ppm`, `<1 ppm`); never
+/// rounded to none.
+pub fn share(fee: Msat, of: Msat) -> String {
+    let (fee, of) = (u128::from(fee.msat()), u128::from(of.msat()).max(1));
+    let ppm = (fee * 1_000_000 + of / 2) / of;
+    match ppm {
+        _ if fee == 0 => "0.00%".into(),
+        0 => "<1 ppm".into(),
+        1..100 => format!("{ppm} ppm"),
+        _ => {
+            let hundredths = (fee * 10_000 + of / 2) / of;
+            format!("{}.{:02}%", hundredths / 100, hundredths % 100)
+        }
+    }
+}
+
+/// A success rate, `done` of `total`, in whole percent: `98%`; never
+/// rounded up to all (`99%` for 287 of 288) or down to none (`<1%`).
+pub fn rate(done: u32, total: u32) -> String {
+    let (done, total) = (u64::from(done), u64::from(total).max(1));
+    match (done * 100 + total / 2) / total {
+        100 if done < total => "99%".into(),
+        0 if done > 0 => "<1%".into(),
+        whole => format!("{whole}%"),
     }
 }
 
@@ -111,11 +165,12 @@ pub fn terms(fee: &Fee) -> String {
 }
 
 /// A hub's flat fee on a spend or a branch of a lock, whatever the amount
-/// (its notes' amounts are hidden from it): `1 sat`, or `None`.
+/// (its notes' amounts are hidden from it), as [`msat_html`]: `1 sat`, or
+/// `None`.
 pub fn flat(fee: &SpendFee) -> String {
     match fee.base.is_zero() {
         true => "None".into(),
-        false => msat(fee.base),
+        false => msat_html(fee.base),
     }
 }
 
@@ -235,6 +290,45 @@ mod tests {
         assert_eq!(msat(Msat::from_msat(12_345_500)), "12,345.5 sat");
         assert_eq!(msat(Msat::from_msat(1)), "0.001 sat");
         assert_eq!(msat(Msat::from_msat(1_050)), "1.05 sat");
+    }
+
+    #[test]
+    fn decimals_are_drawn_smaller_and_compared_ones_always_said() {
+        let small = |d: &str| format!("<span class=\"fraction\">.{d}</span> sat");
+        assert_eq!(msat_html(Msat::sats(805)), "805 sat");
+        assert_eq!(
+            msat_html(Msat::from_msat(1_200)),
+            format!("1{}", small("2"))
+        );
+        assert_eq!(
+            compared_html(Msat::sats(1_450)),
+            format!("1,450{}", small("000"))
+        );
+        assert_eq!(
+            compared_html(Msat::from_msat(6_403)),
+            format!("6{}", small("403"))
+        );
+    }
+
+    #[test]
+    fn compared_shares_have_two_decimals_or_say_ppm() {
+        let sats = Msat::sats;
+        assert_eq!(share(sats(805), sats(100_000)), "0.81%");
+        assert_eq!(share(sats(1_450), sats(100_000)), "1.45%");
+        assert_eq!(share(sats(12_000), sats(100_000)), "12.00%");
+        assert_eq!(share(Msat::from_msat(1_200), sats(100_000)), "12 ppm");
+        assert_eq!(share(sats(10), sats(100_000)), "0.01%");
+        assert_eq!(share(Msat::from_msat(1), sats(100_000)), "<1 ppm");
+        assert_eq!(share(Msat::ZERO, sats(100_000)), "0.00%");
+    }
+
+    #[test]
+    fn a_success_rate_is_never_rounded_to_all_or_none() {
+        assert_eq!(rate(283, 288), "98%");
+        assert_eq!(rate(287, 288), "99%");
+        assert_eq!(rate(288, 288), "100%");
+        assert_eq!(rate(1, 288), "<1%");
+        assert_eq!(rate(0, 3), "0%");
     }
 
     #[test]
