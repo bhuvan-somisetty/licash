@@ -397,7 +397,7 @@ export function Send() {
   /** What is under the screen: the stages of the action under way, or the failure of the last. */
   const problem = (
     <>
-      {trail ? <Trail trail={trail} advanced={advanced} dismiss={dismiss} /> : null}
+      {trail ? <Trail trail={trail} dismiss={dismiss} /> : null}
       {failure ? <Problem title={failure.title} failure={failure.failure} /> : null}
     </>
   );
@@ -853,7 +853,7 @@ export function Send() {
               <Button label="See progress" kind="quiet" onClick={() => router.replace({ page: "details", sub: `${step.progress!.kind}:${step.progress!.id}` })} testid="see-progress" />
             ) : null}
           </Outcome>
-          {trail ? <Trail trail={trail} advanced={advanced} dismiss={dismiss} /> : null}
+          {trail ? <Trail trail={trail} dismiss={dismiss} /> : null}
         </main>
       );
   }

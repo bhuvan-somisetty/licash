@@ -13,6 +13,7 @@ import { called } from "./prefs";
 import { amountOf, feeRose, moveFee, tried } from "./move-logic";
 import { Button, Field, Group, Problem, Say, Sheet, Value } from "./parts";
 import { explain } from "./send-logic";
+import { Trail, useTrail } from "./trail";
 import type { Activity, Failure, Holding, MoveQuote } from "./types";
 
 /** One of a few to pick, as a row: a radio, what it is and a line under it, and its value. */
@@ -35,7 +36,6 @@ function Choice(props: { on: boolean; title: string; value: string; sub?: string
 export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line: Activity) => void; close: () => void }) {
   const { core, trail, act } = useTrail(useCore());
   const { settle, dismiss } = act;
-  const [advanced] = useAdvanced();
   const { from } = props;
   const others = props.hubs.filter((h) => h.hub !== from.hub);
   const available = msatGroup(others.map((o) => o.available_msat));
@@ -116,10 +116,8 @@ export function MoveSheet(props: { from: Holding; hubs: Holding[]; moved: (line:
         </>
       )}
       {failure ? <Problem title="Couldn't move them" failure={failure} /> : null}
-      {trail && <Trail trail={trail} advanced={advanced} dismiss={dismiss} />}
+      {trail && <Trail trail={trail} dismiss={dismiss} />}
       <Button label={offers === null ? "See offers" : "Move"} disabled={busy || invalid || (offers === null && to === null)} onClick={() => act(go)} testid="move-go" />
     </Sheet>
   );
 }
-import { Trail, useTrail } from "./trail";
-import { useAdvanced } from "./prefs";

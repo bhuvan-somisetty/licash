@@ -809,16 +809,55 @@ button.activity-row:hover .activity-title {
   display: none;
 }
 
-.trail-before {
+.trail-end {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.trail-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.trail-details summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.trail-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.trail-details summary::after {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.trail-details[open] summary::after {
+  rotate: 180deg;
+}
+
+.trail-steps {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin: 0;
+  margin: 6px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.trail-before li,
+.trail-steps li,
 .trail-now {
   display: flex;
   align-items: center;
@@ -826,7 +865,7 @@ button.activity-row:hover .activity-title {
   min-width: 0;
 }
 
-.trail-before .icon {
+.trail-steps .icon {
   flex: none;
   color: var(--primary);
 }
@@ -865,20 +904,22 @@ button.activity-row:hover .activity-title {
   animation: none;
 }
 
-.trail-before li[data-mark="failed"],
-.trail-before li[data-mark="failed"] .icon {
+.trail-steps li[data-mark="failed"],
+.trail-steps li[data-mark="failed"] .icon {
   color: var(--error);
 }
 
 .trail-total {
+  color: var(--on);
   font-variant-numeric: tabular-nums;
 }
 
-.trail[data-ending="failed"] .trail-now .trail-total {
+.trail[data-ending="failed"] .trail-total {
   color: var(--error);
 }
 
 .trail-dismiss {
+  flex: none;
   margin-left: auto;
   margin-right: -8px;
   margin-block: -8px;

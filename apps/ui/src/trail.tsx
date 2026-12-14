@@ -1,15 +1,15 @@
-// The stages an action went through, said as they happen: the one under way,
-// the last few done, the time since it began. What the core reports, no more:
-// an action it tells nothing of shows nothing here, and its button's own wait
-// stays (style.css hides the button's seconds only beside a trail, which has
-// them). The button's spinner is the only one; this is text and a dot.
-// When the action ends the trail stays, frozen, with its total, until it is
-// dismissed or the next action begins; nothing of it is kept beyond the screen.
+// The stage an action is in, said as it happens, and the time since it began.
+// What the core reports, no more: an action it tells nothing of shows nothing
+// here, and its button's own wait stays (style.css hides the button's seconds
+// only beside a trail, which has them). The button's spinner is the only one;
+// this is text and a dot. When the action ends its total stays, the stages
+// and their times folded under it, until it is dismissed or the next action
+// begins; nothing of it is kept beyond the screen.
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Core } from "./core";
 import { Icon } from "./icons";
-import { type Ending, type Trail as TrailState, Runs, begin, elapsedWords, finish, recap, seen, tell } from "./trail-logic";
+import { type Ending, type Trail as TrailState, Runs, begin, current, elapsedWords, finish, recap, tell } from "./trail-logic";
 
 /**
  * The trail of the action under way (or, once it ended, frozen with its total
@@ -53,38 +53,40 @@ export function useTrail(wallet: Core) {
   return { trail, act: Object.assign(act, { settle, dismiss }), core };
 }
 
-/** An action that ended, frozen: its steps, each marked as done, pending or failed (the last stands for how it ended), and the total; every step with its time in advanced mode. */
-function Recap(props: { trail: TrailState; advanced: boolean; dismiss: () => void }) {
-  const shown = recap(props.trail, props.advanced);
+/** An action that ended, frozen: its total, and folded under it until opened, its steps with their times, each marked as done, pending or failed (the last stands for how it ended). */
+function Recap(props: { trail: TrailState; dismiss: () => void }) {
+  const shown = recap(props.trail);
   if (!shown) return null;
   return (
-    <div class="trail" data-testid="trail" data-ending={shown.ending}>
-      <ol class="trail-before" data-testid="trail-before">
-        {shown.steps.map((s) => (
-          <li key={`${s.at}:${s.label}`} data-mark={s.mark}>
-            {s.mark === "done" ? <Icon name="check" size={14} /> : s.mark === "failed" ? <Icon name="close" size={14} /> : <span class="trail-dot rest" aria-hidden="true" />}
-            <span class="trail-label">{s.label}</span>
-            {s.took !== null ? <span class="trail-took">{s.took}</span> : null}
-          </li>
-        ))}
-      </ol>
-      <div class="trail-now">
-        <span class="trail-live" role="status">
-          <span class="trail-label trail-total" data-testid="trail-total">
-            {shown.total}
+    <div class="trail trail-end" data-testid="trail" data-ending={shown.ending}>
+      <details class="trail-details" key={props.trail.id}>
+        <summary data-testid="trail-toggle">
+          <span class="trail-live" role="status">
+            <span class="trail-label trail-total" data-testid="trail-total">
+              {shown.total}
+            </span>
           </span>
-        </span>
-        <button type="button" class="icon-button small trail-dismiss" onClick={props.dismiss} aria-label="Dismiss" data-testid="trail-dismiss">
-          <Icon name="close" size={14} />
-        </button>
-      </div>
+        </summary>
+        <ol class="trail-steps" data-testid="trail-steps">
+          {shown.steps.map((s) => (
+            <li key={`${s.at}:${s.label}`} data-mark={s.mark}>
+              {s.mark === "done" ? <Icon name="check" size={14} /> : s.mark === "failed" ? <Icon name="close" size={14} /> : <span class="trail-dot rest" aria-hidden="true" />}
+              <span class="trail-label">{s.label}</span>
+              <span class="trail-took">{s.took}</span>
+            </li>
+          ))}
+        </ol>
+      </details>
+      <button type="button" class="icon-button small trail-dismiss" onClick={props.dismiss} aria-label="Dismiss" data-testid="trail-dismiss">
+        <Icon name="close" size={14} />
+      </button>
     </div>
   );
 }
 
-/** The stage under way with the ones before it, in advanced mode how long each took; nothing before the core tells a first. Once the action ended, what it went through and its total (`Recap`). */
-export function Trail(props: { trail: TrailState; advanced: boolean; dismiss: () => void }) {
-  const { trail, advanced } = props;
+/** Only the stage under way and the time so far; nothing before the core tells a first. Once the action ended, its total with what it went through folded under it (`Recap`). */
+export function Trail(props: { trail: TrailState; dismiss: () => void }) {
+  const { trail } = props;
   const [now, setNow] = useState(performance.now());
   const ended = trail.end !== undefined;
   useEffect(() => {
@@ -92,27 +94,16 @@ export function Trail(props: { trail: TrailState; advanced: boolean; dismiss: ()
     const timer = setInterval(() => setNow(performance.now()), 1000);
     return () => clearInterval(timer);
   }, [trail.id, ended]);
-  if (ended) return <Recap trail={trail} advanced={advanced} dismiss={props.dismiss} />;
-  const shown = seen(trail);
-  if (shown.now === null) return null;
+  if (ended) return <Recap trail={trail} dismiss={props.dismiss} />;
+  const stage = current(trail);
+  if (stage === null) return null;
   return (
     <div class="trail" data-testid="trail">
-      {shown.before.length ? (
-        <ol class="trail-before" data-testid="trail-before">
-          {shown.before.map((s) => (
-            <li key={`${s.at}:${s.label}`}>
-              <Icon name="check" size={14} />
-              <span class="trail-label">{s.label}</span>
-              {advanced ? <span class="trail-took">{s.took}</span> : null}
-            </li>
-          ))}
-        </ol>
-      ) : null}
       <div class="trail-now">
         <span class="trail-dot" aria-hidden="true" />
         <span class="trail-live" role="status">
           <span class="trail-label" key={trail.stages.length} data-testid="trail-now">
-            {shown.now}
+            {stage}
           </span>
         </span>
         <span class="trail-elapsed" aria-hidden="true" data-testid="trail-elapsed">

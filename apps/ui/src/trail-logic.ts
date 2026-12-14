@@ -43,9 +43,6 @@ export class Runs {
   }
 }
 
-/** How many finished stages stay in view beside the one under way. */
-export const RECENT = 2;
-
 export const begin = (id: number, now: number): Trail => ({ id, started: now, stages: [] });
 
 /** `trail` told that stage `label` began for action `id`: unchanged if it is another action's, one that ended, or the stage already under way. */
@@ -74,43 +71,26 @@ export function tookWords(ms: number): string {
   return ms < 10_000 ? `${(Math.max(ms, 0) / 1000).toFixed(1)} s` : elapsedWords(ms);
 }
 
-export interface Seen {
-  /** The stage under way, null before one is reported. */
-  now: string | null;
-  /** The last few stages finished, oldest first, each with how long it took. */
-  before: { at: number; label: string; took: string }[];
-}
-
 export interface Recap {
   ending: Ending;
   /** "Done in 4.2 s", "Pending after 4.2 s", "Failed after 4.2 s". */
   total: string;
-  /** The stages, each with how long it took (the last up to the end) when `all` is asked for; else the last `RECENT` and the final one, with no time. The final one is a check only if the action is done. */
-  steps: { at: number; label: string; took: string | null; mark: Ending }[];
+  /** Every stage with how long it took, the last up to the end. The final one is a check only if the action is done. */
+  steps: { at: number; label: string; took: string; mark: Ending }[];
 }
 
 /** What to show of a `trail` that ended: null while it is under way. Every stage but the last was passed; the last stands for how it ended. */
-export function recap(trail: Trail, all: boolean): Recap | null {
+export function recap(trail: Trail): Recap | null {
   const { end, stages } = trail;
   if (!end) return null;
   const last = stages.length - 1;
-  const from = all ? 0 : Math.max(0, last - RECENT);
-  const steps = stages.slice(from).map((s, i) => {
-    const index = from + i;
+  const steps = stages.map((s, index) => {
     const next = stages[index + 1]?.at ?? end.at;
-    return { at: s.at, label: s.label, took: all ? tookWords(next - s.at) : null, mark: index === last ? end.ending : ("done" as const) };
+    return { at: s.at, label: s.label, took: tookWords(next - s.at), mark: index === last ? end.ending : ("done" as const) };
   });
   const total = tookWords(end.at - trail.started);
   return { ending: end.ending, total: end.ending === "done" ? `Done in ${total}` : end.ending === "pending" ? `Pending after ${total}` : `Failed after ${total}`, steps };
 }
 
-/** What of `trail` to show while it is under way: the stage under way, and the `RECENT` before it. */
-export function seen(trail: Trail): Seen {
-  const { stages } = trail;
-  const last = stages.length - 1;
-  const before = stages.slice(Math.max(0, last - RECENT), Math.max(last, 0)).map((s, i, shown) => {
-    const next = shown[i + 1] ?? stages[last]!;
-    return { at: s.at, label: s.label, took: tookWords(next.at - s.at) };
-  });
-  return { now: stages[last]?.label ?? null, before };
-}
+/** The stage under way while `trail` is: only the latest, none before the core tells one. */
+export const current = (trail: Trail): string | null => trail.stages[trail.stages.length - 1]?.label ?? null;

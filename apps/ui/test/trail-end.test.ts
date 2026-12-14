@@ -1,7 +1,7 @@
 // What an action that ended leaves of its trail (trail-logic.ts): stages and total frozen, how it ended told apart, nothing told late taken in.
 
 import { describe, expect, test } from "bun:test";
-import { RECENT, Runs, begin, finish, recap, tell } from "../src/trail-logic";
+import { Runs, begin, finish, recap, tell } from "../src/trail-logic";
 
 const told = (labels: string[], id = 1) => labels.reduce((t, label, i) => tell(t, id, label, 1000 + i * 1500), begin(id, 1000) as ReturnType<typeof tell>)!;
 
@@ -9,7 +9,7 @@ describe("finishing a trail", () => {
   test("freezes it with how and when it ended, and the final stage counts", () => {
     const ended = finish(told(["Contacting the hub", "Signing"]), 1, "done", 6000)!;
     expect(ended.end).toEqual({ at: 6000, ending: "done" });
-    const shown = recap(ended, true)!;
+    const shown = recap(ended)!;
     expect(shown.total).toBe("Done in 5.0 s");
     expect(shown.steps.map((s) => [s.label, s.took, s.mark])).toEqual([
       ["Contacting the hub", "1.5 s", "done"],
@@ -30,12 +30,12 @@ describe("finishing a trail", () => {
     expect(finish(begin(1, 0), 1, "done", 500)).toBeNull();
   });
   test("a running trail has no recap", () => {
-    expect(recap(told(["Signing"]), true)).toBeNull();
+    expect(recap(told(["Signing"]))).toBeNull();
   });
 });
 
 describe("how it ended is said, and no success is implied for a failure", () => {
-  const ended = (ending: "done" | "pending" | "failed") => recap(finish(told(["Locking notes", "Sending to the hub"]), 1, ending, 5500)!, true)!;
+  const ended = (ending: "done" | "pending" | "failed") => recap(finish(told(["Locking notes", "Sending to the hub"]), 1, ending, 5500)!)!;
   test("done: every step is passed", () => {
     expect(ended("done").steps.map((s) => s.mark)).toEqual(["done", "done"]);
     expect(ended("done").total).toBe("Done in 4.5 s");
@@ -49,23 +49,32 @@ describe("how it ended is said, and no success is implied for a failure", () => 
     expect(ended("failed").total).toBe("Failed after 4.5 s");
   });
   test("the total is in tenths under ten seconds, else whole seconds", () => {
-    const long = recap(finish(told(["Signing"]), 1, "done", 1000 + 65_000)!, false)!;
+    const long = recap(finish(told(["Signing"]), 1, "done", 1000 + 65_000)!)!;
     expect(long.total).toBe("Done in 1 min 5 s");
   });
 });
 
 describe("what is shown of it", () => {
-  const many = finish(told(["One", "Two", "Three", "Four", "Five"]), 1, "done", 9000)!;
-  test("normally the last few and the final one, with no times", () => {
-    const shown = recap(many, false)!;
-    expect(shown.steps.map((s) => s.label)).toEqual(["Three", "Four", "Five"].slice(-(RECENT + 1)));
-    expect(shown.steps.every((s) => s.took === null)).toBe(true);
-    expect(shown.total).toBe("Done in 8.0 s");
-  });
-  test("in advanced mode every stage with its time, the last up to the end", () => {
-    const shown = recap(many, true)!;
+  test("every stage with its time, the last up to the end", () => {
+    const shown = recap(finish(told(["One", "Two", "Three", "Four", "Five"]), 1, "done", 9000)!)!;
     expect(shown.steps.map((s) => s.label)).toEqual(["One", "Two", "Three", "Four", "Five"]);
     expect(shown.steps.map((s) => s.took)).toEqual(["1.5 s", "1.5 s", "1.5 s", "1.5 s", "2.0 s"]);
+    expect(shown.total).toBe("Done in 8.0 s");
+  });
+});
+
+describe("how the trail is drawn", () => {
+  test("under way, only the stage going on, no list of the ones before it", async () => {
+    const text = await Bun.file("src/trail.tsx").text();
+    const running = text.slice(text.indexOf("export function Trail("));
+    expect(running).not.toContain("<ol");
+    expect(running).toContain('data-testid="trail-now"');
+  });
+  test("once ended, the steps are folded under the total, closed until opened", async () => {
+    const text = await Bun.file("src/trail.tsx").text();
+    const ended = text.slice(text.indexOf("function Recap("), text.indexOf("export function Trail("));
+    expect(ended).toMatch(/<details class="trail-details"[^>]*>\s*<summary[^>]*>[\s\S]*trail-total[\s\S]*<\/summary>\s*<ol class="trail-steps"/);
+    expect(ended).not.toMatch(/<details[^>]*\sopen/);
   });
 });
 

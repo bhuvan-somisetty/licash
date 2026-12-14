@@ -9,7 +9,6 @@ import { useAnswer, useCore } from "./app";
 import { COIN_SEND_FINAL, COIN_SEND_SAYS, COIN_SEND_TITLE, coinQuoteRows, coinSentOutcome, coinWarning } from "./coin-send-logic";
 import { failureOf } from "./core";
 import { Trail, useTrail } from "./trail";
-import { useAdvanced } from "./prefs";
 import { Actions, Button, Field, Group, Line, Outcome, Problem, Say, Sheet } from "./parts";
 import { NO_QR, readImage } from "./qr-decode";
 import { ScanSheet, useImageTarget } from "./scanner";
@@ -20,7 +19,6 @@ import type { CoinSendQuote, CoinSent, Contract, SendableCoin } from "./types";
 export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) {
   const { core, trail, act } = useTrail(useCore());
   const { settle, dismiss } = act;
-  const [advanced] = useAdvanced();
   const noReserve = anyNoReserve(useAnswer<Contract[]>("contracts"));
   const [text, setText] = useState("");
   const [quote, setQuote] = useState<CoinSendQuote | null>(null);
@@ -81,7 +79,7 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
             <Button label="Done" onClick={props.close} testid="send-coin-done" />
           </Outcome>
         </div>
-        {trail && <Trail trail={trail} advanced={advanced} dismiss={dismiss} />}
+        {trail && <Trail trail={trail} dismiss={dismiss} />}
       </Sheet>
     );
   }
@@ -120,7 +118,7 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
           </>
         ) : null}
         {failure ? <Problem title="Couldn't send" failure={failure} /> : null}
-        {trail && <Trail trail={trail} advanced={advanced} dismiss={dismiss} />}
+        {trail && <Trail trail={trail} dismiss={dismiss} />}
         <Actions>
           {quote ? (
             <Button label="Send" onClick={() => act(send)} disabled={sending} testid="send-coin-confirm" />

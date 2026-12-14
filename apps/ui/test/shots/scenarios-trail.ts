@@ -1,6 +1,7 @@
-// Shot scenarios of the trail kept after a payment: paying a Lightning invoice
-// tells its stages, and what the trail then shows is frozen: done, pending (a
-// payment still going) and failed, the total and the stages kept, nothing made
+// Shot scenarios of the trail of a payment: paying a Lightning invoice tells
+// its stages, only the one going on shown while it does; what the trail then
+// shows is frozen: done, pending (a payment still going) and failed, the total
+// kept, the stages with their times folded under it until opened, nothing made
 // to look like success. Built on "details-sent", as scenarios-u6.ts is.
 
 import type { Page } from "playwright";
@@ -43,15 +44,16 @@ const toReview = async (page: Page) => {
   await page.getByTestId("send-review").waitFor();
 };
 
-const advancedOn = async (page: Page) => {
-  await page.evaluate(() => localStorage.setItem("licash.advanced", "1"));
-  await page.reload();
-  await page.locator("#app > *").first().waitFor();
-};
-
 const total = async (page: Page) => (await page.getByTestId("trail-total").textContent()) ?? "";
 
-/** Paid: the trail is still there, its total and its marks, and does not move. */
+/** Under way: the stage going on alone, none of the ones before it. */
+async function onlyNow(page: Page) {
+  await page.getByTestId("trail-now").filter({ hasText: STAGES[1]! }).waitFor();
+  const listed = await page.getByTestId("trail").locator("li").count();
+  if (listed) throw new Error(`${listed} stages are listed while the payment is under way`);
+}
+
+/** Paid: the trail is still there, its total and its marks, and does not move; the stages are folded away. */
 async function frozen(page: Page, ending: "done" | "pending" | "failed", words: RegExp) {
   await page.getByTestId("trail-total").waitFor();
   const first = await total(page);
@@ -62,19 +64,20 @@ async function frozen(page: Page, ending: "done" | "pending" | "failed", words: 
   const later = await total(page);
   if (later !== first) throw new Error(`the total moved on, "${first}" then "${later}"`);
   if (await page.getByTestId("trail-now").count()) throw new Error("a stage is still said to be under way");
-  const marks = await page.locator(".trail-before li").evaluateAll((items) => items.map((i) => (i as HTMLElement).dataset.mark));
+  if (await page.getByTestId("trail-steps").isVisible()) throw new Error("the stages show before they are asked for");
+  const marks = await page.locator(".trail-steps li").evaluateAll((items) => items.map((i) => (i as HTMLElement).dataset.mark));
   const expected = ending === "done" ? ["done", "done", "done"] : ["done", "done", ending];
   if (JSON.stringify(marks) !== JSON.stringify(expected)) throw new Error(`the steps are marked ${marks.join(",")}`);
-  if (ending !== "done" && (await page.locator('.trail-before li[data-mark="done"]:last-child').count())) throw new Error("the final step is checked though the action did not end done");
+  if (ending !== "done" && (await page.locator('.trail-steps li[data-mark="done"]:last-child').count())) throw new Error("the final step is checked though the action did not end done");
 }
 
 export const scenariosTrail: Record<string, Scenario> = {
   "trail-pay-done": over(paying(() => activity("done")), async (page) => {
     await toReview(page);
     await page.getByTestId("pay").click();
+    await onlyNow(page);
     await page.getByTestId("send-done").waitFor();
     await frozen(page, "done", /^Done in \d\.\d s$/);
-    if (await page.locator(".trail-took").count()) throw new Error("times of stages are shown outside advanced");
     await page.getByTestId("trail-dismiss").click();
     if (await page.getByTestId("trail").count()) throw new Error("the trail stays after it is dismissed");
   }),
@@ -101,12 +104,12 @@ export const scenariosTrail: Record<string, Scenario> = {
       await frozen(page, "failed", /^Failed after \d\.\d s$/);
     },
   ),
-  "trail-pay-advanced": over(paying(() => activity("done")), async (page) => {
-    await advancedOn(page);
+  "trail-pay-opened": over(paying(() => activity("done")), async (page) => {
     await toReview(page);
     await page.getByTestId("pay").click();
     await page.getByTestId("send-done").waitFor();
-    await page.getByTestId("trail-total").waitFor();
+    await page.getByTestId("trail-toggle").click();
+    await page.getByTestId("trail-steps").waitFor();
     const took = await page.locator(".trail-took").allTextContents();
     if (took.length !== STAGES.length || !took.every((t) => /^\d\.\d s$/.test(t))) throw new Error(`the times of the stages are ${took.join(" | ")}`);
   }),

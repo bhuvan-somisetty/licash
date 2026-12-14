@@ -1,24 +1,17 @@
-// What a long action tells while it goes on (trail-logic.ts): the stages the core reports, in order, each with how long it took.
+// What a long action tells while it goes on (trail-logic.ts): only the stage the core reported last, none made up.
 
 import { describe, expect, test } from "bun:test";
-import { RECENT, Runs, begin, elapsedWords, seen, tell, tookWords } from "../src/trail-logic";
+import { Runs, begin, current, elapsedWords, tell, tookWords } from "../src/trail-logic";
 
 const told = (labels: string[], id = 1) => labels.reduce((t, label, i) => tell(t, id, label, 1000 + i * 1500), begin(id, 1000) as ReturnType<typeof tell>)!;
 
 describe("the stages told", () => {
   test("none before the core tells one, nothing made up", () => {
-    expect(seen(begin(1, 0))).toEqual({ now: null, before: [] });
+    expect(current(begin(1, 0))).toBeNull();
   });
-  test("the latest is under way, the ones before it done, oldest first", () => {
-    const shown = seen(told(["Contacting the hub", "Locking notes"]));
-    expect(shown.now).toBe("Locking notes");
-    expect(shown.before).toEqual([{ at: 1000, label: "Contacting the hub", took: "1.5 s" }]);
-  });
-  test("only the last few done stay, each with the time up to the next", () => {
-    const shown = seen(told(["One", "Two", "Three", "Four", "Five"]));
-    expect(shown.now).toBe("Five");
-    expect(shown.before.map((s) => s.label)).toEqual(["Two", "Three", "Four"].slice(-RECENT));
-    expect(shown.before.every((s) => s.took === "1.5 s")).toBe(true);
+  test("only the latest is said, however many came before it", () => {
+    expect(current(told(["Contacting the hub"]))).toBe("Contacting the hub");
+    expect(current(told(["One", "Two", "Three", "Four", "Five"]))).toBe("Five");
   });
   test("the same stage told again, or an empty one, changes nothing", () => {
     const trail = told(["Signing"]);
