@@ -508,8 +508,12 @@ test("a vault survives losing the browser's storage: its backups restore it, and
     await expect(vault.getByTestId("contract-reserve")).toHaveCount(0);
     const reserve = 0;
     await third.getByTestId("close-contract").click();
-    const end = third.getByTestId("end-close");
-    await end.click();
+    // Restored from a backup, its close is held until the backup is said to be
+    // the only copy in use, as it is here: the sheet says so and asks again.
+    await third.getByTestId("end-close").click();
+    const confirm = third.getByTestId("end-close-confirm");
+    await confirm.click({ timeout: MINUTE });
+    const end = third.getByTestId("end-close").or(confirm);
     // The encrypted backup was saved while the notes it funded were still to be
     // received (the full backup file, saved after, holds them), so the restored
     // wallet receives them as it carries the vault on, which takes some seconds
