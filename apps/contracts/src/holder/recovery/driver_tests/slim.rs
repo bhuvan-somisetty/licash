@@ -947,3 +947,138 @@ async fn a_late_fold_settles_a_close_held_for_lack_of_coins() {
     assert_eq!(done.stage, Stage::Done, "{done:?}");
     assert!(w.chain.sent.lock().unwrap().is_empty());
 }
+
+impl World {
+    /// Notes of `sats` each (whole satoshis) under the contract's keyset,
+    /// held in her wallet at its hub, which it reaches by no network: a close
+    /// can plan with them, not consolidate them.
+    fn hold(&self, sats: &[u64]) {
+        let keyset = *self.holder.signed().unwrap().base.parts().keyset.id();
+        let c = rusqlite::Connection::open(self.file()).unwrap();
+        c.execute(
+            "INSERT INTO hubs (id, info, updated_at) VALUES (1, '{}', 0)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO keysets (id, hub, bytes) VALUES (?1, 1, x'00')",
+            [keyset.as_slice()],
+        )
+        .unwrap();
+        for (i, sat) in sats.iter().enumerate() {
+            let mut id = [0u8; 64];
+            id[0] = i as u8 + 1;
+            c.execute(
+                "INSERT INTO notes (id, keyset, amount, blinding, issuance, proposal, ephemeral,
+                    branch, position, added_at)
+                 VALUES (?1, ?2, ?3, zeroblob(32), x'00', x'00', x'00', 0, ?4, 0)",
+                rusqlite::params![
+                    id.as_slice(),
+                    keyset.as_slice(),
+                    (sat * 1000) as i64,
+                    i as i64
+                ],
+            )
+            .unwrap();
+        }
+    }
+
+    fn untaken(&self) -> usize {
+        let c = rusqlite::Connection::open(self.file()).unwrap();
+        c.query_row(
+            "SELECT COUNT(*) FROM notes WHERE spent_by IS NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap() as usize
+    }
+}
+
+/// A contract of hers holding no notes is previewed as a fold of her reserve
+/// alone: no claim, no notes, no consolidation, nothing kept at the hub.
+#[test]
+fn a_close_of_no_notes_is_previewed_as_her_reserve_alone() {
+    let w = World::slim();
+    let preview = crate::holder::close_preview(&w.wallet, &w.file(), &w.id, 0).unwrap();
+    assert_eq!(
+        preview,
+        crate::holder::ClosePreview {
+            claim: 0,
+            reserve: Some(0),
+            notes: 0,
+            consolidation_fee_msat: None,
+            kept_msat: 0,
+            pinned: false,
+        }
+    );
+    let w = World::new();
+    let preview = crate::holder::close_preview(&w.wallet, &w.file(), &w.id, 0).unwrap();
+    assert!(preview.reserve.is_some_and(|r| r > 0), "{preview:?}");
+    assert_eq!((preview.claim, preview.notes), (0, 0));
+}
+
+/// Her notes of the contract's keyset are previewed whole, within its cap,
+/// as the close will take them: what is left of them is kept at the hub.
+#[test]
+fn a_close_is_previewed_with_the_notes_it_takes_and_what_it_leaves() {
+    let w = World::slim();
+    let cap = u64::from(w.holder.signed().unwrap().base.parts().cap);
+    assert!(cap > 3000);
+    w.hold(&[2000, 1000, cap]);
+    let preview = crate::holder::close_preview(&w.wallet, &w.file(), &w.id, 0).unwrap();
+    assert_eq!((preview.claim, preview.notes), (cap, 1));
+    assert_eq!(preview.consolidation_fee_msat, None);
+    assert_eq!(preview.kept_msat, 3000 * 1000);
+    assert!(!preview.pinned);
+}
+
+/// A close signed before is previewed as it was pinned, whatever her notes
+/// have become.
+#[test]
+fn a_close_signed_before_is_previewed_as_pinned() {
+    let w = World::slim();
+    w.hold(&[1000]);
+    w.start(
+        Stage::Folding,
+        &State {
+            amount: 1500,
+            notes: vec!["aa".into(), "bb".into()],
+            ..State::default()
+        },
+    );
+    let preview = crate::holder::close_preview(&w.wallet, &w.file(), &w.id, 0).unwrap();
+    assert_eq!(
+        (preview.claim, preview.notes, preview.pinned),
+        (1500, 2, true)
+    );
+    assert_eq!(preview.consolidation_fee_msat, None);
+    assert_eq!(preview.kept_msat, 1000 * 1000);
+}
+
+/// A close that pays her less than the `least` she was shown is refused
+/// before a row is kept, a note taken or anything sent.
+#[tokio::test]
+async fn a_close_that_pays_less_than_shown_is_refused_before_anything_is_taken() {
+    let w = World::slim();
+    w.hold(&[2000, 1000]);
+    let shown = crate::holder::close_preview(&w.wallet, &w.file(), &w.id, 0).unwrap();
+    assert_eq!(shown.claim, 3000);
+    let refused = crate::holder::close_at_least(&w.wallet, &w.chain, &w.file(), &w.id, 3001)
+        .await
+        .unwrap_err();
+    assert_eq!(format!("{refused:#}"), crate::holder::CLAIM_CHANGED);
+    assert!(w.store.recovery(&w.id).unwrap().is_none());
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+    assert_eq!(w.untaken(), 2);
+}
+
+/// A close that no notes make pays less than any `least` above nothing.
+#[tokio::test]
+async fn a_close_of_no_notes_refuses_any_claim_asked() {
+    let w = World::slim();
+    let refused = crate::holder::close_at_least(&w.wallet, &w.chain, &w.file(), &w.id, 1)
+        .await
+        .unwrap_err();
+    assert_eq!(format!("{refused:#}"), crate::holder::CLAIM_CHANGED);
+    assert!(w.store.recovery(&w.id).unwrap().is_none());
+}

@@ -4,20 +4,27 @@
 //! up to its cap, and her reserve back, to her wallet, and the rest to the
 //! hub, the fee from the hub's share ([`crate::FOLD_CLAIM`]).
 //!
-//! Her claim is the one a forced close would file, of settled notes, and
-//! it is pinned as her recovery ([`Stage::Folding`](super::recovery::Stage))
-//! before anything leaves her: her notes are taken from her balance and
-//! the claim's filing kept, but no hold authorization is sent to the hub
-//! until she signs. First she asks whether the hub would retire the notes
-//! (her nonce, the amount, the notes' identifiers); its offer taken, her
-//! close is made past giving up and the fold's txid is kept, then her
-//! partial signature and the filing leave together. From then on the hub
-//! may sign and broadcast the fold whatever it answers, so the contract
-//! counts as closed for good. A fold that did not happen is asked again
-//! ([`close`] once more, a fresh nonce, the same claim), or the contract
-//! forced closed on that claim, which her recovery does by itself where the
-//! hub is silent past the block a forced close is planned for: any fold she
-//! signed may confirm still, and pays the same.
+//! Her claim is of settled notes taken whole, within the cap, none worth
+//! more than what the cap leaves, so that nothing of theirs is lost. Where
+//! her notes would not make it exactly, or not unlinked, a consolidation
+//! comes first: a payment of her notes to herself that makes one note of
+//! exactly the claim, and the change, unlinked to it, left in her balance
+//! ([`licash_wallet::Wallet::fold_consolidate`]), its fee paid to the hub,
+//! when that is worth it. [`close_preview`] says what a close would claim
+//! and cost, and [`close_at_least`] refuses ([`CLAIM_CHANGED`]) to close
+//! for less than the claim shown. The claim is pinned as her recovery
+//! ([`Stage::Folding`](super::recovery::Stage)) before anything leaves her:
+//! her notes are taken from her balance and the claim's filing kept, but no
+//! hold authorization is sent to the hub until she signs. First she asks
+//! whether the hub would retire the notes (her nonce, the amount, the notes'
+//! identifiers); its offer taken, her close is made past giving up and the
+//! fold's txid is kept, then her partial signature and the filing leave
+//! together. From then on the hub may sign and broadcast the fold whatever
+//! it answers, so the contract counts as closed for good. A fold that did
+//! not happen is asked again ([`close`] once more, a fresh nonce, the same
+//! claim), or the contract forced closed on that claim, which her recovery
+//! does by itself where the hub is silent past the block a forced close is
+//! planned for: any fold she signed may confirm still, and pays the same.
 //!
 //! A contract holding no notes of hers has none to claim: its fold pays her
 //! reserve back, as it always did.
@@ -26,9 +33,10 @@ use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::consensus::deserialize;
 use bitcoin::secp256k1::{schnorr, Message, Secp256k1};
 use bitcoin::{Amount, Transaction, Txid};
+use licash::amount::Msat;
 use licash_contract::keys::HolderKeys;
-use licash_contract::opening::{Context, Holder};
-use licash_wallet::{Transport, Wallet};
+use licash_contract::opening::{Context, Holder, Opening};
+use licash_wallet::{ClaimSlot, FoldPlan, Transport, Wallet};
 use lichen_btc::musig::PubNonce;
 
 use super::driver::{failed, Refusal};
@@ -38,8 +46,8 @@ use super::{activation, Chain, Fate};
 use crate::{FoldAsk, FoldOffer, FOLD, FOLD_CLAIM, FOLD_SIGN};
 
 /// Close contract `id` early with its hub, in `wallet_file`, its fold paying her
-/// notes there (up to its cap) as well as her reserve: its fold's txid,
-/// broadcast by the hub and by her. Asked again of one closed already,
+/// notes there (up to its cap, none lost) as well as her reserve: its fold's
+/// txid, broadcast by the hub and by her. Asked again of one closed already,
 /// another fold paying her the same. Refused once forced closed, before F
 /// is buried, while the notes she funded it with are not received, from
 /// its close on, when the default pays her reserve, and near the end of its
@@ -58,8 +66,23 @@ pub async fn close<T: Transport, C: Chain>(
     wallet_file: &std::path::Path,
     id: &[u8; 32],
 ) -> Result<Txid> {
+    close_at_least(wallet, chain, wallet_file, id, 0).await
+}
+
+/// [`close`] of a contract whose fold, if its claim is made afresh, pays her
+/// `least` satoshis of notes at least: refused as [`CLAIM_CHANGED`], before
+/// anything is spent, if the claim planned is less (what [`close_preview`]
+/// showed her is no longer what a close pays). A claim signed before is
+/// asked again as it was.
+pub async fn close_at_least<T: Transport, C: Chain>(
+    wallet: &Wallet<T>,
+    chain: &C,
+    wallet_file: &std::path::Path,
+    id: &[u8; 32],
+    least: u64,
+) -> Result<Txid> {
     for _ in 0..RETRIES {
-        let e = match close_once(wallet, chain, wallet_file, id).await {
+        let e = match close_once(wallet, chain, wallet_file, id, least).await {
             Ok(txid) => return Ok(txid),
             Err(e) => e,
         };
@@ -88,11 +111,19 @@ pub async fn close<T: Transport, C: Chain>(
 /// it in their words.
 const TOO_NEAR_THE_END: &str = "too near the end of this contract to close it with the hub";
 
+/// Why a close is refused when what it would pay her of notes is less than
+/// the `least` she asked for ([`close_at_least`]): the claim shown to her
+/// changed (notes spent or received since, say). The apps match this
+/// sentence to show the close again.
+pub const CLAIM_CHANGED: &str =
+    "what closing pays changed since it was shown: review the close again";
+
 /// Most times a close is made again, her claim made anew each time.
 const RETRIES: usize = 4;
 
-/// The hub refused notes of a fresh claim ([`crate::NOTES_REFUSED`]): which
-/// it names, her claim not signed and her notes back in her balance.
+/// The hub refused notes of a fresh claim ([`crate::NOTES_REFUSED`]), or
+/// the consolidation before it for an input it calls spent: which it names,
+/// her claim not signed and her notes back in her balance.
 #[derive(Debug)]
 struct NotesRefused {
     reason: String,
@@ -106,6 +137,13 @@ impl std::fmt::Display for NotesRefused {
 }
 
 impl std::error::Error for NotesRefused {}
+
+/// Whether `error` is the hub's refusal of a spend for an input it calls
+/// spent: of her consolidation, whose notes are then asked about as a claim's
+/// refused are ([`NotesRefused`]).
+fn spent(error: &licash_wallet::Error) -> bool {
+    matches!(error, licash_wallet::Error::Refused { problem, .. } if problem.code == licash_api::Code::Spent)
+}
 
 /// `error` of the hub's answer to `claim`'s ask, as [`NotesRefused`] where
 /// it refused the notes of a claim made afresh.
@@ -128,6 +166,7 @@ async fn close_once<T: Transport, C: Chain>(
     chain: &C,
     wallet_file: &std::path::Path,
     id: &[u8; 32],
+    least: u64,
 ) -> Result<Txid> {
     let store = Store::existing(wallet_file)?.context("no contracts")?;
     let contract = store
@@ -205,10 +244,45 @@ async fn close_once<T: Transport, C: Chain>(
         && tip.saturating_add(1)
             >= recovery::fold_by(&secrets.seed, wallet.network(), wallet_file, id, tip)?;
 
+    let hub = contract.hub.trim_end_matches('/');
+    // Her notes it names, which no refusal that needs none comes after: the
+    // consolidation costs a fee and a give-back marks notes as the hub's
+    // known.
+    let ids = if resuming {
+        Vec::new()
+    } else {
+        recovery::release_unsigned_fold(wallet, &store, id)?;
+        let o = holder.signed()?;
+        let slot = recovery::own_slot_of(&store, id, &o)?;
+        let unit = o.base.parts().graph.unit_sats;
+        let mut plan = planned(wallet, hub, &slot, &o)?;
+        if plan.claim > 0 {
+            ensure!(!near_end, TOO_NEAR_THE_END);
+            ensure!(contract.folded.is_none(), "{EARLIER_FOLD}");
+            o.forcible()?;
+        }
+        ensure!(plan.claim * unit >= least, CLAIM_CHANGED);
+        if let Some(spend) = &plan.consolidation {
+            let done = match wallet.fold_consolidate(hub, &slot).await {
+                Ok(done) => done,
+                Err(e) if spent(&e) => {
+                    return Err(anyhow::Error::new(NotesRefused {
+                        reason: format!("{e:#}"),
+                        notes: spend.inputs.clone(),
+                    }));
+                }
+                Err(e) => return Err(e.into()),
+            };
+            plan = unless_dust(wallet, hub, &slot, &o, done)?;
+            ensure!(plan.claim * unit >= least, CLAIM_CHANGED);
+        }
+        plan.ids.context("a plan naming no notes")?
+    };
+
     // Her claim: her notes there, taken now or by a close before. None if
     // she holds none: the fold then pays her reserve back, and no more (from
     // the slim graph on she has none, and the fold pays her nothing).
-    let mut claim = recovery::fold_claim(wallet, chain, wallet_file, id).await?;
+    let mut claim = recovery::fold_claim(wallet, chain, wallet_file, id, &ids).await?;
     if claim.as_ref().is_some_and(|c| c.fresh) {
         // Her notes back before she is told why not: nothing is spent.
         let why = if near_end {
@@ -216,7 +290,7 @@ async fn close_once<T: Transport, C: Chain>(
         } else if contract.folded.is_some() {
             // A fold signed before, of no claim, may still confirm: it pays
             // none, and would end her contract with her notes retired.
-            Some("an earlier fold of this contract, which pays no claim, may still confirm: wait for it, or force the contract closed")
+            Some(EARLIER_FOLD)
         } else {
             None
         };
@@ -266,7 +340,6 @@ async fn close_once<T: Transport, C: Chain>(
             return Err(e);
         }
     };
-    let hub = contract.hub.trim_end_matches('/');
     let url = |route: &str| format!("{hub}{}", route.replace("{id}", &crate::hex_id(id)));
 
     // Nothing irrevocable happens before the hub has offered.
@@ -362,6 +435,124 @@ async fn close_once<T: Transport, C: Chain>(
         "contract folded"
     );
     Ok(txid)
+}
+
+/// Why a close of notes is refused while a fold of no claim, signed before,
+/// may still confirm.
+const EARLIER_FOLD: &str = "an earlier fold of this contract, which pays no claim, may still confirm: wait for it, or force the contract closed";
+
+/// The notes a close of contract `slot` (`o`) at `hub` takes: the plan with
+/// a consolidation if it is worth it, else without; of none where even then
+/// no claim could be paid on Bitcoin ([`unpayable`]).
+fn planned<T: Transport>(
+    wallet: &Wallet<T>,
+    hub: &str,
+    slot: &ClaimSlot,
+    o: &Opening,
+) -> Result<FoldPlan> {
+    let plan = wallet.fold_plan(hub, slot, true)?;
+    unless_dust(wallet, hub, slot, o, plan)
+}
+
+/// `plan` unless its claim is below dust ([`unpayable`]): then the plan
+/// without a consolidation, unless that claim is too, when no notes are
+/// claimed and all her notes stay hers at the hub.
+fn unless_dust<T: Transport>(
+    wallet: &Wallet<T>,
+    hub: &str,
+    slot: &ClaimSlot,
+    o: &Opening,
+    mut plan: FoldPlan,
+) -> Result<FoldPlan> {
+    let sats = |plan: &FoldPlan| Amount::from_sat(plan.claim * o.base.parts().graph.unit_sats);
+    if plan.consolidation.is_some() && unpayable(&o.babe, sats(&plan)).is_some() {
+        plan = wallet.fold_plan(hub, slot, false)?;
+    }
+    if let Some(dust) = unpayable(&o.babe, sats(&plan)) {
+        tracing::warn!(
+            claimed = %sats(&plan), %dust,
+            "her claim is below the dust limit, which no fold pays on Bitcoin: \
+             folded without it, her notes stay hers as notes at the hub"
+        );
+        return Ok(FoldPlan {
+            claim: 0,
+            notes: 0,
+            ids: Some(Vec::new()),
+            consolidation: None,
+            spent: Msat::ZERO,
+            kept: plan.kept.saturating_add(plan.spent),
+        });
+    }
+    Ok(plan)
+}
+
+/// What a close of a contract would pay and cost, as [`close_preview`] reads
+/// it from her wallet, without the network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosePreview {
+    /// What its fold pays her of her notes, in satoshis.
+    pub claim: u64,
+    /// Her reserve, which it pays her back as well, in satoshis.
+    pub reserve: Option<u64>,
+    /// How many notes it claims.
+    pub notes: usize,
+    /// What the hub is paid for the consolidation that comes first, if one
+    /// is worth making, in millisatoshis.
+    pub consolidation_fee_msat: Option<u64>,
+    /// What she keeps at the hub after, in millisatoshis.
+    pub kept_msat: u64,
+    /// The claim is one signed before, asked again as it was: the rest does
+    /// not apply.
+    pub pinned: bool,
+}
+
+/// What closing contract `id` early would pay and cost her ([`close`]),
+/// from her wallet alone, read at chain height `tip`. A close made before
+/// and not signed is not counted: the next gives its notes back first, and
+/// may pay more, never less.
+pub fn close_preview<T: Transport>(
+    wallet: &Wallet<T>,
+    wallet_file: &std::path::Path,
+    id: &[u8; 32],
+    tip: u32,
+) -> Result<ClosePreview> {
+    let store = Store::existing(wallet_file)?.context("no contracts")?;
+    let contract = store
+        .list()?
+        .into_iter()
+        .find(|c| &c.id == id)
+        .context("no such contract")?;
+    let (state, _) = store.state(id)?;
+    let secrets = wallet.contract_secrets();
+    let context = Context {
+        tip,
+        trust: crate::trust(wallet.network())?,
+    };
+    let o = Holder::load(&state, &secrets.seed, &context)?.signed()?;
+    let hub = contract.hub.trim_end_matches('/');
+    let slot = recovery::own_slot_of(&store, id, &o)?;
+    let unit = o.base.parts().graph.unit_sats;
+    let reserve = Holder::reserve(&state).ok();
+    if let Some((amount, notes)) = recovery::pinned_fold(&store, id)? {
+        let plan = wallet.fold_plan(hub, &slot, false)?;
+        return Ok(ClosePreview {
+            claim: u64::from(amount) * unit,
+            reserve,
+            notes,
+            consolidation_fee_msat: None,
+            kept_msat: plan.kept.saturating_add(plan.spent).msat(),
+            pinned: true,
+        });
+    }
+    let plan = planned(wallet, hub, &slot, &o)?;
+    Ok(ClosePreview {
+        claim: plan.claim * unit,
+        reserve,
+        notes: plan.notes,
+        consolidation_fee_msat: plan.consolidation.as_ref().map(|c| c.fee.msat()),
+        kept_msat: plan.kept.msat(),
+        pinned: false,
+    })
 }
 
 /// The dust limit, if a fold of a contract (its `babe`) paying `claim` could not carry

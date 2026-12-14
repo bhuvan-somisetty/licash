@@ -142,6 +142,7 @@ async fn a_fold_whose_signature_answer_was_lost_pays_her_as_it_confirms() -> Res
     let (rt, wallet, chain, mine) = (&n.rt, &n.wallet, &n.chain, &n.mine);
     let file = mine.join("wallet.sqlite");
     let before = scan(wallet, chain).await?;
+    let shown = close_shown(&n)?;
     let closed = holder::close(wallet, chain, &file, &n.contract.id).await;
     ensure!(
         closed
@@ -154,8 +155,9 @@ async fn a_fold_whose_signature_answer_was_lost_pays_her_as_it_confirms() -> Res
         rows[0].stage == Stage::Folding && rows[0].irrevocable,
         "{rows:?}"
     );
-    // Her notes are out of her balance, claimed in the fold.
-    ensure!(available(wallet)? == 65_536 + n.contract.funded);
+    // Her notes are out of her balance, claimed in the fold: the change of
+    // the consolidation is what is left of them.
+    ensure!(available_msat(wallet)? == shown.kept_msat);
     rt.mine(1)?;
     let rate = bitcoin::FeeRate::from_sat_per_vb(2).context("a rate")?;
     let done = recovery::advance(wallet, chain, &file, rate).await?;
@@ -167,7 +169,7 @@ async fn a_fold_whose_signature_answer_was_lost_pays_her_as_it_confirms() -> Res
         "{done:?}"
     );
     ensure!(scan(wallet, chain).await? == before + 131_071);
-    ensure!(available(wallet)? == 65_536 + n.contract.funded);
+    ensure!(available_msat(wallet)? == shown.kept_msat);
     Ok(())
 }
 
@@ -183,6 +185,7 @@ async fn a_fold_whose_signature_never_reached_the_hub_folds_asked_again() -> Res
     let (rt, wallet, chain, mine) = (&n.rt, &n.wallet, &n.chain, &n.mine);
     let file = mine.join("wallet.sqlite");
     let before = scan(wallet, chain).await?;
+    let shown = close_shown(&n)?;
     let closed = holder::close(wallet, chain, &file, &n.contract.id).await;
     ensure!(closed.is_err(), "{closed:?}");
     let first = holder::list(&file)?[0].folded;
@@ -200,6 +203,6 @@ async fn a_fold_whose_signature_never_reached_the_hub_folds_asked_again() -> Res
         "{done:?}"
     );
     ensure!(scan(wallet, chain).await? == before + 131_071);
-    ensure!(available(wallet)? == 65_536 + n.contract.funded);
+    ensure!(available_msat(wallet)? == shown.kept_msat);
     Ok(())
 }

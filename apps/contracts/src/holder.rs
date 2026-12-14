@@ -43,7 +43,7 @@ pub use chain::{fee_rate_of, Chain, RATE_BLOCKS};
 use driver::Driver;
 pub use driver::{garbled, latest_opening, stepping, traffic, Traffic};
 pub use eta::{eta, Eta, Stage};
-pub use fold::close;
+pub use fold::{close, close_at_least, close_preview, ClosePreview, CLAIM_CHANGED};
 pub use licash_contract::opening::{Fate, Phase};
 #[cfg(feature = "node")]
 pub use node::Node;

@@ -1174,35 +1174,65 @@ pub(super) fn fold_by(
     Ok(safety.request_by.unwrap_or(0).saturating_sub(room))
 }
 
-/// Her notes at the hub of contract `id` taken, so far as it can claim
-/// them, and her claim of them pinned, for its fold to pay: or the claim a
-/// close pinned before, asked again. None if she holds none there. Her
-/// close stays one she may give up, notes back in her balance, until
-/// [`fold_signing`]; refused for a contract being forced closed.
+/// The close of contract `id` that never signed its fold given up, its
+/// notes back in her balance. Nothing to do where none is made, or where
+/// its fold is signed; refused for a contract being forced closed.
+pub(super) fn release_unsigned_fold<T: Transport>(
+    wallet: &Wallet<T>,
+    store: &Store,
+    id: &[u8; 32],
+) -> Result<()> {
+    let Some(row) = store.recovery(id)? else {
+        return Ok(());
+    };
+    ensure!(
+        row.stage == Stage::Folding.as_str(),
+        "forced closed already: its recovery goes on"
+    );
+    if row.irrevocable {
+        return Ok(());
+    }
+    ensure!(
+        store.revoke_recovery(id, Stage::GivingUp.as_str(), Some("a close not signed"))?,
+        "closing already: try again in a moment"
+    );
+    finish_giving_up(wallet, store, id)
+}
+
+/// The claim of the close of contract `id` signed already, if any: its
+/// amount and how many notes it names.
+pub(super) fn pinned_fold(store: &Store, id: &[u8; 32]) -> Result<Option<(u32, usize)>> {
+    let Some(row) = store.recovery(id)? else {
+        return Ok(None);
+    };
+    if row.stage != Stage::Folding.as_str() || !row.irrevocable {
+        return Ok(None);
+    }
+    let state = State::decode(&row)?;
+    Ok(Some((state.amount, state.notes.len())))
+}
+
+/// Her notes `notes` at the hub of contract `id` taken, and her claim of
+/// them pinned, for its fold to pay: or the claim a close pinned before,
+/// asked again, whatever `notes`. None if `notes` is empty. Her close stays
+/// one she may give up, notes back in her balance, until [`fold_signing`];
+/// refused for a contract being forced closed.
 pub(super) async fn fold_claim<T: Transport, C: Chain>(
     wallet: &Wallet<T>,
     chain: &C,
     wallet_file: &std::path::Path,
     id: &[u8; 32],
+    notes: &[[u8; 64]],
 ) -> Result<Option<FoldClaim>> {
     let store = Store::existing(wallet_file)?.context("no contracts")?;
     let rate = FeeRate::from_sat_per_vb(FOLD_RATE).expect("a rate");
     if let Some(row) = store.recovery(id)? {
-        ensure!(
-            row.stage == Stage::Folding.as_str(),
-            "forced closed already: its recovery goes on"
-        );
-        if row.irrevocable {
+        if row.stage == Stage::Folding.as_str() && row.irrevocable {
             let run = Run::load(wallet, chain, &store, wallet_file, id, rate).await?;
             return run.claim_of_fold(&State::decode(&row)?).map(Some);
         }
-        // A close that never signed its fold: its notes back first.
-        ensure!(
-            store.revoke_recovery(id, Stage::GivingUp.as_str(), Some("a close not signed"))?,
-            "closing already: try again in a moment"
-        );
-        finish_giving_up(wallet, &store, id)?;
     }
+    release_unsigned_fold(wallet, &store, id)?;
     ensure!(
         store.start_recovery(
             id,
@@ -1213,7 +1243,7 @@ pub(super) async fn fold_claim<T: Transport, C: Chain>(
         "closing already: try again in a moment"
     );
     let run = Run::load(wallet, chain, &store, wallet_file, id, rate).await?;
-    match run.take_for_fold().await {
+    match run.take_for_fold(notes).await {
         Ok(Some(claim)) => Ok(Some(claim)),
         Ok(None) => {
             store.drop_recovery(id)?;
@@ -4216,6 +4246,16 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     }
 }
 
+/// The slot contract `id` (`o`) claims in, its own: a fold takes what it can
+/// of her notes, not leaving them to the others she holds there.
+pub(super) fn own_slot_of(store: &Store, id: &[u8; 32], o: &Opening) -> Result<ClaimSlot> {
+    let all = store.list()?;
+    let this = (all.iter().find(|c| &c.id == id)).context("a contract not stored")?;
+    let mut terms = std::collections::HashMap::new();
+    terms.insert(*id, ClaimTerms::of(o));
+    (claims::claim_slots([this], &terms).into_iter().next()).context("a contract with no slot")
+}
+
 /// What `notes` and `locks` leave of `slot`'s cap and count.
 fn left_of(slot: &ClaimSlot, notes: &[ClaimNote], locks: &[LockClaim]) -> (u64, usize) {
     // In whole satoshis, rounded up, as the wallet counts them against it.
@@ -4229,15 +4269,18 @@ fn left_of(slot: &ClaimSlot, notes: &[ClaimNote], locks: &[LockClaim]) -> (u64, 
 
 /// Her close on a fold of her claim ([`Stage::Folding`]).
 impl<T: Transport, C: Chain> Run<'_, T, C> {
-    /// Her notes taken as a forced close would take them, her contract's
-    /// slot alone, the claim of them filed and pinned: settled notes only,
-    /// the locks left to a forced close. None if the wallet holds none.
-    async fn take_for_fold(&self) -> Result<Option<FoldClaim>> {
+    /// Her notes `notes` taken, her contract's slot alone, the claim of them
+    /// filed and pinned: settled notes only, the locks left to a forced
+    /// close. None if `notes` is empty.
+    async fn take_for_fold(&self, notes: &[[u8; 64]]) -> Result<Option<FoldClaim>> {
         // The close it falls back to must be one she can make.
         self.o.forcible()?;
         let parts = self.o.base.parts();
+        if notes.is_empty() {
+            return Ok(None);
+        }
         let slot = self.own_slot()?;
-        let notes = self.wallet.claim_notes(&self.id, &[slot])?;
+        let notes = self.wallet.claim_fold_notes(&self.id, &slot, notes)?;
         self.took.store(!notes.is_empty(), Ordering::SeqCst);
         if notes.is_empty() {
             return Ok(None);
@@ -4286,11 +4329,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     /// The slot her contract claims in, its own: a fold takes what it can
     /// of her notes, not leaving them to the others she holds there.
     fn own_slot(&self) -> Result<ClaimSlot> {
-        let all = self.store.list()?;
-        let this = (all.iter().find(|c| c.id == self.id)).context("a contract not stored")?;
-        let mut terms = std::collections::HashMap::new();
-        terms.insert(self.id, ClaimTerms::of(&self.o));
-        (claims::claim_slots([this], &terms).into_iter().next()).context("a contract with no slot")
+        own_slot_of(self.store, &self.id, &self.o)
     }
 
     /// What the fold of her claim pays her: its first output, her claim and

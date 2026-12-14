@@ -1469,8 +1469,9 @@ async fn funded_in<T: licash_wallet::Transport>(
 
 /// A holder's wallet of `seed` over `transport` with a contract of a cap of
 /// 131 071 sat at a hub, and three notes of 65 536 there, the largest
-/// [`pay`] makes: more than its cap, so that a claim takes two of them,
-/// 131 072 sat of face value for its cap of 131 071, and leaves the third.
+/// [`pay`] makes: more than its cap, so that a close first pays them to
+/// herself into one note of exactly 131 071 sat and the change, and claims
+/// the one note.
 struct Notes<T: licash_wallet::Transport> {
     rt: Regtest,
     _dir: tempfile::TempDir,
@@ -1548,18 +1549,47 @@ async fn with_notes_on<T: licash_wallet::Transport>(
     })
 }
 
+fn available_msat<T: licash_wallet::Transport>(wallet: &Wallet<T>) -> Result<u64> {
+    Ok(wallet
+        .balance()?
+        .iter()
+        .map(|b| b.available)
+        .sum::<Msat>()
+        .msat())
+}
+
+/// What closing `n`'s contract is shown to pay: its cap of 131 071 sat from
+/// one consolidated note, the hub's fee for it paid, and the rest of her
+/// notes kept: all that she holds, less the claim and the fee, nothing lost.
+fn close_shown<T: licash_wallet::Transport>(n: &Notes<T>) -> Result<holder::ClosePreview> {
+    let file = n.mine.join("wallet.sqlite");
+    let shown = holder::close_preview(&n.wallet, &file, &n.contract.id, n.rt.height()?)?;
+    let fee = shown
+        .consolidation_fee_msat
+        .context("a close of her notes consolidates them first")?;
+    ensure!(
+        (shown.claim, shown.notes, shown.pinned) == (131_071, 1, false),
+        "{shown:?}"
+    );
+    ensure!(
+        available_msat(&n.wallet)? == shown.kept_msat + 131_071_000 + fee,
+        "{shown:?}"
+    );
+    Ok(shown)
+}
+
 /// A note of the claim the hub spent is not paid by a fold, which has no
-/// dispute to cite the spend in: the hub refuses it before she signs, and
-/// her wallet, shown the spend, checks it, drops the note, takes the change
-/// the spend paid and closes on the rest.
+/// dispute to cite the spend in: before her notes are consolidated, her
+/// wallet asks the hub about them and, shown the spend, checks it, drops
+/// the note, takes the change the spend paid and closes on the rest.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_fold_the_hub_refuses_for_a_spent_note_is_made_again_on_what_it_proves() -> Result<()> {
     use licash_contracts::holder::recovery::{self, Stage};
 
-    // The copy claims four notes, the one paid away among them: the hub
-    // refuses it, and the copy proves it spent, takes the change and folds
-    // on what is left.
+    // The copy would consolidate four notes, the one paid away among them:
+    // it proves that one spent first, takes the change and folds on what is
+    // left.
     let s = stale_copy([32; 32], Http::new(None)?).await?;
     let (rt, wallet, chain, mine, id) = (&s.rt, &s.wallet, &s.chain, &s.mine, s.id);
     ensure!(available(wallet)? == 131_072 + s.funded);
@@ -1572,9 +1602,10 @@ async fn a_fold_the_hub_refuses_for_a_spent_note_is_made_again_on_what_it_proves
         rows[0]
     );
     // Three of the four notes held and the change of the spend that
-    // retired the fourth, less than the cap of them all.
+    // retired the fourth, less than the cap of them all, less the hub's
+    // fee for the consolidation (10 sat at most).
     ensure!(
-        rows[0].claimed < 131_071 && rows[0].claimed >= 98_304,
+        rows[0].claimed < 131_071 && rows[0].claimed >= 98_304 - 10,
         "{:?}",
         rows[0]
     );
@@ -1611,8 +1642,9 @@ impl licash_wallet::Transport for Hushed {
 }
 
 /// A hub that calls a note spent and shows no spend of it is not believed:
-/// nothing is dropped, the close stops before she signs, her notes are back
-/// in her balance and her contract is open, to force closed on them all.
+/// nothing is dropped, the close stops before she signs (at the
+/// consolidation of her notes, which the hub refuses), nothing is taken
+/// from her balance and her contract is open, to force closed on them all.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_fold_refused_for_a_note_the_hub_does_not_prove_spent_stops() -> Result<()> {
@@ -1630,7 +1662,7 @@ async fn a_fold_refused_for_a_note_the_hub_does_not_prove_spent_stops() -> Resul
     );
     ensure!(
         available(wallet)? == 131_072 + s.funded,
-        "notes dropped or not given back"
+        "notes dropped or taken"
     );
     ensure!(recovery::recoveries(&mine.join("wallet.sqlite"))?.is_empty());
     ensure!(holder::list(&mine.join("wallet.sqlite"))?[0]
@@ -1726,6 +1758,7 @@ async fn a_fold_the_hub_never_signs_gives_way_to_her_request_on_the_same_claim()
     let (rt, wallet, chain, mine) = (&n.rt, &n.wallet, &n.chain, &n.mine);
     let id = n.contract.id;
     let rate = FeeRate::from_sat_per_vb(2).context("a rate")?;
+    let shown = close_shown(&n)?;
 
     let closed = holder::close(wallet, chain, &mine.join("wallet.sqlite"), &id).await;
     ensure!(closed.is_err(), "{closed:?}");
@@ -1734,8 +1767,8 @@ async fn a_fold_the_hub_never_signs_gives_way_to_her_request_on_the_same_claim()
         rows.len() == 1 && rows[0].stage == Stage::Folding && rows[0].irrevocable,
         "{rows:?}"
     );
-    ensure!((rows[0].claimed, rows[0].notes) == (131_071, 2), "{rows:?}");
-    ensure!(available(wallet)? == 65_536 + n.contract.funded);
+    ensure!((rows[0].claimed, rows[0].notes) == (131_071, 1), "{rows:?}");
+    ensure!(available_msat(wallet)? == shown.kept_msat);
 
     // Block by block: waiting for the fold, then her request, the hub's
     // timeout paying her, the claim she pinned the same.
@@ -1785,10 +1818,11 @@ async fn a_fold_held_out_of_blocks_by_a_fee_spike_gives_way_to_her_request_at_a_
     let db = mine.join("wallet.sqlite");
     let id = n.contract.id;
     let rate = FeeRate::from_sat_per_vb(10).context("a rate")?;
+    let shown = close_shown(&n)?;
 
     let fold = holder::close(wallet, chain, &db, &id).await?;
     ensure!(holder::list(&db)?[0].folded == Some(fold));
-    ensure!(available(wallet)? == 65_536 + n.contract.funded);
+    ensure!(available_msat(wallet)? == shown.kept_msat);
     ensure!(
         rt.mempool()?.contains(&fold),
         "the fold is not in the mempool"
