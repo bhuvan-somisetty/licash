@@ -231,7 +231,7 @@ An amount is the coefficient of $X_v$ in a commitment, and every check is a rela
 
 - A public-amount [issuance](#issuance) sends $v$ with $C$ and a proof that $C - v X_v = m X_m + s G$ for some $(m, s)$ she knows, in place of a range proof. The note is then like any other: its MAC and presentation have the same form, and since the hub saw neither $m$ nor $s$, the $P \Vert Q$ that a later spend names does not point back to $C$. Such a note is spent with hidden-amount notes in one balance.
 - The fee is public in $S$ and enters the balance as $f X_v$.
-- A claim publishes the amount and blinding of each note it claims ([What it assumes](#what-it-assumes)).
+- A claim publishes the amount and blinding of each note it claims, and a cooperative close sends them to the hub ([What it assumes](#what-it-assumes)).
 
 ## Transcripts
 
@@ -287,11 +287,7 @@ is a counter.
 ## What it assumes
 
 The credential is statistically anonymous: nothing the hub sees at
-issuance links to the presentation. A forced claim is the exception: an
-item opens $C$, so the hub can find the output that issued each claimed
-note, and with it the note's amount and when she received it (the payer's
-spend stays unlinked to its inputs). Spends and cooperative closes reveal
-no such link.
+issuance links to the presentation. A claim is the exception, forced or in a cooperative close, whose filing the holder sends the hub: an item opens $C$, so the hub can find the output that issued each claimed note, and with it the note's amount and when she received it (the payer's spend stays unlinked to its inputs). Spends reveal no such link.
 
 Commitments bind, and forgery, range and balance soundness hold, under the
 discrete logarithm assumption on secp256k1 (MAC unforgeability in the
