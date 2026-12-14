@@ -137,34 +137,67 @@ under a new keyset.
 
 ## Spend
 
+A spend consumes input notes and creates outputs for the hub to issue. The hub accepts it only if, for each input,
+
+- the note is one the hub issued: the payer shows its MAC without revealing which note it is ([Showing an input](#showing-an-input));
+- the note is unspent: the spend names it by its identity $P \Vert Q$, which the hub looks up in its spend log and records once it accepts;
+- its owner authorizes the spend with a signature under $P$ ([Authorization](#authorization));
+
+and if, in each branch, the inputs' amounts equal the outputs' plus the branch's public fee, with every output in range ([Balance](#balance)). The hub sees no amount but the fee, so the first and the last are proofs about committed values.
+
 $S$ names the keyset id, the payer's ephemeral key, each input's
 $P \Vert Q$, each output's $C$ and $\mathit{enc}$ (41 bytes), each branch's
 public fee in msat, and the lock's terms and refund outputs.
 $\mathrm{id}(S)$ hashes those bytes and nothing else: the proofs below are
 its witness, never hashed by the statement nor published.
 
-Per input, the payer shows the note's MAC with $m$ public (the hub
-recomputes it from $P \Vert Q$). With $r, r', r_v, \rho$ random and
-$U^* \neq 0$:
+### Showing an input
+
+The note's MAC $(U, V)$, with $V = V' - sU$, proves that the hub issued it, but shown as it is, the hub would match it to the issuance it answered. The payer instead shows a randomized MAC with $v$ hidden and $m$ public. The hub recomputes $m$ from $P \Vert Q$, so the MAC it checks is the one on the identity it records spent. With $r, r', r_v, \rho$ random:
 
 ```math
 U^* = r\,U \qquad C_V = r\,(V' - s\,U) + r' H \qquad C_v = v\,U^* + r_v G \qquad D = v\,X_v + \rho\,G
 ```
 
-The hub computes $Z = (x_0 + x_r + m x_m) U^* + x_v C_v - C_V$ and the
-payer proves, hashing $Z$ into the challenge without sending it,
+- $(U^*, rV)$ is a MAC on the same $(v, m)$, since $V$ is a multiple of $U$, and nothing links it to $(U, V)$. The hub refuses $U^* = 0$.
+- $C_V$ hides $rV$, and $C_v$ hides $v$ on the base $U^*$: the two values the hub needs to check the MAC, without seeing either.
+- $D$ commits to the same $v$ on $X_v$, the base the outputs' commitments use, for the [balance](#balance).
+
+The hub computes, with its secret key,
+
+```math
+Z = (x_0 + x_r + m\,x_m)\,U^* + x_v C_v - C_V = (x_0 + x_r + v\,x_v + m\,x_m)\,U^* - r V + r_v X_v - r' H
+```
+
+For a valid MAC $rV = (x_0 + x_r + v x_v + m x_m) U^*$, so $Z = r_v X_v - r'H$, which the payer computes without the key. She proves
 
 ```math
 \mathrm{PK}\{(v, r_v, r', \rho) : Z = r_v X_v - r' H \land C_v = v\,U^* + r_v G \land D = v\,X_v + \rho\,G\}
 ```
 
-Per branch, with $f$ its fee, inputs $k$ and outputs $j$:
+with $Z$ hashed into the challenge and not sent: the hub verifies against its own $Z$. The first two relations together say that $C_V - r'H = (x_0 + x_r + v x_v + m x_m) U^*$, a MAC on $(v, m)$ that only the holder of the key can make. The third carries that same $v$ into $D$.
+
+### Balance
+
+A spend has one branch, and a lock two: its payment and its refund, each balanced against the same inputs. With $f$ the branch's fee, inputs $k$ and outputs $j$, where $C_j = v_j X_v + m_j X_m + s_j G$:
+
+```math
+\textstyle\sum_k D_k - \sum_j C_j - f\,X_v = \big(\sum_k v_k - \sum_j v_j - f\big)\,X_v + \big(\sum_k \rho_k - \sum_j s_j\big)\,G - \big(\sum_j m_j\big)\,X_m
+```
+
+The payer proves
 
 ```math
 \mathrm{PK}\{(a, b) : \textstyle\sum_k D_k - \sum_j C_j - f\,X_v = a\,G + b\,X_m\}
 ```
 
-Each input's owner signs under its $P$ (BIP340) the digest
+with $a = \sum_k \rho_k - \sum_j s_j$ and $b = -\sum_j m_j$. She can only if the coefficient of $X_v$ is zero, that is $\sum_k v_k = \sum_j v_j + f$, since she knows no discrete log relation between $G$, $X_v$ and $X_m$. The fee is public, so it enters as $f X_v$, a commitment with no blinding.
+
+Each output's [range proof](#range-proof) keeps $v_j < 2^{48}$, as issuance kept each input's, so no sum of at most 64 amounts wraps around mod $n$. Without it, an output committing to $n - 1$, which is $-1$ mod $n$, would let another output exceed the inputs by one.
+
+### Authorization
+
+A shown MAC proves that the note was issued, not that its holder may spend it. Only the owner of the one-time key $P$ can authorize spending the note, so each input's owner signs under its $P$ (BIP340) the digest
 
 ```math
 \mathrm{TaggedHash}(\texttt{licash/authorize-plain/v2}, \mathrm{id}(S))
@@ -191,6 +224,14 @@ in `Info::max_outputs`). A note holds at most $2^{48} - 1$ msat (about
 
 The hub checks the witness before it grants or records a spend, and need
 not keep it: no dispute reads it.
+
+## Public and hidden amounts
+
+An amount is the coefficient of $X_v$ in a commitment, and every check is a relation between commitments. A public amount enters the same relations, with the verifier supplying its term:
+
+- A public-amount [issuance](#issuance) sends $v$ with $C$ and a proof that $C - v X_v = m X_m + s G$ for some $(m, s)$ she knows, in place of a range proof. The note is then like any other: its MAC and presentation have the same form, and since the hub saw neither $m$ nor $s$, the $P \Vert Q$ that a later spend names does not point back to $C$. Such a note is spent with hidden-amount notes in one balance.
+- The fee is public in $S$ and enters the balance as $f X_v$.
+- A claim publishes the amount and blinding of each note it claims ([What it assumes](#what-it-assumes)).
 
 ## Transcripts
 
