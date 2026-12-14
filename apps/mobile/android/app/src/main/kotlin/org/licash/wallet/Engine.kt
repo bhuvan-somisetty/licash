@@ -343,6 +343,13 @@ class Engine(context: Context) {
     private val mutex = Mutex()
 
     /**
+     * Held by a look into the bearer notes waiting, which asks their hubs
+     * for seconds without holding the wallet, and by a take of one, so that
+     * a take waits for the look rather than fail as the note being taken.
+     */
+    private val bearerLock = Mutex()
+
+    /**
      * Who watches the action whose coroutine runs on this thread, set by [io]
      * for the coroutine, whichever thread it resumes on: the core's stages
      * are told to it for the length of each call.
@@ -1269,10 +1276,11 @@ class Engine(context: Context) {
                 reached.remove(hub.url)
                 continue
             }
-            // One not answering lately passed over at once, not waited on
-            // again with the wallet held.
+            // One not answering lately passed over at once. Not holding the
+            // wallet: what it learns is kept in one write, and a payment
+            // holds to the fees it agreed as it pays.
             reached[hub.url] = try {
-                locked { it.relearnHub(hub.url) }
+                local { it.relearnHub(hub.url) }
                 true
             } catch (e: LicashException) {
                 AppLog.warn("learning what ${hub.url} serves", e)
@@ -2733,14 +2741,14 @@ class Engine(context: Context) {
 
     /** Take the bearer note `text`, trusting its hub if `trust`. */
     suspend fun takeBearer(text: String, trust: Boolean): Result<Activity> = io {
-        val got = locked { it.takeBearer(text, trust) }
+        val got = bearing { locked { it.takeBearer(text, trust) } }
         refresh()
         got
     }
 
     /** Take the bearer note `id` this wallet made back, as asked: never done by itself. */
     suspend fun recoverBearer(id: String): Result<Activity> = io {
-        val got = locked { it.recoverBearer(id) }
+        val got = bearing { locked { it.recoverBearer(id) } }
         refresh()
         got
     }
@@ -2764,7 +2772,7 @@ class Engine(context: Context) {
      * made or opened must not put off the next one.
      */
     suspend fun checkBearers(): Result<List<BearerItem>> = io {
-        val items = locked { it.checkBearers() }
+        val items = bearing { local { it.checkBearers() } }
         refresh()
         items
     }
@@ -2800,7 +2808,7 @@ class Engine(context: Context) {
         bearersCheckedAt = now
         val since = System.currentTimeMillis() / 1000
         try {
-            val items = locked { it.checkBearers() }
+            val items = bearing { local { it.checkBearers() } }
             bearersUnanswered = if (bearersUnheard(items, since)) bearersUnanswered + 1 else 0
         } catch (e: LicashException) {
             bearersUnanswered += 1
@@ -2985,6 +2993,22 @@ class Engine(context: Context) {
             return local(call)
         } finally {
             mutex.unlock()
+        }
+    }
+
+    /**
+     * A call on the bearer notes waiting, one at a time ([bearerLock]): said
+     * to whoever watches the action when it must wait its turn.
+     */
+    private suspend fun <T> bearing(call: suspend () -> T): T {
+        if (!bearerLock.tryLock()) {
+            currentCoroutineContext()[Observing]?.say(WALLET_BUSY)
+            bearerLock.lock()
+        }
+        try {
+            return call()
+        } finally {
+            bearerLock.unlock()
         }
     }
 
