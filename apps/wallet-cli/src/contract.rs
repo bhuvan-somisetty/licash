@@ -14,7 +14,7 @@ use anyhow::Context;
 use licash_contracts::holder::recovery::{self, Mark, Recovery, Step, StepKind};
 use licash_contracts::holder::{self, safety, Ask, Contract, Node};
 use licash_transport::Http;
-use licash_wallet::{Blocks as _, Wallet};
+use licash_wallet::{Blocks as _, Msat, Wallet};
 use serde_json::json;
 
 use crate::payout::Provider;
@@ -871,12 +871,34 @@ pub async fn close(
     }
     let txid = licash_contracts::holder::close(wallet, &chain, path, &id).await?;
     let hex = licash_contracts::hex_id(&id);
-    show(
-        json,
-        json!({"id": hex, "fold": txid.to_string()}),
-        format!("{hex}  closed early by {txid}"),
-    );
+    let mut value = json!({"id": hex, "fold": txid.to_string()});
+    let mut text = format!("{hex}  closed early by {txid}");
+    match closed_preview(wallet, path, &chain, &id).await {
+        Ok(done) => {
+            let kept = Msat::from_msat(done.kept_msat);
+            value["claimed"] = done.claim.into();
+            value["kept_msat"] = done.kept_msat.into();
+            text.push_str(&format!(
+                "\nClaims {} of your notes; {} stays yours at the hub.",
+                crate::say::sat(done.claim),
+                crate::say::sat(kept)
+            ));
+        }
+        Err(e) => eprintln!("warning: no claim to tell: {e:#}"),
+    }
+    show(json, value, text);
     Ok(())
+}
+
+/// What the close of `id` just signed claimed and left at the hub.
+async fn closed_preview(
+    wallet: &Wallet<Http>,
+    path: &Path,
+    chain: &Node,
+    id: &[u8; 32],
+) -> anyhow::Result<holder::ClosePreview> {
+    let tip = chain.height().await.map_err(|e| anyhow::anyhow!(e))?;
+    holder::close_preview(wallet, path, id, tip)
 }
 
 /// Tell `wallet` the height of `chain`, and the chain to check their
