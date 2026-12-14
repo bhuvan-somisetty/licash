@@ -231,7 +231,7 @@ An amount is the coefficient of $X_v$ in a commitment, and every check is a rela
 
 - A public-amount [issuance](#issuance) sends $v$ with $C$ and a proof that $C - v X_v = m X_m + s G$ for some $(m, s)$ she knows, in place of a range proof. The note is then like any other: its MAC and presentation have the same form, and since the hub saw neither $m$ nor $s$, the $P \Vert Q$ that a later spend names does not point back to $C$. Such a note is spent with hidden-amount notes in one balance.
 - The fee is public in $S$ and enters the balance as $f X_v$.
-- A claim publishes the amount and blinding of each note it claims, and a cooperative close sends them to the hub ([What it assumes](#what-it-assumes)).
+- A claim publishes the amount and blinding of each note it claims, and a cooperative close sends them to the hub, after paying the notes to itself into one of exactly the claim ([What it assumes](#what-it-assumes)).
 
 ## Transcripts
 
@@ -287,7 +287,7 @@ is a counter.
 ## What it assumes
 
 The credential is statistically anonymous: nothing the hub sees at
-issuance links to the presentation. A claim is the exception, forced or in a cooperative close, whose filing the holder sends the hub: an item opens $C$, so the hub can find the output that issued each claimed note, and with it the note's amount and when she received it (the payer's spend stays unlinked to its inputs). Spends reveal no such link.
+issuance links to the presentation. A claim is the exception, forced or in a cooperative close, whose filing the holder sends the hub: an item opens $C$, so the hub can find the output that issued each claimed note, and with it the note's amount and when she received it (the payer's spend stays unlinked to its inputs). Spends reveal no such link. So before a cooperative close the wallet pays its notes at the hub to itself, one note of exactly the claim and the change, unless the claim is already one note such a payment made whose sibling the hub never saw opened, or the hub's spend fee is above 10 sat or 1% of the claim. The claim then opens that note alone: the hub finds the payment, not the notes it spent, and learns how many there were and that it made change, not how much. A later close pays that change to itself again before claiming it.
 
 Commitments bind, and forgery, range and balance soundness hold, under the
 discrete logarithm assumption on secp256k1 (MAC unforgeability in the

@@ -954,7 +954,7 @@ asked when a payment there is refused for it (old beside new, then paid)
 and on the hub's page in Settings. A contract may be closed early with its
 hub, never without what it covers: Close says what the hub pays, the notes
 held there up to its cap, in one transaction on Bitcoin,
-and how much beyond the cap stays at the hub. Cash out is a separate
+and how much stays at the hub, as the wallet works it out before anything is spent. The close never retires a note worth more than what is left of the cap: first, when that pays more or hides where the notes came from, the app pays them to itself as one note of exactly what the close pays and the change, for the hub's spend fee (10 sat and 1% of it at most), which the sheet shows; the change stays at the hub, unlinked to the close ([value notes](value-notes.md#what-it-assumes)). Should what closing pays drop before the close is signed, it stops and shows the new amount for the owner to close again. Cash out is a separate
 action on the hub page and uses a swap provider. Closing with the hub
 requires no swap provider. The hub is asked whether anything spent those notes, then
 retires them as it signs the fold; they leave the balance as the close is

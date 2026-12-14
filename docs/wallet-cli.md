@@ -734,8 +734,8 @@ told in the days of its network's blocks (144 a day, Mutinynet's 2,880).
 
 `contract close <id> --chain <url>` closes a live contract early with its hub,
 cooperatively, and claims what the wallet's notes at the hub come to, the
-contract's cap at most, as `contract force-close` would (below), but paid in the same
-transaction: the wallet asks the hub, which says whether anything spent
+contract's cap at most, paid in the same transaction. Unlike `contract force-close` (below), it never claims a note worth more than what is left of the cap, whose excess would be lost. First, when that claims more, or the notes are not already one it made so, the wallet pays its notes at the hub to itself: one note of exactly the claim and the change, which stays at the hub unlinked to the close, for the hub's spend fee (10 sat and 1% of the claim at most, else the notes are claimed as they are; see [value notes](value-notes.md#what-it-assumes)). A payment of its notes to itself still under way there is finished first, or the close is refused until it is. Before that payment the wallet asks the hub about the notes it spends and drops those the hub proves spent (by another copy of the wallet, say), as it does for a claim (below).
+Then the wallet asks the hub, which says whether anything spent
 those notes, then signs a claim of them and the hub's fold together
 (MuSig2). The hub retires the notes and signs: the fold pays the wallet the
 claim and its reserve (none from graph 18) on Bitcoin and the rest to the hub, less the fee,
@@ -755,7 +755,7 @@ owed to the wallet depend on must be forced closed, and so must one too
 near its end for that. A wallet holding no notes at the hub gets its
 reserve back (none from graph 18) and no more. The contract protects nothing from then on
 (`contract list` shows it `closed early`); `contract recoveries` shows the close as
-`folding` until the fold is in a block, then `done`. Hubs that do not yet
+`folding` until the fold is in a block, then `done`. It prints the fold's txid, what the claim pays and what stays the wallet's at the hub (with `--json`, `fold`, `claimed` in sat and `kept_msat`). Hubs that do not yet
 take a claim with their fold refuse `contract close`: `contract force-close` stays.
 A backup installed by an app holds `contract close` as it holds a forced close, until
 the owner confirms no other copy closed that contract (`--confirm-unused`): a stale
