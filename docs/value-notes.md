@@ -47,8 +47,7 @@ V = (x_0 + x_r + v\,x_v + m\,x_m)\,U
 - $P, Q$: its owner and hold keys ([BIP340][bip340], x-only), derived by
   the payer from the payee's address (`note.rs`, `address.rs`).
 - $m = H_s(\texttt{licash/value/m}, P \Vert Q)$.
-- $s$: its blinding, derived from the secret the payer shares with the
-  payee.
+- $s$: its blinding, derived from the [ECDH shared secret](#output-amount) and the output index.
 
 Its commitment is
 
@@ -100,18 +99,19 @@ that the note was issued. That is what a claim publishes.
 
 ## Output amount
 
-The hub never sees an output's amount, but its payee must learn it. The
-output carries
+The payee's address includes the public scan key $B_v = b_v G$. For each spend $S$ the payer draws a fresh scalar $a$ and includes the ephemeral public key $A = aG$ in $S$. The payer computes $aB_v$ and the payee computes $b_v A$ with her private scan key $b_v$. Since $aB_v = b_v A$, both derive the same ECDH secret without transmitting it.
 
 ```math
-\mathit{enc} = v \oplus \mathrm{first}_8\big(H_s(\texttt{licash/value/amount}, \mathit{shared} \Vert j)\big)
+\mathit{shared} = \mathrm{TaggedHash}(\texttt{licash/ecdh}, \mathrm{xcoord}(aB_v))
 ```
 
-big-endian, with $\mathit{shared}$ the secret the keys and blinding come
-from and $j$ the output's index (`address::index`). The payee unmasks $v$,
-derives the note at $j$ with it, and accepts the output only if the
-derived commitment is the output's $C$. $\mathit{enc}$ is in $S$, so the
-payer cannot tell two payees two amounts for one spend.
+Both use $\mathit{shared}$ and the output index $j$ (`address::index`) to derive the note's public keys $P,Q$, blinding $s$ and amount mask. The output carries
+
+```math
+\mathit{enc} = v \oplus \mathrm{first}_8\big(\mathrm{TaggedHash}(\texttt{licash/value/amount}, \mathit{shared} \Vert j)\big)
+```
+
+Both hashes use tagged SHA-256. The index and amount are big-endian, four and eight bytes respectively. The payee unmasks $v$, derives the note at $j$ with it, and accepts the output only if the derived commitment is the output's $C$. $\mathit{enc}$ is in $S$, so the payer cannot tell two payees two amounts for one spend.
 
 ## Range proof
 
