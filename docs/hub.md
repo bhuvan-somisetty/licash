@@ -212,6 +212,7 @@ stopped) holds all of them as of one moment. It is not all of `<data>`:
   proofs of disputes under way. Without them the chain is proven again
   from its start ([The header chain](#the-header-chain)).
 - `payouts.json`, `notify.json` and `tor/state`.
+- `backups.sqlite`, the backups the hub keeps for wallets, copied as `hub.sqlite` is, if at all: Litestream below replicates only `hub.sqlite`, and a hub or standby restored without it keeps no wallet's backup, which each wallet finds at its next check and pays to write again.
 
 Never back up, sync or restore `contracts-instance`: it names the copy of
 the hub that took its contracts over ([Taking over](#taking-over)), and
