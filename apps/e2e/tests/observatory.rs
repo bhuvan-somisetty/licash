@@ -27,6 +27,10 @@ const AMOUNT: u64 = 2_000;
 /// What the observatory's wallet is funded with.
 const FUNDS: u64 = 40_000;
 
+/// What the move under a fee spike moves: a payout large enough for its
+/// claim, budgeted at ten times the provider's rate, to rise.
+const SPIKED: u64 = 10_000;
+
 /// The provider able to pay out `amount` on Bitcoin, funded there once.
 async fn funded(eco: &Eco, amount: u64) -> anyhow::Result<()> {
     let max = || async {
@@ -190,7 +194,7 @@ async fn fee_spike_above_the_observatorys_quote_spends_nothing() -> anyhow::Resu
     eco.pay_in(&wallet, hub, FUNDS).await?;
     wallet.refresh().await?;
     let before: Msat = wallet.balance()?.iter().map(|b| b.available).sum();
-    assert!(before >= Msat::sats(AMOUNT));
+    assert!(before >= Msat::sats(SPIKED));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let chain = format!("esplora+http://{}", listener.local_addr()?).parse()?;
     // Ten times the provider's rate: its claim's budget past what the move
@@ -203,7 +207,7 @@ async fn fee_spike_above_the_observatorys_quote_spends_nothing() -> anyhow::Resu
         Moving {
             store: store.clone(),
             monthly: Msat::sats(100_000),
-            amount: Msat::sats(AMOUNT),
+            amount: Msat::sats(SPIKED),
             fresh: 600_000,
             shown: shown.clone(),
             chain: Some(chain),
