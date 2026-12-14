@@ -61,13 +61,15 @@ Bitcoin with BABE.
   Lightning and onchain, atomically: nobody in the middle can take it.
   Hubs and providers announce themselves on Nostr and compete on price.
 
-|                                     | Lightning (phone + LSP)                           | Ark                                     | Ecash mint      | Licash                                         |
+|                                     | Lightning phone wallet, single LSP                | Ark                                     | Ecash mint      | Licash                                         |
 | ----------------------------------- | ------------------------------------------------- | --------------------------------------- | --------------- | ---------------------------------------------- |
 | Exit to Bitcoin without the operator | Yes                                              | Yes, if you refresh in time             | No              | Yes, up to the amount you protect              |
 | To stay safe you must               | Watch the chain, or trust a watchtower            | Refresh every few weeks                 | Trust the mint  | Come back before your contract ends            |
 | The operator can force you onchain  | Yes, by force-closing                             | Yes, at expiry                          | No              | No                                             |
 | Receive while offline               | No                                                | Yes                                     | Yes             | Yes, in a hub or onchain                       |
 | The operator sees                   | Your balance, and each payment's amount, time and destination | Every transfer, its amounts and keys | Anonymous notes | Anonymous notes, not your balance, amounts or who pays whom |
+
+Each column is a wallet you can install on a phone today. A Lightning node you run yourself keeps your balance and payments away from any LSP, but you have to run it and manage its channels and inbound liquidity.
 
 ## What it costs
 
