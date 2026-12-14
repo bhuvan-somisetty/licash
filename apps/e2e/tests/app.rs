@@ -1879,8 +1879,8 @@ async fn toured(phone: &Phone, offered: bool) -> anyhow::Result<()> {
 }
 
 /// Backed up from Settings, deleted and brought back from the first
-/// screen: from its backup file, all it held; from its 24 words, its keys,
-/// the same silent payment address.
+/// screen: from its backup file, all it held; from its 24 words, past the
+/// phone's own backup they find, its keys, the same silent payment address.
 async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> {
     phone.launch().await?;
     let held = phone.balance().await?;
@@ -1960,7 +1960,10 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
     // closes, back to the first screen, unless a keyboard shown takes it.
     phone.wait("24 of 24", 10).await?;
     phone.tap_id("restore").await?;
-    // Its keys only: no hub until one is added again.
+    // The phone's own backup, which deleting the wallet leaves, is found
+    // first and offered whole: its keys only are taken instead, and no hub
+    // until one is added again.
+    phone.tap_id("restore-keys").await?;
     phone.home(120).await?;
     phone.tap_id("receive").await?;
     phone.tap_id("add-hub").await?;
