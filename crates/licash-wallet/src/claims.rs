@@ -1349,7 +1349,7 @@ fn slot_of<'s>(id: &[u8; 32], slots: &'s [ClaimSlot]) -> Result<&'s ClaimSlot, E
 
 /// Whether the recovery of contract `id` took notes, its own or imported,
 /// or lock branches.
-fn took(c: &rusqlite::Connection, id: &[u8; 32]) -> Result<bool, Error> {
+pub(crate) fn took(c: &rusqlite::Connection, id: &[u8; 32]) -> Result<bool, Error> {
     let own: bool = c.query_row(
         "SELECT EXISTS (SELECT 1 FROM notes WHERE spent_by = ?1)
             OR EXISTS (SELECT 1 FROM locks WHERE claimed_by = ?1)
@@ -1775,7 +1775,7 @@ fn cover(stock: &[(u64, usize)], cap: u64, max: usize) -> Option<Vec<usize>> {
 /// Of `stock`, as [`cover`] has it, how many of each make the greatest sum
 /// of `cap` at most in `max` notes at most, the fewest notes found among
 /// equal sums.
-fn fill(stock: &[(u64, usize)], cap: u64, max: usize) -> Vec<usize> {
+pub(crate) fn fill(stock: &[(u64, usize)], cap: u64, max: usize) -> Vec<usize> {
     struct Search<'a> {
         stock: &'a [(u64, usize)],
         cap: u64,
