@@ -31,6 +31,7 @@ if [[ -n "${LICASH_E2E_TIMEOUT:-}" ]]; then
 fi
 # The web wallet's helpers (tests/web.rs, every one named for a web
 # wallet) take its code from the browser tests of apps/web/e2e, which run
-# them alone.
-"${bound[@]}" cargo test --locked -p licash-e2e -- --ignored --test-threads=1 \
+# them alone. Every test file run, one failing or not: what fails in one
+# hides nothing of those after it.
+"${bound[@]}" cargo test --locked -p licash-e2e --no-fail-fast -- --ignored --test-threads=1 \
     --skip web_wallet "$@"
