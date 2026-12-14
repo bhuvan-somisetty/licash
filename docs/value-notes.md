@@ -60,9 +60,6 @@ and $P \Vert Q$ (64 bytes) is its identity: what the hub records spent, and
 what a claim, a spend and a second claim name it by. A wallet refuses an
 output whose $P \Vert Q$ it ever held.
 
-Issued, the note keeps $(U, V')$ and the hub's issuance proof; its MAC is
-$(U, V' - sU)$.
-
 ## Issuance
 
 The hub MACs a commitment without opening it. In a spend the payer sends
@@ -85,6 +82,9 @@ U = u\,G, \qquad V' = x_0\,U + u\,C''
 ```math
 \pi_{\mathrm{is}} = \mathrm{PK}\{(x_0, u) : U = u\,G \land X_0 = x_0 H \land V' = x_0\,U + u\,C''\}
 ```
+
+Issued, the note keeps $(U, V')$ and the hub's issuance proof. Its MAC is
+$(U, V' - sU)$: $u C'' = (x_r + v x_v + m x_m + s) U$, so $V' = V + sU$.
 
 A grant seals the answer: with the spend's $T = tG$ the hub answers
 $\tilde V = V' + tU$ and
