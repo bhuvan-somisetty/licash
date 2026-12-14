@@ -79,10 +79,19 @@ export interface Recap {
   steps: { at: number; label: string; took: string; mark: Ending }[];
 }
 
-/** What to show of a `trail` that ended: null while it is under way. Every stage but the last was passed; the last stands for how it ended. */
+/** What a recap calls the time before the first stage the core told. */
+export const GETTING_READY = "Getting ready";
+
+/** Less time than that before the first stage is not a step of its own: it would read 0.0 s. */
+const UNTOLD_MS = 100;
+
+/** What to show of a `trail` that ended: null while it is under way. Every stage but the last was passed; the last stands for how it ended. The time before the first stage is a step of its own, so that the steps add up to the total. */
 export function recap(trail: Trail): Recap | null {
-  const { end, stages } = trail;
+  const { end } = trail;
   if (!end) return null;
+  const first = trail.stages[0]?.at;
+  const ready = first !== undefined && first - trail.started >= UNTOLD_MS ? [{ label: GETTING_READY, at: trail.started }] : [];
+  const stages = [...ready, ...trail.stages];
   const last = stages.length - 1;
   const steps = stages.map((s, index) => {
     const next = stages[index + 1]?.at ?? end.at;

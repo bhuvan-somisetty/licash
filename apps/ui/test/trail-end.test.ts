@@ -1,7 +1,7 @@
 // What an action that ended leaves of its trail (trail-logic.ts): stages and total frozen, how it ended told apart, nothing told late taken in.
 
 import { describe, expect, test } from "bun:test";
-import { Runs, begin, finish, recap, tell } from "../src/trail-logic";
+import { GETTING_READY, Runs, begin, finish, recap, tell } from "../src/trail-logic";
 
 const told = (labels: string[], id = 1) => labels.reduce((t, label, i) => tell(t, id, label, 1000 + i * 1500), begin(id, 1000) as ReturnType<typeof tell>)!;
 
@@ -60,6 +60,19 @@ describe("what is shown of it", () => {
     expect(shown.steps.map((s) => s.label)).toEqual(["One", "Two", "Three", "Four", "Five"]);
     expect(shown.steps.map((s) => s.took)).toEqual(["1.5 s", "1.5 s", "1.5 s", "1.5 s", "2.0 s"]);
     expect(shown.total).toBe("Done in 8.0 s");
+  });
+  test("the time before the first stage is a step of its own, so the steps add up to the total", () => {
+    const late = tell(begin(1, 1000), 1, "Contacting the hub", 13_000);
+    const shown = recap(finish(late, 1, "done", 18_000)!)!;
+    expect(shown.steps.map((s) => [s.label, s.took, s.mark])).toEqual([
+      [GETTING_READY, "12 s", "done"],
+      ["Contacting the hub", "5.0 s", "done"],
+    ]);
+    expect(shown.total).toBe("Done in 17 s");
+  });
+  test("a moment before the first stage is no step of its own", () => {
+    const soon = tell(begin(1, 1000), 1, "Signing", 1090);
+    expect(recap(finish(soon, 1, "done", 2000)!)!.steps.map((s) => s.label)).toEqual(["Signing"]);
   });
 });
 
