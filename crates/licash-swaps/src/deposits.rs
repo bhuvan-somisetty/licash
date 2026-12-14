@@ -138,7 +138,7 @@ impl Default for DepositTerms {
                 ppm: 5_000,
             },
             miner: 500,
-            min: 10_000,
+            min: 1_000,
             max: 1_000_000,
             depth: 3,
             window: 12,

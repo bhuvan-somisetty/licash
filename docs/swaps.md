@@ -230,7 +230,7 @@ wallet watches the chain from its tip when first started with `--chain`, or
 from `--chain-from`. `--payout-fee-base`, `--payout-fee-ppm`,
 `--payout-miner` (the coin's miners, on top), `--payout-rate` (sat/vB, the
 least its transactions pay and the hint its clients budget claims at, else the
-chain's estimate at start), `--payout-min` and `--payout-max` set the
+chain's estimate at start), `--payout-min` (1,000 sat, risen with fees by `--payout-fee-share`) and `--payout-max` set the
 terms; `status` shows the coins, and an alert says when they pay out less
 than `--payout-min`, once a start until they pay enough again. A provider
 with payouts under way refuses to start without `--chain`.
@@ -541,7 +541,7 @@ address of an HTLC claimed with its own key and the wallet's preimage, or
 refunded to the wallet after a timeout, and the exact amount to pay: the
 amount, its fee (`--deposit-fee-base`, 0 sat, and `--deposit-fee-ppm`,
 5000) and `--deposit-miner` (500 sat) for the miners of its claim, from
-`--deposit-min` (10,000 sat) to `--deposit-max` (1,000,000 sat), and never
+`--deposit-min` (1,000 sat) to `--deposit-max` (1,000,000 sat), and never
 more than it holds at that hub then. The coin must confirm within
 `--deposit-window` blocks (12) of the request. The provider does not watch
 the chain for it: the wallet finds its own payment and tells the provider

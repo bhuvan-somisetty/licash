@@ -399,7 +399,7 @@ struct PayoutTerms {
           value_parser = clap::value_parser!(u64).range(1..))]
     payout_rate: Option<u64>,
     /// The least a payout's coin is worth.
-    #[arg(long, env = "LICASH_SWAPS_PAYOUT_MIN", default_value_t = 10_000)]
+    #[arg(long, env = "LICASH_SWAPS_PAYOUT_MIN", default_value_t = 1_000)]
     payout_min: u64,
     /// The most a payout's coin is worth.
     #[arg(long, env = "LICASH_SWAPS_PAYOUT_MAX", default_value_t = 1_000_000)]
@@ -1831,6 +1831,27 @@ mod tests {
             Command::Run { contracts, .. } => contracts,
             _ => unreachable!("run"),
         }
+    }
+
+    #[test]
+    fn swaps_to_and_from_bitcoin_start_at_a_thousand_sat() {
+        let cli = Cli::try_parse_from([
+            "licash-swaps",
+            "run",
+            "--deposits",
+            "--chain",
+            "esplora+http://chain.example",
+        ])
+        .unwrap();
+        let Command::Run {
+            payouts, deposits, ..
+        } = cli.command
+        else {
+            unreachable!("run")
+        };
+        assert_eq!(payouts.payout_min, 1_000);
+        assert_eq!(deposits.terms().unwrap().min, 1_000);
+        assert_eq!(payouts.payout_fee_share, 20);
     }
 
     #[test]
