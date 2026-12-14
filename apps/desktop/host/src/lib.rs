@@ -131,6 +131,10 @@ pub struct Host {
     /// Held by each call that changes what the wallet holds, and by each
     /// step of a round, as the Android app's: one at a time.
     busy: Mutex<()>,
+    /// Held by a look into the bearer notes waiting, which asks their hubs
+    /// without holding `busy`, and by a take of one, so that the take waits
+    /// for the look rather than fail as the note being taken.
+    bearing: Mutex<()>,
     /// The Tor client, made the first time Tor is turned on, kept since.
     tor: Mutex<Option<Arc<TorClient>>>,
     state: Mutex<State>,
@@ -384,6 +388,7 @@ impl Host {
             _lock: lock,
             open: Mutex::default(),
             busy: Mutex::default(),
+            bearing: Mutex::default(),
             tor: Mutex::default(),
             state: Mutex::default(),
             told: Box::new(told),
@@ -569,6 +574,13 @@ impl Host {
         self.busy.try_lock().unwrap_or_else(|_| {
             progress::stage("Waiting for the wallet");
             lock(&self.busy)
+        })
+    }
+
+    fn hold_bearers(&self) -> MutexGuard<'_, ()> {
+        self.bearing.try_lock().unwrap_or_else(|_| {
+            progress::stage("Waiting for the wallet");
+            lock(&self.bearing)
         })
     }
 
@@ -983,12 +995,22 @@ impl Host {
                 w.quote_bearer(hub, amount_msat);
             "make_bearer" true (hub: Option<String>, amount_msat: u64) =>
                 w.make_bearer(hub, amount_msat);
-            "take_bearer" true (text: String, trust: bool) => w.take_bearer(text, trust);
-            "recover_bearer" true (id: String) => w.recover_bearer(id);
+            "take_bearer" true (text: String, trust: bool) => {
+                let _bearing = self.hold_bearers();
+                w.take_bearer(text, trust)
+            };
+            "recover_bearer" true (id: String) => {
+                let _bearing = self.hold_bearers();
+                w.recover_bearer(id)
+            };
             "bearer_drop" true (id: String) => w.bearer_drop(id);
             "open_bearer_drop" true (text: String) => w.open_bearer_drop(text);
             "bearers" false () => w.bearers();
-            "check_bearers" true () => w.check_bearers();
+            // Not holding the wallet: the hubs take seconds to answer over Tor.
+            "check_bearers" false () => {
+                let _bearing = self.hold_bearers();
+                w.check_bearers().inspect(|_| self.changed())
+            };
             "collect" true () => w.clone().collect_now();
             "move_to_licash" true () => chain().and_then(|c| w.move_to_licash(c));
             "move_largest_to_licash" true () => chain().and_then(|c| w.move_largest_to_licash(c));

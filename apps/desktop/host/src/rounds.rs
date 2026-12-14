@@ -155,8 +155,9 @@ impl Host {
         }
         let due = lock(&self.learned).is_none_or(|at| at.elapsed() > RELEARN);
         if due {
+            // Not holding the wallet: what a hub tells is kept in one write,
+            // and a payment holds to the fees it agreed as it pays.
             for hub in &hubs {
-                let _held = self.hold();
                 let look = match w.relearn_hub(hub.url.clone()) {
                     Ok(_) => Look::Up(w.hub_answers_ms(hub.url.clone())),
                     Err(e) => {
@@ -314,7 +315,7 @@ impl Host {
         let since = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs().try_into().unwrap_or(i64::MAX));
-        let _held = self.hold();
+        let _bearing = self.hold_bearers();
         let unheard = match w.check_bearers() {
             Ok(items) => bearers::unheard(&items, since),
             Err(e) => {
