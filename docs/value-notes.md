@@ -18,7 +18,7 @@ reads it. A wallet can instead keep its on-chain coins and give up the rest
 - $H$ is `hash_to_curve("licash/value/H")` ([RFC 9380][rfc9380],
   expand_message_xmd with SHA-256, DST `LICASH-VALUE-H\x01`): its discrete
   log is unknown, and a test pins its bytes.
-- $H_s(\mathit{tag}, \dots)$ is a tagged SHA-256 hash reduced mod $n$.
+- $\mathrm{TaggedHash}(\mathit{tag}, \dots)$ is SHA-256 of the tag followed by the parts, and $H_s(\mathit{tag}, \dots)$ is the same reduced mod $n$.
 - $\mathrm{PK}\lbrace\dots\rbrace$ is a Schnorr proof of knowledge made
   non-interactive by Fiat-Shamir ([Transcripts](#transcripts)).
 
@@ -85,12 +85,13 @@ U = u\,G, \qquad V' = x_0\,U + u\,C''
 Issued, the note keeps $(U, V')$ and the hub's issuance proof. Its MAC is
 $(U, V' - sU)$: $u C'' = (x_r + v x_v + m x_m + s) U$, so $V' = V + sU$.
 
-A grant seals the answer: with the spend's $T = tG$ the hub answers
-$\tilde V = V' + tU$ and
+A spend is granted when the hub answers it before the payer signs, so that it cannot record her spend and withhold the payee's notes. The hub draws a secret unlock $t$ for the grant, derived from a hub secret, the keyset id, $\mathrm{id}(S)$ and a fresh random salt, and seals every output under the same $T = tG$: it answers $\tilde V = V' + tU$ and
 
 ```math
 \pi_{\mathrm{seal}} = \mathrm{PK}\{(x_0, u, t) : U = u\,G \land X_0 = x_0 H \land T = t\,G \land \tilde V = x_0\,U + u\,C'' + t\,U\}
 ```
+
+The grant is the keyset id, $\mathrm{id}(S)$, $T$ and each output's $(U, \tilde V, \pi_{\mathrm{seal}})$, in order. Its head is $(T, h)$ with $h = \mathrm{TaggedHash}(\texttt{licash/grant/v3}, \text{grant bytes})$ (`Grant::head`), and the payer [signs](#spend) the head. Her signature then holds only for the seals she verified, and whoever checks a released $t$ against it needs only $T$, not the seals.
 
 Releasing $t$ opens every output: $V' = \tilde V - tU$. Both proofs are
 statistically sound ($X_0$, $U$, $T$ fix the witnesses), so anyone holding
@@ -111,7 +112,7 @@ Both use $\mathit{shared}$ and the output index $j$ (`address::index`) to derive
 \mathit{enc} = v \oplus \mathrm{first}_8\big(\mathrm{TaggedHash}(\texttt{licash/value/amount}, \mathit{shared} \Vert j)\big)
 ```
 
-Both hashes use tagged SHA-256. The index and amount are big-endian, four and eight bytes respectively. The payee unmasks $v$, derives the note at $j$ with it, and accepts the output only if the derived commitment is the output's $C$. $\mathit{enc}$ is in $S$, so the payer cannot tell two payees two amounts for one spend.
+The index and amount are big-endian, four and eight bytes respectively. The payee unmasks $v$, derives the note at $j$ with it, and accepts the output only if the derived commitment is the output's $C$. $\mathit{enc}$ is in $S$, so the payer cannot tell two payees two amounts for one spend.
 
 ## Range proof
 
@@ -163,9 +164,19 @@ Per branch, with $f$ its fee, inputs $k$ and outputs $j$:
 \mathrm{PK}\{(a, b) : \textstyle\sum_k D_k - \sum_j C_j - f\,X_v = a\,G + b\,X_m\}
 ```
 
-The owner signs under each input's $P$ (BIP340) the digest of
-$\mathrm{id}(S)$ and, for a granted spend, the grant's head. Locks are not
-granted.
+Each input's owner signs under its $P$ (BIP340) the digest
+
+```math
+\mathrm{TaggedHash}(\texttt{licash/authorize-plain/v2}, \mathrm{id}(S))
+```
+
+or, for a granted spend with head $(T, h)$ ([Issuance](#issuance)),
+
+```math
+\mathrm{TaggedHash}\big(\texttt{licash/authorize-grant/v3}, \mathrm{id}(S) \Vert \mathrm{TaggedHash}(\texttt{licash/grant-commitment/v3}, T \Vert h)\big)
+```
+
+Locks are not granted.
 
 An output's position $j$ in its branch is the index its keys and blinding
 are derived at, and its issuance index is `address::index(branch, j)`,
