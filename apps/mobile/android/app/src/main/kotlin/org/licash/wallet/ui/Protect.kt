@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import org.licash.core.ClosePreview
 import org.licash.core.Contract
 import org.licash.core.PaidContractQuote
 import org.licash.core.ContractSafety
@@ -871,9 +872,23 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, progres
 /** Said in the close sheet: how it pays, and that no swap provider is part of it. */
 internal const val CLOSE_NO_SWAP = "The hub pays you onchain itself: no swap is needed."
 
-/** What closing brings, in a line: about `claimed` sat onchain, or what of her reserve (sat; null: not known) alone. */
+/** Said in the close sheet while what closing pays is worked out. */
+internal const val CLOSE_PREVIEWING = "Working out what closing pays…"
+
+/** Said in the close sheet of a close signed already: asked again, it pays what it did. */
+internal const val CLOSE_SIGNED_SAYS = "You signed this close already: asked again, it pays the same."
+
+/** Said when closing first gathers what she holds at the hub into one note of exactly what it pays, for `feeMsat`. */
+internal fun closeCombines(feeMsat: ULong): String =
+    "Your wallet first gathers what you hold there into exactly this amount, for a ${msat(feeMsat)} fee to the hub, so the hub cannot trace where it came from or link what you keep there to this close."
+
+/** Said when `keptMsat` of what she holds at `hub` is not paid by closing. */
+internal fun closeKeeps(keptMsat: ULong, hub: String): String =
+    "${msat(keptMsat)} of what you hold there stays at $hub, unprotected, until you cash it out from the hub's page."
+
+/** What closing brings, in a line: `claimed` sat onchain, or what of her reserve (sat; null: not known) alone. */
 internal fun closeGets(claimed: ULong, reserve: ULong? = null): String = when {
-    claimed > 0uL -> "You get about ${sat(claimed)} onchain, in one transaction."
+    claimed > 0uL -> "You get ${sat(claimed)} onchain, in one transaction."
     reserve == null -> "Any reserve of yours in the contract comes back onchain."
     reserve > 0uL -> "You get your reserve of ${sat(reserve)} back onchain."
     else -> "Nothing comes back: you hold nothing there and have no reserve in this contract."
@@ -897,15 +912,18 @@ internal fun closeMeans(hub: String, cap: ULong, claimed: ULong, ends: String?, 
  * your reserve. Never without what it covers: a protection that ends
  * leaves nothing unclaimed that it could have paid. What is held beyond
  * its cap stays at the hub, unprotected: cashing it out is a separate
- * choice, on the hub's page. Where it failed for a reason a silent hub
- * may cause ([offersForce]) and the contract still runs, `silent` leads on
- * to the forced close.
+ * choice, on the hub's page. What it pays is `preview`, worked out by the
+ * core before she is asked (null while it is, or `previewError` if it
+ * could not be): closing waits for it. Where it failed for a reason a
+ * silent hub may cause ([offersForce]) and the contract still runs,
+ * `silent` leads on to the forced close.
  */
 @Composable
 internal fun EndSheet(
     c: Contract,
     height: Int,
-    held: ULong,
+    preview: ClosePreview?,
+    previewError: String?,
     busy: Boolean,
     error: String?,
     wait: Wait,
@@ -915,24 +933,28 @@ internal fun EndSheet(
 ) {
     val restored = error == RESTORED_CLOSE_SAYS
     val cover = cover(c, height, LocalBlockSeconds.current)
-    val claimed = if (held < c.cap) held else c.cap
     Sheet("Close contract with ${name(c.hub)}", dismiss) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                closeGets(claimed, c.reserve),
-                Modifier.weight(1f).testTag("end-gets"),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Info("Closing", closeMeans(name(c.hub), c.cap, claimed, cover.ends, c.reserve), Modifier.testTag("end-info"))
+        if (preview != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    closeGets(preview.claimed, c.reserve),
+                    Modifier.weight(1f).testTag("end-gets"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Info(
+                    "Closing",
+                    closeMeans(name(c.hub), c.cap, preview.claimed, cover.ends, c.reserve),
+                    Modifier.testTag("end-info"),
+                )
+            }
+        } else if (previewError == null) {
+            Say(CLOSE_PREVIEWING)
         }
         Say(CLOSE_NO_SWAP)
-        if (held > claimed) {
-            Say(
-                "${sat(held - claimed)} of what you hold there is beyond what it covers: closing does not pay it. " +
-                    "It stays at ${name(c.hub)}, unprotected, until you cash it out from the hub's page.",
-            )
-        }
+        preview?.consolidationFeeMsat?.let { Say(closeCombines(it)) }
+        if (preview != null && preview.keptMsat >= 1000uL) Say(closeKeeps(preview.keptMsat, name(c.hub)))
+        if (preview != null && preview.pinned) Say(CLOSE_SIGNED_SAYS)
         Say("Closing ends this contract's protection.")
         val waiting = notesPending(c)
         if (waiting) Say(NOTES_UNRECEIVED)
@@ -941,7 +963,7 @@ internal fun EndSheet(
             if (busy) "Closing…" else if (restored) "Backup is the only copy: close" else "Close and receive",
             Modifier.fillMaxWidth().testTag(if (restored) "end-close-confirm" else "end-close"),
             busy = busy,
-            enabled = !waiting,
+            enabled = !waiting && preview != null,
         ) { close(restored) }
         TextButton(onClick = dismiss, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("end-back")) { Text("Back") }
         if (cover.on && offersForce(error)) {
@@ -950,6 +972,7 @@ internal fun EndSheet(
             }
         }
         Waited(wait, leave = true)
+        previewError?.let { Problem("Couldn't work out what closing pays: $it") }
         error?.takeIf { !restored }?.let { Problem(it) }
     }
 }

@@ -167,7 +167,7 @@ describe("the end of an action", () => {
   test("a vault forced closed or paid for is said in Android's words, once; a close with the hub is not told, its card says it", async () => {
     const said: string[] = [];
     const stop = onTold((t) => void said.push(t.text));
-    await withOutcomes(core(async () => ({}))).call("close_contract", { id: "c" });
+    await withOutcomes(core(async () => ({}))).call("close_contract", { id: "c", at_least: 131_071 });
     await withOutcomes(core(async () => ({ claimed: 80_000 }))).call("force_close_contract", { id: "c" });
     await withOutcomes(core(async () => ({}))).call("open_paid_contract", { quote: { hub: "https://hub.example.org" } });
     stop();
@@ -187,7 +187,7 @@ describe("the end of an action", () => {
   test("a call that failed says nothing over the screen (the sheet has it)", async () => {
     const said: string[] = [];
     const stop = onTold((t) => void said.push(t.text));
-    await expect(withOutcomes(core(async () => Promise.reject({ message: "no" }))).call("close_contract", { id: "c" })).rejects.toBeDefined();
+    await expect(withOutcomes(core(async () => Promise.reject({ message: "no" }))).call("close_contract", { id: "c", at_least: 131_071 })).rejects.toBeDefined();
     stop();
     expect(said).toEqual([]);
   });

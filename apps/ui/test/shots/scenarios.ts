@@ -582,6 +582,7 @@ const vaulted = {
   ...pricing,
   paid_contract_quote: paidQuote,
   force_close_fees: forceFees,
+  close_preview: { claimed: 131_071, reserve: 1000, notes: 3, consolidation_fee_msat: 1200, kept_msat: 65_534_800, pinned: false },
   exit_consent: null,
   bitcoin_code: bitcoinCode,
 };

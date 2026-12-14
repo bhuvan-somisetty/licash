@@ -3,7 +3,19 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Contract } from "../src/types";
-import { CLOSE_TOO_LATE, NOTES_UNRECEIVED, RESTORED_CLOSE_SAYS, closeFailure, endedSays, notesPending } from "../src/vault-logic";
+import {
+  CLOSE_CHANGED_SAYS,
+  CLOSE_PREVIEWING,
+  CLOSE_SIGNED_SAYS,
+  CLOSE_TOO_LATE,
+  NOTES_UNRECEIVED,
+  RESTORED_CLOSE_SAYS,
+  closeCombines,
+  closeFailure,
+  closeKeeps,
+  endedSays,
+  notesPending,
+} from "../src/vault-logic";
 
 const REFUSAL = "the notes she funded it with are not received yet: closed early, they would be lost";
 const vault = (over: Partial<Contract>): Contract => ({ funded: 0, funded_received: false, ...over }) as Contract;
@@ -33,7 +45,34 @@ describe("the core's refusal to close a contract restored from a backup", () => 
     const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/Format.kt").text();
     expect(kotlin).toContain(RESTORED_CLOSE_SAYS);
     const view = await Bun.file("src/vaults.tsx").text();
-    expect(view).toContain("{ id: c.id, confirm_unused: true } : { id: c.id }");
+    expect(view).toContain("...(restored ? { confirm_unused: true } : {})");
+  });
+});
+
+describe("the core's refusal to close for less than was shown", () => {
+  const refusal = "what closing pays changed since it was shown: review the close again";
+  test("is said as to look again, however it is worded around", () => {
+    for (const reason of [refusal, `Couldn't close it: ${refusal}`, refusal.toUpperCase(), `hub.example: ${refusal}`]) expect(closeFailure(reason)).toBe(CLOSE_CHANGED_SAYS);
+    expect(closeFailure("what closing pays")).toBe("what closing pays");
+  });
+  test("is Android's words, and the close asks for what was shown, unless it was signed before", async () => {
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/Format.kt").text();
+    expect(kotlin).toContain(CLOSE_CHANGED_SAYS);
+    const protect = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Protect.kt").text();
+    const fragments = [
+      CLOSE_SIGNED_SAYS,
+      CLOSE_PREVIEWING,
+      "Your wallet first gathers what you hold there into exactly this amount, for a ",
+      " fee to the hub, so the hub cannot trace where it came from or link what you keep there to this close.",
+      " of what you hold there stays at ",
+    ];
+    expect(closeCombines(1_200)).toContain(fragments[2]!);
+    expect(closeCombines(1_200)).toContain(fragments[3]!);
+    expect(closeKeeps(1_000, "Hub")).toContain(fragments[4]!);
+    expect(closeKeeps(1_000, "Hub")).toContain(", unprotected. Cash out first to take it too.");
+    for (const said of fragments) expect(protect).toContain(said);
+    const view = await Bun.file("src/vaults.tsx").text();
+    expect(view).toContain("...(preview.pinned ? {} : { at_least: preview.claimed })");
   });
 });
 

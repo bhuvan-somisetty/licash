@@ -700,6 +700,16 @@ export interface PaidContract {
   value: number;
 }
 
+/** What closing a contract would pay, as the core works it out locally (`close_preview`). */
+export interface ClosePreview {
+  claimed: number;
+  reserve: number | null;
+  notes: number;
+  consolidation_fee_msat: number | null;
+  kept_msat: number;
+  pinned: boolean;
+}
+
 export type FeeCheck = "unchecked" | "enough" | "tight" | "insufficient";
 
 export interface ForceCloseFees {

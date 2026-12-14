@@ -2674,7 +2674,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // itself; what is beyond it stays at the hub, cashed out from its page,
     // not from here. Not pressed: the contract stays.
     phone.by_id("end-close", 10).await?;
-    phone.tagged("end-gets", "You get about", 10).await?;
+    phone.tagged("end-gets", "You get", 10).await?;
     phone.wait("The hub pays you onchain itself", 10).await?;
     ensure!(
         !phone.has("end-cash-out").await?,

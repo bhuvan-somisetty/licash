@@ -48,7 +48,12 @@ import {
   RESTORED_CLOSE_SAYS,
   closeFailure,
   endedSays,
+  CLOSE_CHANGED_SAYS,
+  CLOSE_PREVIEWING,
+  CLOSE_SIGNED_SAYS,
+  closeCombines,
   closeGets,
+  closeKeeps,
   closeMeans,
   cover,
   renewal,
@@ -95,6 +100,7 @@ import {
 import { ContractFlowPicture, depositFlow } from "./contract-flow";
 import type {
   Balance,
+  ClosePreview,
   Code,
   Contract,
   ContractInspection,
@@ -103,6 +109,7 @@ import type {
   ContractSafety,
   DisputeTrial,
   ExitConsent,
+  Failure,
   ForceCloseFees,
   Holding,
   Hub,
@@ -695,27 +702,61 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
   const [closing, setClosing] = useState(false);
   const message = failure ? closeFailure(failure.message) : null;
   const restored = message === RESTORED_CLOSE_SAYS;
+  const state = useHostState();
+  const [shown, setShown] = useState<{ preview: ClosePreview | null; failed: Failure | null }>({ preview: null, failed: null });
+  useEffect(() => {
+    if (!state?.open || closing) return;
+    let live = true;
+    core.call<ClosePreview>("close_preview", { id: c.id }).then(
+      (preview) => live && setShown({ preview, failed: null }),
+      (e) => live && setShown({ preview: null, failed: failureOf(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [core, c.id, state?.open, state?.revision, closing]);
+  const { preview, failed } = shown;
   const held = Math.floor(((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000));
-  const claimed = Math.min(held, c.cap);
   const ends = cover(c, props.height, props.secs).ends;
   const name = shortHost(c.hub);
   return (
     <Sheet title={`Close contract with ${name}`} close={props.close}>
-      <div class="say-row">
-        <span class="say">{closeGets(claimed)}</span>
-        <Info title="Closing" text={closeMeans(name, c.cap, claimed, ends)} />
-      </div>
-      {held > claimed ? <Say text={`${sat(held - claimed)} of what you hold there is beyond what it covers: it stays at ${name}, unprotected. Cash out first to take it too.`} /> : null}
+      {preview ? (
+        <div class="say-row">
+          <span class="say">{closeGets(preview.claimed)}</span>
+          <Info title="Closing" text={closeMeans(name, c.cap, preview.claimed, ends)} />
+        </div>
+      ) : failed ? (
+        <Problem title="Couldn't work out what closing pays" failure={failed} />
+      ) : (
+        <Say text={CLOSE_PREVIEWING} />
+      )}
+      {preview && preview.consolidation_fee_msat !== null ? <Say text={closeCombines(preview.consolidation_fee_msat)} /> : null}
+      {preview && preview.kept_msat >= 1000 ? <Say text={closeKeeps(preview.kept_msat, name)} /> : null}
+      {preview?.pinned ? <Say text={CLOSE_SIGNED_SAYS} /> : null}
       {notesPending(c) ? <Say text={NOTES_UNRECEIVED} /> : null}
       {restored ? <Say text={RESTORED_CLOSE_SAYS} /> : failure ? <Problem title="Couldn't close it" failure={{ ...failure, message: message ?? failure.message }} /> : null}
       <Button
         label={restored ? "Backup is the only copy: close" : "Close and receive"}
-        disabled={notesPending(c)}
+        disabled={notesPending(c) || !preview}
         onClick={async () => {
+          if (!preview) return;
           setClosing(true);
           try {
-            const args = restored ? { id: c.id, confirm_unused: true } : { id: c.id };
-            if ((await run(() => core.call("close_contract", args))) !== undefined) props.close();
+            const args = {
+              id: c.id,
+              ...(restored ? { confirm_unused: true } : {}),
+              ...(preview.pinned ? {} : { at_least: preview.claimed }),
+            };
+            const done = await run(async () => {
+              try {
+                return await core.call("close_contract", args);
+              } catch (e) {
+                if (closeFailure(failureOf(e).message) === CLOSE_CHANGED_SAYS) setShown({ preview: null, failed: null });
+                throw e;
+              }
+            });
+            if (done !== undefined) props.close();
           } finally {
             setClosing(false);
           }

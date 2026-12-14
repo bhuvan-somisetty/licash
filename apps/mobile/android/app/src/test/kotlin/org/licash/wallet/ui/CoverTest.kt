@@ -240,7 +240,7 @@ class CoverTest {
 
     @Test
     fun closing_says_what_it_brings_and_only_a_reserve_that_exists_comes_back() {
-        assertEquals("You get about 3,000 sat onchain, in one transaction.", closeGets(3_000uL, 25_000uL))
+        assertEquals("You get 3,000 sat onchain, in one transaction.", closeGets(3_000uL, 25_000uL))
         assertEquals("You get your reserve of 25,000 sat back onchain.", closeGets(0uL, 25_000uL))
         assertEquals("Nothing comes back: you hold nothing there and have no reserve in this contract.", closeGets(0uL, 0uL))
         assertEquals("Any reserve of yours in the contract comes back onchain.", closeGets(0uL, null))
@@ -260,6 +260,23 @@ class CoverTest {
             closeMeans("Hub", 4_096uL, 3_000uL, null),
         )
         assertEquals("The hub pays you onchain itself: no swap is needed.", CLOSE_NO_SWAP)
+    }
+
+    @Test
+    fun closing_says_what_it_gathers_what_it_leaves_and_what_was_signed() {
+        assertEquals(
+            "Your wallet first gathers what you hold there into exactly this amount, for a 2.5 sat fee to the hub, " +
+                "so the hub cannot trace where it came from or link what you keep there to this close.",
+            closeCombines(2_500uL),
+        )
+        assertEquals(
+            "1,500.5 sat of what you hold there stays at Hub, unprotected, until you cash it out from the hub's page.",
+            closeKeeps(1_500_500uL, "Hub"),
+        )
+        assertEquals("You signed this close already: asked again, it pays the same.", CLOSE_SIGNED_SAYS)
+        assertEquals("Working out what closing pays…", CLOSE_PREVIEWING)
+        val said = listOf(closeCombines(2_500uL), closeKeeps(1_500_500uL, "Hub"), CLOSE_SIGNED_SAYS, CLOSE_PREVIEWING)
+        for (text in said) for (word in listOf("fold", "force", "claim")) assertFalse(text, text.contains(word))
     }
 
     @Test

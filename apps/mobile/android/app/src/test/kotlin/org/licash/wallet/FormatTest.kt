@@ -74,6 +74,18 @@ class FormatTest {
     }
 
     @Test
+    fun a_close_that_would_now_pay_less_than_shown_is_said_to_check_the_new_amount() {
+        for (refusal in listOf(
+            "what closing pays changed since it was shown: review the close again",
+            "Couldn't close it: What closing pays changed since it was shown: review the close again",
+        )) {
+            assertEquals(refusal, CLOSE_CHANGED_SAYS, closeFailure(refusal))
+        }
+        assertTrue(CLOSE_CHANGED_SAYS.contains("Check the new amount"))
+        for (word in listOf("fold", "force", "claim")) assertFalse(word, CLOSE_CHANGED_SAYS.contains(word))
+    }
+
+    @Test
     fun no_bridge_to_keep_is_said_briefly() {
         assertEquals("No bridge found. Add one by its address below.", explain(LicashException.NoBridge()))
     }

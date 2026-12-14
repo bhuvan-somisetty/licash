@@ -2521,6 +2521,11 @@ class Engine(context: Context) {
         local { it.forceCloseFees(GoChain(light), id, explorerBase()) }
     }
 
+    /** What closing contract [id] would pay now, from this wallet alone; never starts a close. */
+    suspend fun closePreview(id: String): Result<org.licash.core.ClosePreview> = io {
+        local { it.closePreview(id) }
+    }
+
     /** Planning from this wallet's signed terms; never starts a close. */
     suspend fun contractSafety(id: String): Result<org.licash.core.ContractSafety> = io {
         local { it.contractSafety(id, exitMarginBlocks(prefs.exitMarginDays), 6u) }
@@ -2639,8 +2644,9 @@ class Engine(context: Context) {
      * shows on its card. The result is for whoever waits on it, as
      * [forceClose]'s. A contract restored from a backup is closed only
      * with `confirmUnused`: her word that the backup is the only copy in use.
+     * With `atLeast`, refused if it would now pay less than that, as shown.
      */
-    fun closeContract(id: String, confirmUnused: Boolean = false): Deferred<Result<Unit>> {
+    fun closeContract(id: String, confirmUnused: Boolean = false, atLeast: ULong? = null): Deferred<Result<Unit>> {
         val light = light
         if (light == null) {
             notices.tryEmit(Event("Not connected to Bitcoin yet: try again in a moment."))
@@ -2649,7 +2655,7 @@ class Engine(context: Context) {
         AppLog.info("closing contract $id early")
         return scope.async {
             try {
-                val fold = local { it.closeContract(GoChain(light), id, confirmUnused) }
+                val fold = local { it.closeContract(GoChain(light), id, confirmUnused, atLeast) }
                 AppLog.info("contract $id closed early by $fold")
                 Result.success(Unit)
             } catch (e: Exception) {

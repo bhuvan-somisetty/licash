@@ -28,8 +28,13 @@ import {
   notOffered,
   renewing,
   CASH_OUT_WHEN,
+  CLOSE_CHANGED_SAYS,
+  CLOSE_PREVIEWING,
+  CLOSE_SIGNED_SAYS,
   CLOSE_WHEN,
+  closeCombines,
   closeGets,
+  closeKeeps,
   closeMeans,
   safetyStatus,
   splitFraction,
@@ -416,7 +421,7 @@ describe("exits and consent", () => {
     expect(safetyStatus({ ...safety, request_by: 100 }, 100, 600, now)).toBe("Today");
   });
   test("closing says what it brings and when to choose it over cashing out (Protect.kt)", () => {
-    expect(closeGets(3_000)).toBe("You get about 3,000 sat onchain, in one transaction.");
+    expect(closeGets(3_000)).toBe("You get 3,000 sat onchain, in one transaction.");
     expect(closeGets(0)).toBe("Your part of the contract's cost comes back onchain.");
     expect(closeMeans("Hub", 4_096, 3_000, "3 days")).toBe(
       "Hub pays you what you hold there, up to 4,096 sat, and your part of the contract's cost comes back with it, in one transaction. It protects nothing from then on. Otherwise it ends by itself in 3 days.",
@@ -424,6 +429,15 @@ describe("exits and consent", () => {
     expect(closeMeans("Hub", 4_096, 0, null)).toBe("You hold nothing at Hub: closing brings your part of the contract's cost back onchain. It protects nothing from then on.");
     expect(CLOSE_WHEN).toBe("If you just want to be done with it.");
     expect(CASH_OUT_WHEN).toBe("If you are in no hurry: the contract stays open, its reserve still yours.");
+  });
+  test("closing says it gathers what is held into the exact amount, what stays, and a close signed before (Protect.kt)", () => {
+    expect(closeCombines(1_200)).toBe(
+      "Your wallet first gathers what you hold there into exactly this amount, for a 1.2 sat fee to the hub, so the hub cannot trace where it came from or link what you keep there to this close.",
+    );
+    expect(closeKeeps(65_534_800, "Hub")).toBe("65,534.8 sat of what you hold there stays at Hub, unprotected. Cash out first to take it too.");
+    expect(CLOSE_SIGNED_SAYS).toBe("You signed this close already: asked again, it pays the same.");
+    expect(CLOSE_PREVIEWING).toBe("Working out what closing pays…");
+    for (const said of [closeCombines(1_200), closeKeeps(5_000, "Hub"), CLOSE_SIGNED_SAYS, CLOSE_PREVIEWING, CLOSE_CHANGED_SAYS]) expect(said).not.toMatch(/fold|force|claim|—|--/i);
   });
   test("each part of a lock has a bar sized against the largest (Protect.kt splitFraction)", () => {
     expect(splitFraction(225_000, 225_000)).toBe(1);

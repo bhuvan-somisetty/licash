@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import kotlinx.coroutines.launch
 import org.licash.core.Activity
+import org.licash.core.ClosePreview
 import org.licash.core.Contract
 import org.licash.core.ContractQuote
 import org.licash.core.ContractState
@@ -32,6 +33,7 @@ import org.licash.core.Holding
 import org.licash.core.Notes
 import org.licash.core.PaidContractQuote
 import org.licash.wallet.Engine
+import org.licash.wallet.CLOSE_CHANGED_SAYS
 import org.licash.wallet.closeFailure
 import org.licash.wallet.Ui
 import org.licash.wallet.carriedOn
@@ -130,6 +132,9 @@ internal fun HubPage(
     var paying by remember { mutableStateOf(false) }
     var ending by remember { mutableStateOf<Contract?>(null) }
     var forcing by remember { mutableStateOf<Contract?>(null) }
+    // What closing `ending` pays, as the core worked it out and why not if it could not.
+    var closeShown by remember { mutableStateOf<ClosePreview?>(null) }
+    var closeShownError by remember { mutableStateOf<String?>(null) }
     // The fees of the one forced, once checked, and whether they were read.
     var forceFees by remember { mutableStateOf<ForceCloseFees?>(null) }
     var forceFeesRead by remember { mutableStateOf(false) }
@@ -381,31 +386,53 @@ internal fun HubPage(
         )
     }
     ending?.let { c ->
+        suspend fun readClosePreview() {
+            engine.closePreview(c.id)
+                .onSuccess {
+                    closeShown = it
+                    closeShownError = null
+                }
+                .onFailure {
+                    closeShown = null
+                    closeShownError = explain(it)
+                }
+        }
+        LaunchedEffect(c.id) {
+            closeShown = null
+            closeShownError = null
+            readClosePreview()
+        }
         EndSheet(
             c,
             ui.chain.height,
-            // Claimed on Bitcoin in whole sat.
-            holding.availableMsat / MSAT_PER_SAT,
+            closeShown,
+            closeShownError,
             busy = closing,
             error = closeError,
             wait = closeWait,
             silent = {
                 ending = null
                 closeError = null
+                closeShown = null
                 forcing = c
             },
             close = { confirmUnused ->
+                val shown = closeShown
                 closing = true
                 closeError = null
                 scope.launch {
-                    engine.closeContract(c.id, confirmUnused).await()
+                    val atLeast = shown?.takeIf { !it.pinned }?.claimed
+                    engine.closeContract(c.id, confirmUnused, atLeast).await()
                         .onSuccess {
                             ending = null
+                            closeShown = null
                             feel.confirm()
                         }
                         .onFailure {
-                            closeError = closeFailure(explain(it))
+                            val said = closeFailure(explain(it))
+                            closeError = said
                             feel.reject()
+                            if (said == CLOSE_CHANGED_SAYS) readClosePreview()
                         }
                     closing = false
                 }
@@ -413,6 +440,7 @@ internal fun HubPage(
             dismiss = {
                 ending = null
                 closeError = null
+                closeShown = null
             },
         )
     }

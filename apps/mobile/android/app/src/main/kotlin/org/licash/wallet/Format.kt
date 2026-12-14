@@ -189,8 +189,15 @@ internal fun closeFailure(reason: String): String = when {
     UNRECEIVED.containsMatchIn(reason) -> NOTES_UNRECEIVED
     TOO_NEAR_THE_END.containsMatchIn(reason) -> CLOSE_TOO_LATE
     RESTORED_BACKUP.containsMatchIn(reason) -> RESTORED_CLOSE_SAYS
+    CLOSE_CHANGED.containsMatchIn(reason) -> CLOSE_CHANGED_SAYS
     else -> reason
 }
+
+/** Said when what a close pays changed after it was shown: she checks the new amount, then closes. */
+internal const val CLOSE_CHANGED_SAYS = "What closing pays changed while you looked. Check the new amount, then close."
+
+/** The core's refusal to close for less than what was shown. */
+private val CLOSE_CHANGED = Regex("what closing pays changed since it was shown", RegexOption.IGNORE_CASE)
 
 /**
  * Said of a contract restored from a backup, which its close holds until she

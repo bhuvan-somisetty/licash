@@ -529,7 +529,15 @@ const UNRECEIVED = /the notes she funded it with are not received yet/i;
 
 /** Why a vault was not closed, `reason` as the wallet says it: that refusal said as to wait, what to do about it; any other as it was (Format.kt `closeFailure`). */
 export const closeFailure = (reason: string): string =>
-  UNRECEIVED.test(reason) ? NOTES_UNRECEIVED : TOO_NEAR_THE_END.test(reason) ? CLOSE_TOO_LATE : RESTORED_BACKUP.test(reason) ? RESTORED_CLOSE_SAYS : reason;
+  UNRECEIVED.test(reason)
+    ? NOTES_UNRECEIVED
+    : TOO_NEAR_THE_END.test(reason)
+      ? CLOSE_TOO_LATE
+      : RESTORED_BACKUP.test(reason)
+        ? RESTORED_CLOSE_SAYS
+        : CLAIM_CHANGED.test(reason)
+          ? CLOSE_CHANGED_SAYS
+          : reason;
 
 /** Said of a contract restored from a backup, which its close holds until the backup is confirmed the only copy in use (Format.kt `RESTORED_CLOSE_SAYS`). */
 export const RESTORED_CLOSE_SAYS =
@@ -825,8 +833,27 @@ export const CLOSE_WHEN = "If you just want to be done with it.";
 /** When to cash out first: the contract is then left open, its reserve still hers until it ends (Protect.kt `CASH_OUT_WHEN`). */
 export const CASH_OUT_WHEN = "If you are in no hurry: the contract stays open, its reserve still yours.";
 
-/** What closing brings, in a line: about `claimed` sat onchain, or her part of the cost alone (Protect.kt `closeGets`). */
-export const closeGets = (claimed: number): string => (claimed > 0 ? `You get about ${sat(claimed)} onchain, in one transaction.` : "Your part of the contract's cost comes back onchain.");
+/** What closing brings, in a line: `claimed` sat onchain, or her part of the cost alone (Protect.kt `closeGets`). */
+export const closeGets = (claimed: number): string => (claimed > 0 ? `You get ${sat(claimed)} onchain, in one transaction.` : "Your part of the contract's cost comes back onchain.");
+
+/** Said when closing first gathers what she holds into one note of exactly the amount, for `feeMsat` (Protect.kt `closeCombines`). */
+export const closeCombines = (feeMsat: number): string =>
+  `Your wallet first gathers what you hold there into exactly this amount, for a ${msat(feeMsat)} fee to the hub, so the hub cannot trace where it came from or link what you keep there to this close.`;
+
+/** Said of what she holds beyond what closing pays: `keptMsat` stays at `hub` (Protect.kt `closeKeeps`). */
+export const closeKeeps = (keptMsat: number, hub: string): string => `${msat(keptMsat)} of what you hold there stays at ${hub}, unprotected. Cash out first to take it too.`;
+
+/** Said of a close signed before: asked again, it pays the same (Protect.kt `CLOSE_SIGNED_SAYS`). */
+export const CLOSE_SIGNED_SAYS = "You signed this close already: asked again, it pays the same.";
+
+/** Said while the close's payout is being worked out (Protect.kt `CLOSE_PREVIEWING`). */
+export const CLOSE_PREVIEWING = "Working out what closing pays…";
+
+/** Said when what closing pays changed after it was shown (Format.kt `CLOSE_CHANGED_SAYS`). */
+export const CLOSE_CHANGED_SAYS = "What closing pays changed while you looked. Check the new amount, then close.";
+
+/** The core's refusal to close for less than what was shown. */
+const CLAIM_CHANGED = /what closing pays changed since it was shown: review the close again/i;
 
 /** What closing does, once asked: what the hub pays, what protects no more, when it would end by itself (Protect.kt `closeMeans`). */
 export const closeMeans = (hub: string, cap: number, claimed: number, ends: string | null): string =>
