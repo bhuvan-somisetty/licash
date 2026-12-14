@@ -180,7 +180,7 @@ before this was timed, or that failed before the provider's coin, shows no
 time.
 
 Each move moves `--amount` sat (2,000 by default), and an onchain move
-at least the smallest deposit its provider takes (10,000 sat by default). Onchain moves
+at least the smallest deposit its provider takes (1,000 sat by default) and enough to pay for the payout's claim, budgeted at the higher of the provider's fee rate and the chain's own estimate. Onchain moves
 are made only with `--chain URL`, Bitcoin Core's JSON-RPC
 (`http://user:pass@host:8332`) or Esplora (`esplora+https://host/api`),
 which the observatory reads directly, not over Tor, to follow its payouts

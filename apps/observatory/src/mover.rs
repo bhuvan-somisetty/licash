@@ -106,6 +106,27 @@ impl Progress {
 /// claim path, one output.
 const CLAIM_VBYTES: u64 = 160;
 
+/// What a coin paying a taproot output must hold, at least, in sat.
+const DUST: u64 = 330;
+
+/// What a wallet budgets a payout's claim at `rate` (sat per 1,000 virtual
+/// bytes): three times its fee, as the wallet asks it.
+fn claim_budget(rate: u64) -> u64 {
+    CLAIM_VBYTES
+        .saturating_mul(rate)
+        .saturating_mul(3)
+        .div_ceil(1000)
+}
+
+/// The amount a chain move pays out, and its claim's budget, for a payout
+/// of at least `amount`: at the higher of the provider's rate and the
+/// chain's own estimate (`own`, as the wallet asks the payout at it), and no
+/// less than the least a claim leaves, which a provider refuses to pay out.
+fn chain_claim(amount: u64, provider_rate: u64, own: u64) -> (u64, u64) {
+    let claim = claim_budget(provider_rate.max(1_000).max(own));
+    (amount.max(claim.saturating_add(DUST)), claim)
+}
+
 /// How long a move's locks may take to be known paid, once it is made,
 /// for its cost to be measured.
 const SETTLE: Duration = Duration::from_secs(3 * 60);
@@ -606,7 +627,10 @@ impl<T: Transport + 'static> Mover<T> {
             Kind::Hub => self.plan_hub(network),
             Kind::Swap => self.plan_swap(network).await,
             Kind::Lightning => self.plan_lightning(network),
-            Kind::Chain => self.plan_chain(network),
+            Kind::Chain => {
+                let own = self.chain_rate().await;
+                self.plan_chain(network, own)
+            }
         }?;
         let month = self
             .moving
@@ -960,11 +984,23 @@ impl<T: Transport + 'static> Mover<T> {
         }
     }
 
+    /// The chain's estimate of a rate confirming within 6 blocks, in sat per
+    /// 1,000 virtual bytes: none if it gives none.
+    async fn chain_rate(&self) -> u64 {
+        let Some(chain) = &self.moving.chain else {
+            return 0;
+        };
+        match chain.fee_rate(6).await {
+            Ok(Some(rate)) => rate.to_sat_per_kwu().saturating_mul(4),
+            _ => 0,
+        }
+    }
+
     /// Out of a hub through a provider, onto Bitcoin, into a hub again
     /// through a provider taking deposits there: a payout to a deposit's
     /// address, estimated from their terms, as the deposit is asked for
     /// only once the move is made.
-    fn plan_chain(&self, network: &Network) -> Result<Plan, Skipped> {
+    fn plan_chain(&self, network: &Network, own: u64) -> Result<Plan, Skipped> {
         let available = self.available();
         let mut routes = Vec::new();
         let added = |h: &&Live<HubTerms>| self.added.contains_key(&h.id);
@@ -989,13 +1025,14 @@ impl<T: Transport + 'static> Mover<T> {
             };
             for (taker, deposits, to, max) in &intakes {
                 // On Bitcoin, in whole sat.
-                let amount = self.moving.amount.sat_ceil().max(deposits.min);
-                let pays = deposits.pays(amount);
                 // The wallet's claim, budgeted as the wallet does, at the
-                // provider's rate.
-                let claim = (CLAIM_VBYTES.saturating_mul(chain.rate.max(1_000)))
-                    .saturating_mul(3)
-                    .div_ceil(1000);
+                // provider's rate or the chain's, the higher.
+                let (amount, claim) = chain_claim(
+                    self.moving.amount.sat_ceil().max(deposits.min),
+                    chain.rate,
+                    own,
+                );
+                let pays = deposits.pays(amount);
                 let value = pays.saturating_add(claim);
                 if amount > *max || value < chain.min || value > chain.max {
                     continue;
@@ -1313,6 +1350,18 @@ mod tests {
             payout_allowance(quoted, 2_000, 2_100),
             Some(Msat::from_msat(200_500))
         );
+    }
+
+    #[test]
+    fn a_chain_move_budgets_its_claim_at_the_higher_rate_and_pays_out_enough_for_it() {
+        // Calm: the provider's rate, 3 sat/vB, and the amount stands.
+        assert_eq!(chain_claim(4_000, 3_000, 2_000), (4_000, 1_440));
+        // A spike to 6.5 sat/vB over the provider's 3: the claim follows it,
+        // and a payout smaller than claim and dust rises to them.
+        assert_eq!(chain_claim(3_032, 3_000, 6_469), (3_436, 3_106));
+        assert_eq!(chain_claim(9_000, 3_000, 6_469), (9_000, 3_106));
+        // No rate known, the least relayed: 1 sat/vB.
+        assert_eq!(chain_claim(1_000, 0, 0), (1_000, 480));
     }
 
     #[test]
