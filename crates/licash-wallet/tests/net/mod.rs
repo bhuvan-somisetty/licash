@@ -156,6 +156,8 @@ pub struct Net {
     taking: std::sync::atomic::AtomicUsize,
     pub most_taking: std::sync::atomic::AtomicUsize,
     dirs: Mutex<Vec<tempfile::TempDir>>,
+    /// The next request to this path waits until let on ([`Net::hold_next`]).
+    held: Mutex<Option<(&'static str, Arc<tokio::sync::Notify>)>>,
 }
 
 impl Net {
@@ -364,6 +366,15 @@ impl Net {
     /// The next request to `path` fails so.
     pub fn fail(&self, path: &'static str, fault: Fault) {
         self.faults.lock().unwrap().push((path, fault));
+    }
+
+    /// The next request to `path` waits, unanswered, until the returned
+    /// gate lets it on (`notify_one`), whatever runs meanwhile.
+    #[allow(dead_code)]
+    pub fn hold_next(&self, path: &'static str) -> Arc<tokio::sync::Notify> {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        *self.held.lock().unwrap() = Some((path, gate.clone()));
+        gate
     }
 
     pub fn hub(&self, url: &str) -> Arc<Hub> {
@@ -700,6 +711,16 @@ impl Transport for Link {
         async move {
             let lane = licash_wallet::current_lane();
             net.asked.lock().unwrap().push((url.clone(), lane));
+            let gate = {
+                let mut held = net.held.lock().unwrap();
+                match &*held {
+                    Some((path, _)) if url.ends_with(path) => held.take().map(|(_, gate)| gate),
+                    _ => None,
+                }
+            };
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
             if url.ends_with(licash_api::inbox::TAKE) {
                 use std::sync::atomic::Ordering::SeqCst;
                 let now = net.taking.fetch_add(1, SeqCst) + 1;

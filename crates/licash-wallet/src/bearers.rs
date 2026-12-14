@@ -477,13 +477,18 @@ impl<T: Transport> Wallet<T> {
     /// was claimed: one that was is `claimed`. Never sweeps: nothing is
     /// reclaimed by looking. A hub that does not answer leaves its notes in
     /// limbo, as they were. Asking tells a hub that the notes asked about
-    /// belong together.
+    /// belong together. A note taken meanwhile, while others were asked
+    /// about, is not asked about: it stays as taking it left it.
     pub async fn check_bearers(&self) -> Result<Vec<Bearer>, Error> {
+        let in_limbo = |row: &Row| row.made && row.state == BearerState::Pending;
         for row in self.rows()? {
-            if !(row.made && row.state == BearerState::Pending) {
+            if !in_limbo(&row) {
                 continue;
             }
             let Ok(_busy) = self.busy(row.id) else {
+                continue;
+            };
+            let Some(row) = self.row(&row.id)?.filter(in_limbo) else {
                 continue;
             };
             if let Err(e) = self.check_one(&row).await {

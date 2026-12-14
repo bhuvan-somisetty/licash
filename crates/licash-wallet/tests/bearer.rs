@@ -220,6 +220,36 @@ async fn alice_recovers_her_own_bearer_note_less_fees_and_bob_finds_it_claimed()
 }
 
 #[tokio::test]
+async fn a_note_taken_back_while_another_is_checked_stays_taken() {
+    let Pair { net, alice, .. } = pair().await;
+    let older = alice.make_bearer(HUB, Msat::sats(20)).await.unwrap();
+    let newer = alice.make_bearer(HUB, Msat::sats(10)).await.unwrap();
+
+    // The check asks about the newer first, and waits for its answer
+    // while the older is taken back: listed in limbo, it is taken by then.
+    let gate = net.hold_next(INQUIRE);
+    let recovering = async {
+        let taken = alice.recover_bearer(&older.id).await;
+        gate.notify_one();
+        taken
+    };
+    let (checked, taken) = tokio::join!(alice.check_bearers(), recovering);
+    assert_eq!(taken.unwrap().bearer.state, BearerState::Taken);
+
+    let state = |id: &str| {
+        checked
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|b| b.id == id)
+            .unwrap()
+            .state
+    };
+    assert_eq!(state(&older.id), BearerState::Taken);
+    assert_eq!(state(&newer.id), BearerState::Pending);
+}
+
+#[tokio::test]
 async fn only_a_pending_note_made_here_is_given_to_drop() {
     let Pair { alice, bob, .. } = pair().await;
     let made = alice.make_bearer(HUB, Msat::sats(20)).await.unwrap();
