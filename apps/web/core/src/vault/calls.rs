@@ -487,16 +487,28 @@ impl Vaults {
 
     /// Close contract `id` early with its hub, cooperatively: the fold's
     /// txid. One restored from a backup is refused until `confirm_unused`
-    /// says the backup is the only copy in use.
+    /// says the backup is the only copy in use. `at_least` is the payout she
+    /// confirmed: a close that would pay less is refused.
     pub async fn close<T: Transport, C: holder::Chain>(
         &self,
         wallet: &Wallet<T>,
         chain: &C,
         id: &str,
         confirm_unused: bool,
+        at_least: Option<u64>,
     ) -> Result<String, Failure> {
         let _driving = self.hold().await?;
-        Ok(stages::close(wallet, chain, id, confirm_unused).await?)
+        Ok(stages::close(wallet, chain, id, confirm_unused, at_least).await?)
+    }
+
+    /// What closing contract `id` cooperatively would pay now, read from the
+    /// wallet alone.
+    pub fn close_preview<T: Transport>(
+        &self,
+        wallet: &Wallet<T>,
+        id: &str,
+    ) -> Result<stages::ClosePreview, Failure> {
+        Ok(stages::close_preview(wallet, self.tip(wallet), id)?)
     }
 
     /// Force contract `id` closed, its hub silent. Irrevocable once its

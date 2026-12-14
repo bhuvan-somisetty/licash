@@ -38,8 +38,9 @@ pub fn is_call(method: &str) -> bool {
 }
 
 /// The names the view calls, as the desktop host has them.
-const ALL: [&str; 29] = [
+const ALL: [&str; 30] = [
     "force_close_fees",
+    "close_preview",
     "contracts",
     "contract_quote",
     "contract_offer",
@@ -220,14 +221,19 @@ where
             opened(ctx, hub, asked).await
         }
         "close_contract" => {
-            let (id, confirm_unused) = args!(id: String, confirm_unused: Option<bool>);
+            let (id, confirm_unused, at_least) =
+                args!(id: String, confirm_unused: Option<bool>, at_least: Option<u64>);
             let chain = (ctx.chain)()?;
             answer(
                 vaults
-                    .close(wallet, &chain, &id, confirm_unused == Some(true))
+                    .close(wallet, &chain, &id, confirm_unused == Some(true), at_least)
                     .await?,
                 true,
             )
+        }
+        "close_preview" => {
+            let id = args!(id: String);
+            answer(vaults.close_preview(wallet, &id)?, false)
         }
         "force_close_contract" => {
             let (id, trial) = args!(id: String, trial: DisputeTrial);
@@ -584,6 +590,21 @@ mod tests {
         // What changes a contract, of none: refused, not made up.
         let error = ask("close_contract", json!({"id": "00".repeat(32)})).await;
         assert!(error.is_err());
+        let error = ask(
+            "close_contract",
+            json!({"id": "00".repeat(32), "confirm_unused": true, "at_least": 1000}),
+        )
+        .await;
+        assert!(!error.unwrap_err().to_string().contains("arguments"));
+        let error = ask("close_preview", json!({"id": "00".repeat(32)})).await;
+        assert!(!error
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("arguments"));
+        let error = ask("close_preview", json!({"id": "00".repeat(32), "more": 1})).await;
+        assert!(error.unwrap_err().to_string().contains("arguments"));
+        assert!(is_call("close_preview") && !runs_free("close_preview"));
         let error = ask(
             "force_close_contract",
             json!({

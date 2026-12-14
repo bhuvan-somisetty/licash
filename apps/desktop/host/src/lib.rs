@@ -1151,9 +1151,11 @@ impl Host {
             "open_paid_contract" false (quote: Value) =>
                 self.settled(read(quote).and_then(|q| w.open_paid_contract(q)));
             "paid_contracts" false () => w.paid_contracts();
-            "close_contract" false (id: String, confirm_unused: Option<bool>) =>
+            "close_preview" false (id: String) => w.close_preview(id);
+            // `at_least`: the claim `close_preview` showed, unless signed before.
+            "close_contract" false (id: String, confirm_unused: Option<bool>, at_least: Option<u64>) =>
                 self.settled(chain().and_then(|c| {
-                    w.close_contract(c, id, confirm_unused == Some(true))
+                    w.close_contract(c, id, confirm_unused == Some(true), at_least)
                 }));
             "force_close_fees" false (id: String, explorer: Option<String>) =>
                 chain().and_then(|c| w.force_close_fees(c, id, explorer));

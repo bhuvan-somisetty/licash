@@ -654,21 +654,67 @@ fn shown_with(
     shown
 }
 
+/// What closing a contract early would pay her and cost, as her wallet
+/// alone works it out ([`close_preview`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct ClosePreview {
+    /// What its fold pays her of her notes, in sat.
+    pub claimed: u64,
+    /// Her reserve, which it pays back too, in sat, if read.
+    pub reserve: Option<u64>,
+    /// How many notes it claims.
+    pub notes: u32,
+    /// The hub's fee for gathering her notes into one of exactly the claim
+    /// first, in msat, if that is done.
+    pub consolidation_fee_msat: Option<u64>,
+    /// What stays hers at the hub after, in msat.
+    pub kept_msat: u64,
+    /// The close was signed before and is asked again as it was: what it
+    /// pays no longer changes.
+    pub pinned: bool,
+}
+
+/// What closing contract `id` (in hex) early would pay and cost her, read
+/// at chain height `tip` from her wallet alone: nothing is sent.
+pub fn close_preview<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    id: &str,
+) -> Result<ClosePreview, LicashError> {
+    let id = contract_id(id)?;
+    let shown = holder::close_preview(wallet, wallet.path(), &id, tip).map_err(failed)?;
+    Ok(ClosePreview {
+        claimed: shown.claim,
+        reserve: shown.reserve,
+        notes: u32::try_from(shown.notes).unwrap_or(u32::MAX),
+        consolidation_fee_msat: shown.consolidation_fee_msat,
+        kept_msat: shown.kept_msat,
+        pinned: shown.pinned,
+    })
+}
+
 /// Contract `id` (in hex) closed early with its hub, cooperatively, through
 /// `chain`: the fold's txid. Over the SDK's wallet on any transport. A
 /// contract restored from a backup is held until she confirms the backup
 /// is the only copy in use: `confirm_unused` does, as a forced close does.
+/// With `at_least`, a close that would now claim fewer sat of her notes
+/// than that (what [`close_preview`] showed her) is refused before anything
+/// is spent ([`holder::CLAIM_CHANGED`]); a close signed before is asked
+/// again as it was.
 pub async fn close<T: Transport, C: holder::Chain>(
     wallet: &licash_wallet::Wallet<T>,
     chain: &C,
     id: &str,
     confirm_unused: bool,
+    at_least: Option<u64>,
 ) -> Result<String, LicashError> {
     let id = contract_id(id)?;
     if confirm_unused {
         recovery::confirm_unused(wallet.path(), &id).map_err(failed)?;
     }
-    let txid = holder::close(wallet, chain, wallet.path(), &id)
+    let least = at_least.unwrap_or(0);
+    let txid = holder::close_at_least(wallet, chain, wallet.path(), &id, least)
         .await
         .map_err(failed)?;
     tracing::info!(id = %hex::encode(id), %txid, "contract closed early");
@@ -767,19 +813,28 @@ impl Wallet {
     /// comes back anyway; and for one too near its end to leave time for
     /// that, or whose lock owed to her only a forced close claims. Refused
     /// for one restored from a backup, until `confirm_unused` says it is
-    /// the only copy in use.
+    /// the only copy in use. With `at_least`, refused before anything is
+    /// spent if it would now claim fewer sat of her notes than that, as
+    /// `close_preview` showed her.
     pub fn close_contract(
         &self,
         chain: Arc<dyn ChainSource>,
         id: String,
         confirm_unused: bool,
+        at_least: Option<u64>,
     ) -> Result<String, LicashError> {
         let _contracting = self
             .contracting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let chain = Chain(chain, self.wallet.network());
-        deep(|| self.operation(close(&self.wallet, &chain, &id, confirm_unused)))
+        deep(|| self.operation(close(&self.wallet, &chain, &id, confirm_unused, at_least)))
+    }
+
+    /// What closing contract `id` (in hex) early would pay and cost her
+    /// now, from this wallet alone: nothing is sent.
+    pub fn close_preview(&self, id: String) -> Result<ClosePreview, LicashError> {
+        close_preview(&self.wallet, self.tip(), &id)
     }
 
     /// The contracts forced closed, the oldest first, as last seen.

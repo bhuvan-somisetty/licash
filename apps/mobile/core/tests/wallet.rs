@@ -1463,7 +1463,7 @@ fn a_phone_made_of_the_words_alone_takes_its_funded_contract_back_held_from_the_
     );
     assert!(holds_contracts(std::path::Path::new(&net.dir("new"))));
     let held = new
-        .close_contract(light.clone(), id.clone(), false)
+        .close_contract(light.clone(), id.clone(), false, None)
         .unwrap_err()
         .to_string();
     assert!(held.contains("Restored backup"), "{held}");
@@ -2837,20 +2837,49 @@ fn closing_a_restored_contract_is_held_until_the_backup_is_confirmed_unused() {
     licash_contracts::holder::recovery::guard_restored(&db).unwrap();
     let id = "01".repeat(32);
     let held = alice
-        .close_contract(light.clone(), id.clone(), false)
+        .close_contract(light.clone(), id.clone(), false, None)
         .unwrap_err()
         .to_string();
     assert!(held.contains("Restored backup"), "{held}");
     let past = alice
-        .close_contract(light.clone(), id.clone(), true)
+        .close_contract(light.clone(), id.clone(), true, None)
         .unwrap_err()
         .to_string();
     assert!(!past.contains("Restored backup"), "{past}");
     let again = alice
-        .close_contract(light.clone(), id, false)
+        .close_contract(light.clone(), id, false, None)
         .unwrap_err()
         .to_string();
     assert!(!again.contains("Restored backup"), "{again}");
+}
+
+#[test]
+fn a_close_is_shown_before_it_is_made_and_a_refused_one_changes_nothing() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let id = funded_contract_under(&net.dir("alice"), &net.url);
+    let held = notes(&alice);
+
+    let shown = alice.close_preview(id.clone()).unwrap();
+    assert!(!shown.pinned, "{shown:?}");
+    assert_eq!((shown.claimed, shown.notes), (0, 0), "{shown:?}");
+    assert_eq!(alice.close_preview(id.clone()).unwrap(), shown);
+
+    alice
+        .close_contract(light.clone(), id.clone(), false, Some(shown.claimed + 1))
+        .unwrap_err();
+    assert!(alice.recoveries().unwrap().is_empty());
+    assert_eq!(notes(&alice), held);
+    assert_eq!(alice.close_preview(id).unwrap(), shown);
+
+    let none = alice
+        .close_preview("00".repeat(32))
+        .unwrap_err()
+        .to_string();
+    assert!(none.contains("no such contract"), "{none}");
+    let bad = invalid(alice.close_preview("zz".into()));
+    assert!(bad.contains("no contract id"), "{bad}");
 }
 
 #[test]
