@@ -44,38 +44,25 @@ class ActionProgressTest {
     }
 
     @Test
-    fun onlyTheLastFewStagesBeforeTheActiveOneAreShown() {
+    fun whileUnderWayOnlyTheStageGoingOnIsSaid() {
         val stages = listOf(
             ActionStage("A", 0, 1_000),
             ActionStage("B", 1_000, 2_500),
-            ActionStage("C", 2_500, 3_000),
             ActionStage("D", 3_000, null),
         )
-        val view = actionView(stages, now = 4_200, developer = false)
-        assertEquals(listOf("B", "C"), view.prior.map { it.sentence() })
-        assertEquals("D", view.active?.sentence())
+        assertEquals("D", activeStage(stages))
     }
 
     @Test
-    fun advancedModeSaysHowLongEachStageTookOrHasTaken() {
-        val stages = listOf(ActionStage("Contacting the hub", 0, 800), ActionStage("Signing", 800, null))
-        val view = actionView(stages, now = 2_000, developer = true)
-        assertEquals(listOf("Contacting the hub (0.8 s)"), view.prior.map { it.sentence() })
-        assertEquals("Signing (1.2 s)", view.active?.sentence())
-        assertNull(actionView(stages, now = 2_000, developer = false).active?.took)
-    }
-
-    @Test
-    fun noActiveStageOnceAllAreClosed() {
-        val view = actionView(listOf(ActionStage("A", 0, 10)), now = 20, developer = false)
-        assertNull(view.active)
-        assertEquals(listOf("A"), view.prior.map { it.sentence() })
+    fun noActiveStageWithNoneOrOnceAllAreClosed() {
+        assertNull(activeStage(emptyList()))
+        assertNull(activeStage(listOf(ActionStage("A", 0, 10))))
     }
 
     @Test
     fun aClockGoingBackNeverSaysANegativeDuration() {
-        val view = actionView(listOf(ActionStage("A", 5_000, null)), now = 4_000, developer = true)
-        assertEquals("A (0.0 s)", view.active?.sentence())
+        val summary = ActionSummary(listOf(ActionStage("A", 5_000, 4_000), ActionStage("B", 6_000, null)), 0, Ending.DONE)
+        assertEquals(listOf("A (0.0 s)", "B (0.0 s)"), summary.stageLines())
     }
 
     private fun clocked(now: LongArray) = ActionProgress { now[0] }
@@ -104,27 +91,27 @@ class ActionProgressTest {
     }
 
     @Test
-    fun theTotalIsAlwaysSaidAndTheStagesInAdvancedModeAlone() {
+    fun aSummarySaysTheTotalAndEveryStageWithItsTime() {
         val summary = ActionSummary(
             listOf(ActionStage("Contacting the hub", 0, 800), ActionStage("Signing", 800, 3_450)),
             total = 3_450,
             ending = Ending.DONE,
         )
-        assertEquals(listOf("Took 3.4 s"), summary.lines(developer = false))
-        assertEquals(
-            listOf("Contacting the hub (0.8 s)", "Signing (2.6 s)", "Took 3.4 s"),
-            summary.lines(developer = true),
-        )
+        assertEquals("Took 3.4 s", summary.totalSaid())
+        assertEquals(listOf("Contacting the hub (0.8 s)", "Signing (2.6 s)"), summary.stageLines())
+    }
+
+    @Test
+    fun aSummaryWithNoStagesSaysNoStages() {
+        assertEquals(emptyList<String>(), ActionSummary(emptyList(), 900, Ending.DONE).stageLines())
     }
 
     @Test
     fun aPendingOrFailedActionNeverSaysItWasDone() {
         val stages = listOf(ActionStage("Signing", 0, 16_000))
-        assertEquals(
-            listOf("Signing (16 s)", "Under way after 16 s"),
-            ActionSummary(stages, 16_000, Ending.PENDING).lines(developer = true),
-        )
-        assertEquals(listOf("Failed after 16 s"), ActionSummary(stages, 16_000, Ending.FAILED).lines(developer = false))
+        assertEquals("Under way after 16 s", ActionSummary(stages, 16_000, Ending.PENDING).totalSaid())
+        assertEquals("Failed after 16 s", ActionSummary(stages, 16_000, Ending.FAILED).totalSaid())
+        assertEquals(listOf("Signing (16 s)"), ActionSummary(stages, 16_000, Ending.FAILED).stageLines())
     }
 
     @Test

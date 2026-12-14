@@ -129,28 +129,8 @@ fun SettleActions(progress: ActionProgress, waiting: Boolean, failed: Boolean = 
 /** The progress of the screen shown, for the parts all its steps share. */
 val LocalActionProgress = compositionLocalOf<ActionProgress?> { null }
 
-/** One stage as said: its words, and in advanced mode how long it took, or has so far. */
-internal data class ActionLine(val text: String, val took: String?)
-
-/** The stage going on, and the few before it that are still worth showing. */
-internal data class ActionView(val prior: List<ActionLine>, val active: ActionLine?)
-
-/** How many stages before the active one are shown. */
-internal const val ACTION_PRIOR_SHOWN = 2
-
-/** `stages` as said at `now`: durations, in advanced mode (`developer`) only. */
-internal fun actionView(stages: List<ActionStage>, now: Long, developer: Boolean): ActionView {
-    fun say(s: ActionStage) = ActionLine(
-        s.label,
-        if (developer) lasted(((s.ended ?: now) - s.at).coerceAtLeast(0)) else null,
-    )
-    val active = stages.lastOrNull()?.takeIf { it.ended == null }
-    val before = if (active == null) stages else stages.dropLast(1)
-    return ActionView(before.takeLast(ACTION_PRIOR_SHOWN).map(::say), active?.let(::say))
-}
-
-/** A line of a stage said in words: `Contacting the hub (0.8 s)`, the time in advanced mode alone. */
-internal fun ActionLine.sentence(): String = if (took == null) text else "$text ($took)"
+/** The words of the stage going on, if one is: the only one shown while the action is under way. */
+internal fun activeStage(stages: List<ActionStage>): String? = stages.lastOrNull()?.takeIf { it.ended == null }?.label
 
 /** The total as said: how long, and only as far as known how it ended, never done for what did not. */
 internal fun ActionSummary.totalSaid(): String = when (ending) {
@@ -159,8 +139,6 @@ internal fun ActionSummary.totalSaid(): String = when (ending) {
     Ending.FAILED -> "Failed after ${lasted(total)}"
 }
 
-/** What a finished action says, a line each: in advanced mode (`developer`) every stage with how long it took, then the total, always. */
-internal fun ActionSummary.lines(developer: Boolean): List<String> {
-    val each = if (developer) stages.map { ActionLine(it.label, lasted(((it.ended ?: it.at) - it.at).coerceAtLeast(0))).sentence() } else emptyList()
-    return each + totalSaid()
-}
+/** What a finished action says of each stage, a line each, in any mode: `Contacting the hub (0.8 s)`. */
+internal fun ActionSummary.stageLines(): List<String> =
+    stages.map { "${it.label} (${lasted(((it.ended ?: it.at) - it.at).coerceAtLeast(0))})" }

@@ -8,13 +8,18 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,9 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -107,8 +114,9 @@ internal fun waitLines(stage: String?, seconds: String, leave: Boolean): List<St
  * What is waited on, in one place: while it lasts, a spinner with the
  * `stage` it is in (only one the code knows), the seconds ticking, and,
  * `leave`, that the screen may be left because the work goes on without
- * it. With neither, just the seconds, softly. Once over, with a `progress` that
- * kept the end of its action, the total and how it ended, and in advanced mode each stage's time; else how long it took in advanced mode alone.
+ * it. With neither, just the seconds, softly. Under way with a `progress`, only
+ * the stage going on. Once over, with a `progress` that kept the end of its
+ * action, the total and how it ended, folding the time of each stage; else how long it took in advanced mode alone.
  * Nothing before any wait. The view's `Waited` (parts.tsx) says the same.
  */
 @Composable
@@ -133,25 +141,13 @@ fun Waited(
     val align = if (center) TextAlign.Center else null
     val over = if (since == null) progress?.summary else null
     if (over != null) {
-        Column(modifier.testTag("summary")) {
-            val lines = over.lines(developer)
-            lines.forEachIndexed { i, line ->
-                val total = i == lines.lastIndex
-                Text(
-                    line,
-                    modifier = if (total) Modifier.testTag("elapsed") else Modifier.testTag("stage-summary"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    textAlign = align,
-                )
-            }
-        }
+        Summary(over, modifier, center)
         return
     }
     val says = wait.says(maxOf(now, since ?: 0L), developer) ?: return
-    val view = if (since != null && progress != null) actionView(progress.stages, maxOf(now, since), developer) else null
-    if (view?.active != null) {
-        Steps(view, says, leave, modifier, align)
+    val active = if (since != null && progress != null) activeStage(progress.stages) else null
+    if (active != null) {
+        Steps(active, says, leave, modifier, align)
         return
     }
     if (since == null || (stage == null && !leave)) {
@@ -181,12 +177,60 @@ fun Waited(
 }
 
 /**
- * What the core is waiting on: a dot pulsing by the stage going on, the few
- * before it dimmed above, then the seconds so far and, `leave`, that the
- * screen may be left. The stage is read out as it changes, the seconds not.
+ * How an action ended: the total, always. With stages, the total is a toggle,
+ * closed at first and again for each new summary, that shows each stage and
+ * how long it took.
  */
 @Composable
-private fun Steps(view: ActionView, seconds: String, leave: Boolean, modifier: Modifier, align: TextAlign?) {
+private fun Summary(over: ActionSummary, modifier: Modifier, center: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val align = if (center) TextAlign.Center else null
+    val lines = over.stageLines()
+    var open by remember(over) { mutableStateOf(false) }
+    Column(modifier.testTag("summary"), horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start) {
+        if (lines.isEmpty()) {
+            SummaryText(over.totalSaid(), "elapsed", align)
+            return@Column
+        }
+        Row(
+            Modifier
+                .clickable(onClickLabel = if (open) "Hide the steps" else "Show the steps", role = Role.Button) { open = !open }
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SummaryText(over.totalSaid(), "elapsed", align)
+            Icon(
+                if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = colors.onSurfaceVariant,
+            )
+        }
+        if (open) {
+            for (line in lines) SummaryText(line, "stage-summary", align)
+        }
+    }
+}
+
+@Composable
+private fun SummaryText(text: String, tag: String, align: TextAlign?) {
+    Text(
+        text,
+        modifier = Modifier.testTag(tag),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = align,
+    )
+}
+
+/**
+ * What the core is waiting on: a dot pulsing by the stage going on, then the
+ * seconds so far and, `leave`, that the screen may be left. The stage is read
+ * out as it changes, the seconds not.
+ */
+@Composable
+private fun Steps(stage: String, seconds: String, leave: Boolean, modifier: Modifier, align: TextAlign?) {
     val colors = MaterialTheme.colorScheme
     val pulse by rememberInfiniteTransition(label = "stage").animateFloat(
         initialValue = 0.3f,
@@ -200,24 +244,13 @@ private fun Steps(view: ActionView, seconds: String, leave: Boolean, modifier: M
                 .clearAndSetSemantics {},
         )
         Column(Modifier.padding(start = 12.dp)) {
-            for (line in view.prior) {
-                Text(
-                    line.sentence(),
-                    modifier = Modifier.testTag("stage-before"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.outline,
-                    textAlign = align,
-                )
-            }
-            view.active?.let {
-                Text(
-                    it.sentence(),
-                    modifier = Modifier.testTag("stage").semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurface,
-                    textAlign = align,
-                )
-            }
+            Text(
+                stage,
+                modifier = Modifier.testTag("stage").semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurface,
+                textAlign = align,
+            )
             Text(
                 seconds,
                 modifier = Modifier.testTag("elapsed"),
