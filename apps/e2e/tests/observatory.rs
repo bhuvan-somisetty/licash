@@ -6,7 +6,10 @@
 //! in notes: the stack's first provider pays none so, trusting no hub.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -197,9 +200,15 @@ async fn fee_spike_above_the_observatorys_quote_spends_nothing() -> anyhow::Resu
     assert!(before >= Msat::sats(SPIKED));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let chain = format!("esplora+http://{}", listener.local_addr()?).parse()?;
-    // Ten times the provider's rate: its claim's budget past what the move
-    // was quoted, the payout still large enough for that claim to rise.
-    let app = Router::new().route("/fee-estimates", get(|| async { Json(json!({"6": 10})) }));
+    // Calm as the move is planned, then ten times the provider's rate as it
+    // is made: its claim's budget past what the move was quoted, the payout
+    // still large enough for that claim to rise.
+    let asked = Arc::new(AtomicBool::new(false));
+    let estimate = move || {
+        let spiked = asked.swap(true, Ordering::SeqCst);
+        async move { Json(json!({"6": if spiked { 10 } else { 1 }})) }
+    };
+    let app = Router::new().route("/fee-estimates", get(estimate));
     tokio::spawn(async move { axum::serve(listener, app).await });
     let shown = Arc::new(Mutex::new(None));
     let mut mover = Mover::new(
@@ -214,9 +223,11 @@ async fn fee_spike_above_the_observatorys_quote_spends_nothing() -> anyhow::Resu
             block_secs: 600,
         },
     )?;
-    mover
-        .move_now(Kind::Chain)
+    // Refused before anything is paid: no block is mined here for a move
+    // made to wait on.
+    tokio::time::timeout(Duration::from_secs(120), mover.move_now(Kind::Chain))
         .await
+        .map_err(|_| anyhow::anyhow!("the move under the spike was made, and waits"))?
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let actions = store.actions_since(0)?;
     assert_eq!(actions.len(), 1);
