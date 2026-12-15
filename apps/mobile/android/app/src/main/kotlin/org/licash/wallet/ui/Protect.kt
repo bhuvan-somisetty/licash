@@ -590,7 +590,7 @@ internal fun AllowFeeSheet(
     Sheet("Allow a higher fee", dismiss) {
         if (recovery?.feeCapped == true) {
             Say(allowFeeSays(reserve))
-            Say(publishWindowSays(publishWindow(recovery?.publishBy, height, LocalBlockSeconds.current)))
+            Say(publishWindowSays(publishWindow(recovery.publishBy, height, LocalBlockSeconds.current)))
             AmountField(amount, { amount = it }, wholeSat = true)
             if (busy) Say("Waiting for the sync under way to finish first.")
             BigButton(
