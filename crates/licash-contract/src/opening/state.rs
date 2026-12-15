@@ -49,6 +49,16 @@ pub struct Peek {
     pub base: Base,
     pub funding: Option<Transaction>,
 }
+/// The terms of a contract's graph that bound how long her claim is safe
+/// ([`Holder::deadlines`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deadlines {
+    /// The last block (inclusive) her request may be in.
+    pub request_height: u32,
+    /// The blocks the hub waits, from the block her request is in, before
+    /// it may reclaim her claim's slot.
+    pub publication_window: u16,
+}
 /// The format of a snapshot whose Open is `open`.
 fn format_of(open: Option<&wire::Open>) -> u16 {
     match open.is_some_and(|o| o.setup.is_some()) {
@@ -202,6 +212,29 @@ impl Holder {
         let (mut r, _, _) = read(bytes, 0)?;
         r.take(32)?;
         Ok(r.quote()?.graph.reserve_alice)
+    }
+
+    /// The deadlines of her contract, as the opening stored in `bytes` has
+    /// them: the request height of her Open (the last block her request may
+    /// be in, which `offer` puts in the graph over the quote's) and the
+    /// quote's publication window. Read from its header, quote and Open
+    /// alone, nothing else of it checked, for a list to show without loading
+    /// it whole. A snapshot of a format this build does not read is refused,
+    /// as [`Holder::load`] refuses it, and so is a compact one
+    /// ([`Holder::to_compact_bytes`]), which is what a backup keeps: the
+    /// wallet's store keeps whole ones. The graph she signs keeps both
+    /// ([`Holder::load`] refuses terms that differ from what her quote and
+    /// Open make of them).
+    pub fn deadlines(bytes: &[u8]) -> Result<Deadlines> {
+        let (mut r, _, _) = read(bytes, 0)?;
+        r.take(32)?;
+        let publication_window = r.quote()?.graph.publication_window;
+        r.blob()?;
+        let open = wire::Open::decode(r.blob()?)?;
+        Ok(Deadlines {
+            request_height: open.wanted.request_height,
+            publication_window,
+        })
     }
 
     /// Every section of the contract, the dealing included: what
@@ -744,6 +777,7 @@ mod whole_satoshis {
                 let bytes = of_format(bytes, format);
                 refused(Holder::load(&bytes, &[1; 32], &ctx()), format);
                 refused(Holder::reserve(&bytes), format);
+                refused(Holder::deadlines(&bytes), format);
             }
             for bytes in HUBS {
                 let bytes = of_format(bytes, format);
@@ -792,6 +826,7 @@ mod risc_zero {
                 .map(|_| ())
                 .unwrap_err(),
             Holder::reserve(&holder).map(|_| ()).unwrap_err(),
+            Holder::deadlines(&holder).map(|_| ()).unwrap_err(),
             Hub::load(&hub, &ctx()).map(|_| ()).unwrap_err(),
             Hub::peek(&hub).map(|_| ()).unwrap_err(),
         ] {
@@ -819,6 +854,7 @@ mod risc_zero {
                     .map(|_| ())
                     .unwrap_err(),
                 Holder::reserve(&holder).map(|_| ()).unwrap_err(),
+                Holder::deadlines(&holder).map(|_| ()).unwrap_err(),
                 Hub::load(&hub, &ctx()).map(|_| ()).unwrap_err(),
                 Hub::peek(&hub).map(|_| ()).unwrap_err(),
             ] {

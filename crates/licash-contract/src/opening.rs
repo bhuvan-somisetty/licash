@@ -45,7 +45,7 @@ fn par<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 pub use fate::{Fate, Funding, Spent};
 pub use graph::journal;
-pub use state::{risc_zero, Peek};
+pub use state::{risc_zero, Deadlines, Peek};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trust {
@@ -2195,8 +2195,17 @@ mod tests {
         // quote's, and the graph's once signed.
         let reserve = Holder::reserve(&a).unwrap();
         assert_eq!(reserve, holder.quote.graph.reserve_alice);
+        let deadlines = Holder::deadlines(&a).unwrap();
+        assert_eq!(
+            deadlines.publication_window,
+            holder.quote.graph.publication_window
+        );
+        assert_eq!(deadlines.request_height, holder.open.wanted.request_height);
         if let Ok(signed) = holder.signed() {
-            assert_eq!(reserve, signed.base.parts().graph.reserve_alice);
+            let graph = &signed.base.parts().graph;
+            assert_eq!(reserve, graph.reserve_alice);
+            assert_eq!(deadlines.publication_window, graph.publication_window);
+            assert_eq!(deadlines.request_height, graph.request_height);
         }
         *holder = Holder::load(&a, &[1; 32], ctx).unwrap();
         *hub = Hub::load(&h, ctx).unwrap();
@@ -2242,6 +2251,63 @@ mod tests {
         let error = bounds.check(&wanted(1_100, 5), 1_000).unwrap_err();
         assert!(error.to_string().contains("window of 5 blocks"), "{error}");
         assert!(bounds.check(&wanted(1_100, 7), 1_000).is_ok());
+    }
+
+    /// Her deadlines are the request height she asked in her Open, which
+    /// the graph keeps over the quote's, and the publication window her
+    /// quote has.
+    #[test]
+    fn her_deadlines_are_her_opens_request_height_and_her_quotes_window() {
+        let b = testing::base(&[3; 32]);
+        let id = b.parts().nonce;
+        let ctx = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let key = HolderKeys::derive(&[1; 32], &id).party.funding;
+        for (window, later) in [(6, 7), (144, 1), (WEEK, 500)] {
+            let mut q = Quote::from_base(&b);
+            q.graph.publication_window = window;
+            let wanted = wire::Wanted {
+                request_height: q.graph.request_height + later,
+                close_height: q.graph.close_height + later,
+                response_window: q.graph.response_window,
+            };
+            let (a, _) = Holder::with_id(
+                Start {
+                    setup: None,
+                    seed: [1; 32],
+                    quote: q.clone(),
+                    checkpoint: q.chain.checkpoint.clone(),
+                    deposit: OutPoint {
+                        txid: Txid::from_byte_array([4; 32]),
+                        vout: 0,
+                    },
+                    coin: TxOut {
+                        value: Amount::from_sat(price(&q.graph, &q.fees).unwrap()),
+                        script_pubkey: ScriptBuf::new_p2tr(
+                            SECP256K1,
+                            key.x_only_public_key().0,
+                            None,
+                        ),
+                    },
+                    payout: wallet_script(5),
+                    wanted,
+                    funded: testing::funded(),
+                    close: testing::close_at(q.graph.id),
+                },
+                id,
+                &ctx,
+            )
+            .unwrap();
+            assert_eq!(
+                Holder::deadlines(&a.to_bytes()).unwrap(),
+                Deadlines {
+                    request_height: wanted.request_height,
+                    publication_window: window,
+                }
+            );
+        }
     }
 
     /// Each hub chooses its windows, its network's floors the least and a
@@ -3737,6 +3803,7 @@ mod tests {
         let e = Holder::load(&compact, &[1; 32], &ctx).err().unwrap();
         assert!(e.to_string().contains("not opening state"), "{e}");
         assert!(Holder::reserve(&compact).is_err());
+        assert!(Holder::deadlines(&compact).is_err());
         assert!(Hub::load(&compact, &ctx).is_err());
         let mut cut = compact[..compact.len() - 32].to_vec();
         cut[10] ^= 1;

@@ -456,6 +456,15 @@ fn stored_states_are_read_and_written_as_stored(graph: u32, digest: &str) {
         "{}",
         live(graph, "her reserve as stored")
     );
+    let deadlines = Holder::deadlines(&holder_bytes).unwrap();
+    let signed = holder.signed().expect("signed");
+    let terms = &signed.base.parts().graph;
+    assert_eq!(
+        (deadlines.request_height, deadlines.publication_window),
+        (terms.request_height, terms.publication_window),
+        "{}",
+        live(graph, "her deadlines as stored")
+    );
     assert!(
         hub.to_bytes() == hub_bytes,
         "{}",
