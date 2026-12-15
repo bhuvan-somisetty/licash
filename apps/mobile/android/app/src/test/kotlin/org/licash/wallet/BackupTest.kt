@@ -62,8 +62,8 @@ class BackupTest {
         assertEquals("On, none written yet", autoBackupSummary(Ui(systemBackup = true, backup = AutoBackup(at = null))))
     }
 
-    private fun hubStatus(written: Long? = null, ok: Boolean? = null, why: String? = null, last: String? = null) =
-        HubBackupStatus("https://hub.example", 2uL, 90u, written, null, 0u, null, ok, why, last)
+    private fun hubStatus(written: Long? = null, ok: Boolean? = null, why: String? = null, last: String? = null, record: String? = null) =
+        HubBackupStatus("https://hub.example", 2uL, 90u, written, null, 0u, null, ok, why, last, record)
 
     @Test fun aHubBackupIsToldWhenSavedAndHowTheCheckWent() {
         assertEquals("Not saved yet", hubBackupLine(hubStatus()))
@@ -71,6 +71,17 @@ class BackupTest {
         assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L)).startsWith("Saved "))
         assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L, ok = true)).endsWith(", last check ok"))
         assertTrue(hubBackupLine(hubStatus(written = 1_800_000_000L, ok = false, why = "gone")).endsWith(", last check failed: gone"))
+    }
+
+    @Test fun aHubBackupTellsALaterWriteAndAContractRecordThatWereNotSaved() {
+        val saved = 1_800_000_000L
+        assertTrue(hubBackupLine(hubStatus(written = saved, last = "it asks 5 sat")).endsWith(". Not saved since: it asks 5 sat"))
+        assertTrue(hubBackupLine(hubStatus(written = saved, record = "refused")).endsWith(". Contract record not saved: refused"))
+        val both = hubBackupLine(hubStatus(written = saved, ok = true, last = "it asks 5 sat", record = "refused"))
+        assertTrue(both.contains(", last check ok. Not saved since: it asks 5 sat. Contract record not saved: refused"))
+        assertEquals("Not saved: too little. Contract record not saved: refused", hubBackupLine(hubStatus(last = "too little", record = "refused")))
+        assertEquals("Not saved yet. Contract record not saved: refused", hubBackupLine(hubStatus(record = "refused")))
+        assertTrue(!hubBackupLine(hubStatus(written = saved, ok = true)).contains(". "))
     }
 
     @Test fun aLookAtHubsTellsWhatItFoundOrThatItFoundNothing() {

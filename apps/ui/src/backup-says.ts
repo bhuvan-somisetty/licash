@@ -33,11 +33,13 @@ export const HUB_BACKUPS_DUE = "Hub backups are not on for this wallet.";
 /** Said under the switch while it is not yet chosen. */
 export const HUB_BACKUPS_UNSAVED = "Nothing is saved until it is turned on.";
 
-/** Where the backups at one hub stand, in a line: when last saved and how the last check went (Backup.kt `hubBackupLine`); `at` words a moment in Unix seconds. */
+/** Where the backups at one hub stand, in a line: when last saved, how the last check went, why a later write was not saved and why a contract's record was not (Backup.kt `hubBackupLine`); `at` words a moment in Unix seconds. */
 export function hubBackupLine(status: HubBackupStatus, at: (seconds: number) => string): string {
   const saved = status.last_written_at !== null ? `Saved ${at(status.last_written_at)}` : status.last_reason ? `Not saved: ${status.last_reason}` : "Not saved yet";
   const check = status.audit_ok === true ? ", last check ok" : status.audit_ok === false ? `, last check failed${status.audit_reason ? `: ${status.audit_reason}` : ""}` : "";
-  return saved + check;
+  const since = status.last_written_at !== null && status.last_reason ? `. Not saved since: ${status.last_reason}` : "";
+  const record = status.record_reason ? `. Contract record not saved: ${status.record_reason}` : "";
+  return saved + check + since + record;
 }
 
 /** The hubs to ask for a backup, once each: those the wallet trusts, those recommended and those found, by address without a closing slash. */

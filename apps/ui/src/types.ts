@@ -70,6 +70,8 @@ export interface HubBackupStatus {
   audit_reason: string | null;
   /** Why the hub was last passed over or refused a write, until one is kept. */
   last_reason: string | null;
+  /** Why the last write of a contract's record there failed, until one is kept: the backup itself is written all the same. */
+  record_reason: string | null;
 }
 
 /** What `restore_from_hubs` found and did: `made_at` (Unix seconds) is null where no hub kept a backup. */

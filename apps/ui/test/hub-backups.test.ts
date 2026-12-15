@@ -8,7 +8,7 @@ import { hubBackupsState } from "../src/hub-backups";
 import type { HubBackupStatus, HubRestore } from "../src/types";
 
 const at = (seconds: number) => `at ${seconds}`;
-const status: HubBackupStatus = { hub: "https://hub.example.org", price_sat: 2, kept_for_days: 90, last_written_at: null, kept_until: null, parts: 0, last_audit_at: null, audit_ok: null, audit_reason: null, last_reason: null };
+const status: HubBackupStatus = { hub: "https://hub.example.org", price_sat: 2, kept_for_days: 90, last_written_at: null, kept_until: null, parts: 0, last_audit_at: null, audit_ok: null, audit_reason: null, last_reason: null, record_reason: null };
 const found: HubRestore = { made_at: 1_760_000_000, from: "https://hub.example.org", hubs: 2, notes: 3, balance_msat: 2_800_000, unreachable: [], problems: [], contracts: 0, recoveries: 0, contract_problems: [] };
 
 describe("what a hub's backups say", () => {
@@ -17,11 +17,29 @@ describe("what a hub's backups say", () => {
     expect(hubBackupLine({ ...status, last_reason: "it asks 5 sat" }, at)).toBe("Not saved: it asks 5 sat");
   });
   test("when last saved, and how the last check went", () => {
-    const saved = { ...status, last_written_at: 100, last_reason: "stale" };
+    const saved = { ...status, last_written_at: 100 };
     expect(hubBackupLine(saved, at)).toBe("Saved at 100");
     expect(hubBackupLine({ ...saved, audit_ok: true }, at)).toBe("Saved at 100, last check ok");
     expect(hubBackupLine({ ...saved, audit_ok: false, audit_reason: "object gone" }, at)).toBe("Saved at 100, last check failed: object gone");
     expect(hubBackupLine({ ...saved, audit_ok: false }, at)).toBe("Saved at 100, last check failed");
+  });
+  test("a later write not saved, after one that was", () => {
+    const saved = { ...status, last_written_at: 100 };
+    expect(hubBackupLine({ ...saved, last_reason: "it asks 5 sat" }, at)).toBe("Saved at 100. Not saved since: it asks 5 sat");
+    expect(hubBackupLine({ ...saved, audit_ok: true, last_reason: "it asks 5 sat" }, at)).toBe("Saved at 100, last check ok. Not saved since: it asks 5 sat");
+  });
+  test("a contract's record not saved, saved or not", () => {
+    const saved = { ...status, last_written_at: 100 };
+    expect(hubBackupLine({ ...saved, record_reason: "refused" }, at)).toBe("Saved at 100. Contract record not saved: refused");
+    expect(hubBackupLine({ ...status, record_reason: "refused" }, at)).toBe("Not saved yet. Contract record not saved: refused");
+  });
+  test("a check and both reasons, or none saved and both", () => {
+    const both = { ...status, last_written_at: 100, audit_ok: true, last_reason: "it asks 5 sat", record_reason: "refused" };
+    expect(hubBackupLine(both, at)).toBe("Saved at 100, last check ok. Not saved since: it asks 5 sat. Contract record not saved: refused");
+    expect(hubBackupLine({ ...status, last_reason: "too little", record_reason: "refused" }, at)).toBe("Not saved: too little. Contract record not saved: refused");
+  });
+  test("nothing is added where neither reason is set", () => {
+    expect(hubBackupLine({ ...status, last_written_at: 100, audit_ok: true }, at)).toBe("Saved at 100, last check ok");
   });
   test("the switch says what it does", () => {
     expect(HUB_BACKUPS_SAYS).toContain("sealed copy of your notes at your hubs");

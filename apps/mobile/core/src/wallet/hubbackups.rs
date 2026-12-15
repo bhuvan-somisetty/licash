@@ -10,7 +10,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use licash_wallet::{AuditOutcome, BackupOutcome};
+use licash_wallet::{AuditOutcome, BackupOutcome, HubBackup};
 
 use super::Wallet;
 use crate::LicashError;
@@ -80,6 +80,10 @@ pub struct HubBackupStatus {
     pub audit_reason: Option<String>,
     /// Why the hub was last passed over or refused a write, until one is kept.
     pub last_reason: Option<String>,
+    /// Why the last write of a contract's record there failed, until one is
+    /// kept: the backup itself is written all the same.
+    #[uniffi(default = None)]
+    pub record_reason: Option<String>,
 }
 
 #[uniffi::export]
@@ -135,21 +139,7 @@ impl Wallet {
             .wallet
             .backup_status()?
             .into_iter()
-            .filter_map(|b| {
-                let terms = b.terms?;
-                Some(HubBackupStatus {
-                    hub: b.hub,
-                    price_sat: terms.price.sat_ceil(),
-                    kept_for_days: u32::try_from(terms.kept_for / DAY).unwrap_or(u32::MAX),
-                    last_written_at: b.last_write,
-                    kept_until: b.kept_until,
-                    parts: u32::try_from(b.parts).unwrap_or(u32::MAX),
-                    last_audit_at: b.last_audit.as_ref().map(|a| a.at),
-                    audit_ok: b.last_audit.as_ref().map(|a| a.ok),
-                    audit_reason: b.last_audit.and_then(|a| a.reason),
-                    last_reason: b.reason,
-                })
-            })
+            .filter_map(status_of)
             .collect())
     }
 }
@@ -212,4 +202,63 @@ fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// What the SDK keeps of one hub's backups, as the apps read it: none where
+/// the hub keeps none.
+fn status_of(b: HubBackup) -> Option<HubBackupStatus> {
+    let terms = b.terms?;
+    Some(HubBackupStatus {
+        hub: b.hub,
+        price_sat: terms.price.sat_ceil(),
+        kept_for_days: u32::try_from(terms.kept_for / DAY).unwrap_or(u32::MAX),
+        last_written_at: b.last_write,
+        kept_until: b.kept_until,
+        parts: u32::try_from(b.parts).unwrap_or(u32::MAX),
+        last_audit_at: b.last_audit.as_ref().map(|a| a.at),
+        audit_ok: b.last_audit.as_ref().map(|a| a.ok),
+        audit_reason: b.last_audit.and_then(|a| a.reason),
+        last_reason: b.reason,
+        record_reason: b.body_reason,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn backup(reason: Option<&str>, body_reason: Option<&str>) -> HubBackup {
+        HubBackup {
+            hub: "https://hub.test".into(),
+            terms: Some(licash_api::backups::Terms {
+                price: licash::amount::Msat::sats(2),
+                kept_for: 90 * DAY,
+            }),
+            last_write: Some(5),
+            kept_until: None,
+            parts: 1,
+            last_audit: None,
+            reason: reason.map(Into::into),
+            body_reason: body_reason.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn the_sdks_record_reason_is_told_beside_the_reason_of_a_later_write() {
+        let both = status_of(backup(Some("it asks 5 sat"), Some("refused"))).unwrap();
+        assert_eq!(both.last_written_at, Some(5));
+        assert_eq!(both.last_reason.as_deref(), Some("it asks 5 sat"));
+        assert_eq!(both.record_reason.as_deref(), Some("refused"));
+        let none = status_of(backup(None, None)).unwrap();
+        assert_eq!((none.last_reason, none.record_reason), (None, None));
+    }
+
+    #[test]
+    fn a_hub_that_keeps_no_backups_has_no_status() {
+        let keeps_none = HubBackup {
+            terms: None,
+            ..backup(None, Some("refused"))
+        };
+        assert!(status_of(keeps_none).is_none());
+    }
 }

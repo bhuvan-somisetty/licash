@@ -8,7 +8,9 @@
 
 #[cfg(feature = "vaults")]
 use licash_contracts::holder::backup::Brought;
-use licash_wallet::{AuditOutcome, BackupOutcome, BackupRound, RestoredRecord, Transport, Wallet};
+use licash_wallet::{
+    AuditOutcome, BackupOutcome, BackupRound, HubBackup, RestoredRecord, Transport, Wallet,
+};
 use serde::Serialize;
 
 use crate::views::*;
@@ -41,6 +43,9 @@ pub struct Status {
     pub audit_ok: Option<bool>,
     pub audit_reason: Option<String>,
     pub last_reason: Option<String>,
+    /// Why the last write of a contract's record there failed, until one is
+    /// kept: the backup itself is written all the same.
+    pub record_reason: Option<String>,
 }
 
 /// What a restore from the hubs found and did.
@@ -89,22 +94,27 @@ pub fn status<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<Status>, Failure> 
     Ok(wallet
         .backup_status()?
         .into_iter()
-        .filter_map(|b| {
-            let terms = b.terms?;
-            Some(Status {
-                hub: b.hub,
-                price_sat: terms.price.sat_ceil(),
-                kept_for_days: u32::try_from(terms.kept_for / DAY).unwrap_or(u32::MAX),
-                last_written_at: b.last_write,
-                kept_until: b.kept_until,
-                parts: u32::try_from(b.parts).unwrap_or(u32::MAX),
-                last_audit_at: b.last_audit.as_ref().map(|a| a.at),
-                audit_ok: b.last_audit.as_ref().map(|a| a.ok),
-                audit_reason: b.last_audit.and_then(|a| a.reason),
-                last_reason: b.reason,
-            })
-        })
+        .filter_map(status_of)
         .collect())
+}
+
+/// What the SDK keeps of one hub's backups, as the view reads it: none where
+/// the hub keeps none.
+fn status_of(b: HubBackup) -> Option<Status> {
+    let terms = b.terms?;
+    Some(Status {
+        hub: b.hub,
+        price_sat: terms.price.sat_ceil(),
+        kept_for_days: u32::try_from(terms.kept_for / DAY).unwrap_or(u32::MAX),
+        last_written_at: b.last_write,
+        kept_until: b.kept_until,
+        parts: u32::try_from(b.parts).unwrap_or(u32::MAX),
+        last_audit_at: b.last_audit.as_ref().map(|a| a.at),
+        audit_ok: b.last_audit.as_ref().map(|a| a.ok),
+        audit_reason: b.last_audit.and_then(|a| a.reason),
+        last_reason: b.reason,
+        record_reason: b.body_reason,
+    })
 }
 
 /// Hand the contracts of `wallet`, as of the chain's height `tip`, to the
@@ -408,6 +418,7 @@ mod tests {
             audit_ok: None,
             audit_reason: None,
             last_reason: Some("no room".into()),
+            record_reason: None,
         })
         .unwrap();
         for key in [
@@ -421,8 +432,38 @@ mod tests {
             "audit_ok",
             "audit_reason",
             "last_reason",
+            "record_reason",
         ] {
             assert!(shown.get(key).is_some(), "{key}");
         }
+    }
+
+    #[test]
+    fn the_sdks_record_reason_is_told_beside_the_reason_of_a_later_write() {
+        let backup = |reason: Option<&str>, body_reason: Option<&str>| HubBackup {
+            hub: "http://hub.test".into(),
+            terms: Some(licash_api::backups::Terms {
+                price: licash::amount::Msat::sats(2),
+                kept_for: 90 * DAY,
+            }),
+            last_write: Some(5),
+            kept_until: None,
+            parts: 1,
+            last_audit: None,
+            reason: reason.map(Into::into),
+            body_reason: body_reason.map(Into::into),
+        };
+        let both = status_of(backup(Some("it asks 5 sat"), Some("refused"))).unwrap();
+        assert_eq!(both.last_reason.as_deref(), Some("it asks 5 sat"));
+        assert_eq!(both.record_reason.as_deref(), Some("refused"));
+        let none = status_of(backup(None, None)).unwrap();
+        assert_eq!((none.last_reason, none.record_reason), (None, None));
+        let shown = serde_json::to_value(status_of(backup(None, None)).unwrap()).unwrap();
+        assert_eq!(shown["record_reason"], serde_json::Value::Null);
+        let keeps_none = HubBackup {
+            terms: None,
+            ..backup(None, None)
+        };
+        assert!(status_of(keeps_none).is_none());
     }
 }

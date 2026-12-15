@@ -99,7 +99,7 @@ internal const val SYSTEM_BACKUP_SAYS = "Also saves the sealed backup to your ph
 internal const val HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. " +
     "It can be read only with your 24 words."
 
-/** Where the backups at one hub stand, in a line: when last saved and how the last check went. */
+/** Where the backups at one hub stand, in a line: when last saved, how the last check went, why a later write was not saved and why a contract's record was not. */
 internal fun hubBackupLine(status: HubBackupStatus): String {
     val saved = status.lastWrittenAt?.let { "Saved ${at(it)}" } ?: status.lastReason?.let { "Not saved: $it" } ?: "Not saved yet"
     val check = when {
@@ -107,7 +107,9 @@ internal fun hubBackupLine(status: HubBackupStatus): String {
         status.auditOk == false -> ", last check failed${status.auditReason?.let { ": $it" } ?: ""}"
         else -> ""
     }
-    return saved + check
+    val since = if (status.lastWrittenAt != null) status.lastReason?.let { ". Not saved since: $it" } ?: "" else ""
+    val record = status.recordReason?.let { ". Contract record not saved: $it" } ?: ""
+    return saved + check + since + record
 }
 
 /** What a look for backups at hubs found, in a line. */

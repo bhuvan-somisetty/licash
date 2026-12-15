@@ -76,6 +76,7 @@ pub(crate) fn status(hub: &HubBackupStatus) -> Value {
         "audit_ok": hub.audit_ok,
         "audit_reason": hub.audit_reason,
         "last_reason": hub.last_reason,
+        "record_reason": hub.record_reason,
     })
 }
 
@@ -108,5 +109,26 @@ mod tests {
         assert!(!due(&mut next, start + BETWEEN - Duration::from_secs(1)));
         assert!(due(&mut next, start + BETWEEN));
         assert!(!due(&mut next, start + BETWEEN + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_status_carries_the_reason_of_a_record_that_was_not_saved() {
+        let hub = |record_reason: Option<&str>| HubBackupStatus {
+            hub: "https://hub.test".into(),
+            price_sat: 2,
+            kept_for_days: 90,
+            last_written_at: Some(5),
+            kept_until: None,
+            parts: 1,
+            last_audit_at: None,
+            audit_ok: None,
+            audit_reason: None,
+            last_reason: Some("it asks 5 sat".into()),
+            record_reason: record_reason.map(Into::into),
+        };
+        let shown = status(&hub(Some("refused")));
+        assert_eq!(shown["record_reason"], "refused");
+        assert_eq!(shown["last_reason"], "it asks 5 sat");
+        assert_eq!(status(&hub(None))["record_reason"], Value::Null);
     }
 }
