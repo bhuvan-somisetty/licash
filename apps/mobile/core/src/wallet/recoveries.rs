@@ -118,6 +118,14 @@ pub struct Recovery {
     /// pays: on once she allows more ([`Wallet::allow_publication_fee`]).
     #[cfg_attr(feature = "native", uniffi(default = false))]
     pub fee_capped: bool,
+    /// While its claim is put on Bitcoin and in no block, the last block
+    /// (inclusive) the transaction it waits on is safe in, before the hub
+    /// may act ([`recovery::Recovery::publish_by`]): the apps compute the
+    /// blocks left as this less the tip, none or less meaning the safe
+    /// window has passed. None where it does not apply or is not read.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub publish_by: Option<u32>,
     /// What a forced close just made says of its time, none for one listed
     /// ([`force_close`]): the last block its request may confirm in, the
     /// blocks left to it, the last block of the margin it is planned
@@ -341,6 +349,7 @@ pub fn shown(r: &recovery::Recovery, reserve: Option<u64>) -> Recovery {
         received: r.received,
         fold: txid(r.fold),
         fee_capped: r.fee_capped,
+        publish_by: r.publish_by,
         request_deadline: None,
         request_blocks_left: None,
         safe_margin_ends: None,
@@ -943,6 +952,7 @@ mod tests {
             received: None,
             fold: None,
             fee_capped: false,
+            publish_by: None,
             request_deadline: None,
             request_blocks_left: None,
             safe_margin_ends: None,
@@ -953,6 +963,7 @@ mod tests {
         // As an older core wrote it, without them: none, not a refusal.
         let mut json = serde_json::to_value(&listed).unwrap();
         for key in [
+            "publish_by",
             "request_deadline",
             "request_blocks_left",
             "safe_margin_ends",
@@ -1069,6 +1080,7 @@ mod tests {
             fold: None,
             folded_at: None,
             fee_capped: false,
+            publish_by: None,
             steps: vec![
                 recovery::Step {
                     kind: recovery::StepKind::Request,
@@ -1117,5 +1129,55 @@ mod tests {
         whole.as_object_mut().unwrap().remove("steps");
         let old: Recovery = serde_json::from_value(whole).unwrap();
         assert!(old.steps.is_empty());
+    }
+
+    #[test]
+    fn the_last_block_her_claim_is_safe_in_carries_over_by_its_json_name() {
+        let held = recovery::Recovery {
+            id: [1; 32],
+            stage: Stage::Published,
+            irrevocable: true,
+            claimed: 5_000,
+            corrected: None,
+            received: None,
+            notes: 3,
+            request: None,
+            publication: None,
+            requested_at: Some(100),
+            timeout: None,
+            timed_out_at: None,
+            sweep: None,
+            swept_at: None,
+            next_at: None,
+            error: None,
+            response: None,
+            deadline: None,
+            proved: false,
+            assertion: None,
+            asserted_at: None,
+            challenge: None,
+            payout: None,
+            paid_at: None,
+            fold: None,
+            folded_at: None,
+            fee_capped: true,
+            publish_by: Some(105),
+            steps: vec![],
+        };
+        let got = shown(&held, None);
+        assert_eq!(got.publish_by, Some(105));
+        let json = serde_json::to_value(&got).unwrap();
+        assert_eq!(json["publish_by"], 105);
+        let none = shown(
+            &recovery::Recovery {
+                publish_by: None,
+                ..held
+            },
+            None,
+        );
+        assert_eq!(
+            serde_json::to_value(&none).unwrap()["publish_by"],
+            serde_json::Value::Null
+        );
     }
 }

@@ -626,7 +626,7 @@ fn more() -> String {
         "claimed": 5_000, "notes": 3, "request": null, "publication": null, "timeout": null,
         "sweep": null, "next_at": 100, "error": null, "response": null, "deadline": null,
         "proved": false, "assertion": null, "payout": null, "corrected": null,
-        "received": null, "fold": null, "fee_capped": false,
+        "received": null, "fold": null, "fee_capped": false, "publish_by": null,
         "steps": [
             {"kind": "claimed", "mark": "done", "txid": null, "height": null,
             "by": null, "amount": 5_000},

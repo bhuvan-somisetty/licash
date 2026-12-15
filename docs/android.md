@@ -1050,9 +1050,11 @@ on its own. Of a contract with none, the Closing row and the close notices
 say that only her notes come back and that her coins pay the close. Should fees on Bitcoin outrun it, the row says so, a
 notification asks her to act, and Allow a higher fee lets her set a total
 fee for the claim, the rest from her coins on Bitcoin: it must be in a
-block within its window, about an hour, or the notes it claimed are lost.
+block within its window, or the notes it claimed are lost.
 A protection ending soon without her consent to exit also tells of the
 payments owed to her that only forcing it closed recovers.
+
+That window is the contract's, in blocks: before the forced close's request is in a block, the request's deadline; after, the publication window counted from the request's block (six blocks by default, about an hour on Bitcoin and about three minutes on Mutinynet). The recovery's `publish_by` (`publishBy` on Android) is the last block the claim is safe in, and is null where it does not apply or where an older record lacks the contract's terms. The fee sheet says the time left from the chain's tip, and says that it is not known when there is no tip or no `publish_by`. The notification names a time of day instead of a span, which would go stale, and says the same when it is not known. Once the window has passed, both say that the hub can take back what it claimed and the close fails if it does, but that the claim can still win by getting in a block first. The recovery keeps showing its actual stage and steps, and the waiting request and claim steps show the block they are by, as other steps do.
 
 Advanced settings has a holder-owned recovery planning margin (14 estimated
 days by default). An unfolded contract reads the signed terms to show when

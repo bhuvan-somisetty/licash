@@ -817,6 +817,7 @@ export const recovery: Recovery = {
   "payout": null,
   "proved": false,
   "publication": null,
+  "publish_by": null,
   "received": null,
   "request": null,
   "response": null,

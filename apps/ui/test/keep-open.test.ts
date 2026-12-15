@@ -121,6 +121,35 @@ describe("what is told out of sight (Watch.kt exitNotices)", () => {
       expect(told(0, watching)).toContain("paid from your coins");
     }
   });
+  test("a claim's fee too low says now, and by when from the claim's last safe block, in each case", () => {
+    const now = Math.floor(new Date(2026, 11, 6, 12, 0).getTime() / 1000);
+    const told = (publish_by: number | null | undefined, height: number, blockSecs = 600, reserve: number | null = 25_000, watching = false) =>
+      closingNotices([], [recovery("claimed", { fee_capped: true, reserve, publish_by })], watching, { height, blockSecs, now })[0]!.text;
+    for (const watching of [false, true]) {
+      for (const reserve of [25_000, null, 0]) {
+        const lead = reserve === 0 ? "than the one set for it to get its claim onchain, paid from your coins." : "than its reserve pays to get its claim onchain.";
+        expect(told(1_006, 1_000, 600, reserve, watching)).toMatch(new RegExp(`${lead} Open Licash and allow it now: it has until about Dec 6, \\d+:\\d\\d [AP]M\\.$`));
+        for (const unknown of [told(null, 1_000, 600, reserve, watching), told(undefined, 1_000, 600, reserve, watching), told(1_006, 0, 600, reserve, watching)]) {
+          expect(unknown).toBe(`A forced close needs a higher fee ${lead} Open Licash and allow it now: how long it has left is not known.`);
+        }
+        for (const height of [1_006, 1_007]) {
+          expect(told(1_006, height, 600, reserve, watching)).toBe(`A forced close needs a higher fee ${lead} Open Licash and allow it now: its time has run out, and the close fails if the hub takes back what it claimed first.`);
+        }
+      }
+    }
+  });
+  test("the time named is the blocks left times the network's block time", () => {
+    const now = Math.floor(new Date(2026, 11, 6, 12, 0).getTime() / 1000);
+    const at = (blockSecs: number) => closingNotices([], [recovery("claimed", { fee_capped: true, publish_by: 1_006 })], false, { height: 1_000, blockSecs, now })[0]!.text;
+    expect(at(600)).toContain("until about Dec 6, 1:00 PM.");
+    expect(at(30)).toContain("until about Dec 6, 12:03 PM.");
+  });
+  test("a claim's time never names an hour that goes stale, or says a span", () => {
+    for (const publish_by of [1_006, null, 990]) {
+      const text = closingNotices([], [recovery("claimed", { fee_capped: true, publish_by })], false, { height: 1_000, blockSecs: 30, now: 0 })[0]!.text;
+      expect(text).not.toMatch(/within the hour|about an hour|min\b|sec\b/);
+    }
+  });
   test("a contract closed with its hub says its reserve comes back only if it holds one", () => {
     const told = (reserve?: number | null) => closingNotices([exit("folding", { reserve })], [], true)[0]!.text;
     expect(told(25_000)).toContain("and its reserve are on their way back");
@@ -140,5 +169,70 @@ describe("the capability", () => {
     const mock = await Bun.file("src/mock.tsx").text();
     expect(mock).toContain("watchesClosed: false");
     expect(mock).toContain('watchesClosed: kind === "android"');
+  });
+});
+
+describe("Android says a claim's time as the view does (Watch.kt, Protect.kt, Words.kt)", () => {
+  const ANDROID = "../mobile/android/app/src/main/kotlin/org/licash/wallet";
+  test("its notice: the same lead, then now and by when, not known, or passed", async () => {
+    const watch = await Bun.file(`${ANDROID}/Watch.kt`).text();
+    const logic = await Bun.file("src/keep-open-logic.ts").text();
+    for (const fragment of [
+      "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins. ",
+      "A forced close needs a higher fee than its reserve pays to get its claim onchain. ",
+      "Open Licash and allow it now: it has until about ${blockClock(window.blocks, blockSecs, now)}.",
+      "Open Licash and allow it now: how long it has left is not known.",
+      "Open Licash and allow it now: its time has run out, ",
+      "and the close fails if the hub takes back what it claimed first.",
+    ]) {
+      expect(watch).toContain(fragment);
+    }
+    for (const fragment of [
+      "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins.",
+      "A forced close needs a higher fee than its reserve pays to get its claim onchain.",
+      "Open Licash and allow it now: it has until about ${dateOf(chain.now + window.blocks * chain.blockSecs)}.",
+      "Open Licash and allow it now: how long it has left is not known.",
+      "Open Licash and allow it now: its time has run out, and the close fails if the hub takes back what it claimed first.",
+    ]) {
+      expect(logic).toContain(fragment);
+    }
+    expect(watch).not.toContain("allow it within the hour");
+    expect(logic).not.toContain("within the hour");
+  });
+  test("its fee sheet's sentence in each case", async () => {
+    const protect = await Bun.file(`${ANDROID}/ui/Protect.kt`).text();
+    const view = await Bun.file("src/vault-logic.ts").text();
+    for (const fragment of [
+      "It must be in a block within about ${window.span} ($blocks), or the close fails and what it claimed is lost.",
+      "It must be in a block soon, or the close fails and what it claimed is lost. ",
+      "How long is left is not known: allow it now.",
+      "Its time has run out: the hub can now take back what it claimed, and the close fails if it does. ",
+      "It can still get in a block first: allow it now.",
+      '"1 block" else "${digits(window.blocks.toULong())} blocks"',
+    ]) {
+      expect(protect).toContain(fragment);
+    }
+    for (const fragment of [
+      "It must be in a block within about ${window.span} (${window.blocks === 1",
+      "or the close fails and what it claimed is lost.",
+      "It must be in a block soon, or the close fails and what it claimed is lost. How long is left is not known: allow it now.",
+      "Its time has run out: the hub can now take back what it claimed, and the close fails if it does. It can still get in a block first: allow it now.",
+    ]) {
+      expect(view).toContain(fragment);
+    }
+    expect(protect).not.toContain("within about an hour");
+  });
+  test("its three cases are decided as the view's helper does", async () => {
+    const words = await Bun.file(`${ANDROID}/ui/Words.kt`).text();
+    expect(words).toContain("if (publishBy == null || height <= 0) return PublishWindow.Unknown");
+    expect(words).toContain("return if (left <= 0) PublishWindow.Passed else PublishWindow.Left(left, span(left, blockSecs))");
+    const view = await Bun.file("src/vault-logic.ts").text();
+    expect(view).toContain('if (publishBy == null || height <= 0) return { kind: "unknown" };');
+    expect(view).toContain('return blocks <= 0 ? { kind: "passed" } : { kind: "left", blocks, span: blocksSpan(blocks, blockSecs) };');
+  });
+  test("the engine tells it from the chain's height, the network's block time and the clock", async () => {
+    const engine = await Bun.file(`${ANDROID}/Engine.kt`).text();
+    expect(engine).toContain("exitNotices(ui.exits, ui.recoveries, ui.chain.height, blockSeconds(ui.network), at)");
+    expect(await Bun.file(`${ANDROID}/ui/MoneyHub.kt`).text()).toContain("height = ui.chain.height,");
   });
 });

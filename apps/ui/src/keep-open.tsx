@@ -79,7 +79,8 @@ function Guard() {
 
   useEffect(() => {
     told ??= readExitsTold(pageStore());
-    const fresh = unseen(closingNotices(state?.exits ?? [], recoveries ?? [], watching), told);
+    const chain = { height: state?.scan?.height ?? 0, blockSecs: blockSeconds(state?.network ?? null), now: Date.now() / 1000 };
+    const fresh = unseen(closingNotices(state?.exits ?? [], recoveries ?? [], watching, chain), told);
     if (!fresh.length) return;
     // Kept before it is said, so a launch cut short does not say it again.
     writeExitsTold(pageStore(), told);

@@ -760,6 +760,8 @@ export interface Recovery {
   received: number | null;
   fold: string | null;
   fee_capped: boolean;
+  /** While the claim is in no block, the last block it is safe in: the last its request may be in before that, after, the block before the hub may take back what it claimed. Null where that does not apply or the contract's terms cannot be read; absent of an older core, as null. */
+  publish_by?: number | null;
   /** What a forced close just made says of its time, absent for one listed: the last block its request may confirm in, the blocks left to it, the last block of its planned margin, and whether the chain is past it. */
   request_deadline?: number | null;
   request_blocks_left?: number | null;

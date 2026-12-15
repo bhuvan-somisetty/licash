@@ -9,7 +9,7 @@
 // and money is lost if a false proof is not challenged in them.
 
 import { sat } from "./format";
-import { blocksSpan } from "./vault-logic";
+import { blocksSpan, publishWindow } from "./vault-logic";
 import type { ContractExit, ContractSafety, Recovery, RecoveryStage } from "./types";
 
 /**
@@ -73,11 +73,31 @@ export interface Said {
 /** What she closes to stop Licash looking after a contract: the tab, on the web; the app, elsewhere. */
 const closed = (tab: boolean, what = "it"): string => (tab ? `A closed tab can't look after ${what}.` : `Closed, Licash can't look after ${what}.`);
 
-/** What a forced close held back by its fee says, by the reserve of its contract (0: none, her own coins pay it; not known is as with one). */
-const feeCappedSays = (reserve: number | null | undefined): string =>
-  reserve === 0
-    ? "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins. Open Licash and allow it within the hour."
-    : "A forced close needs a higher fee than its reserve pays to get its claim onchain. Open Licash and allow it within the hour.";
+/** The chain as the app knows it when it tells of something: its tip (0: not known), the seconds a block takes and the time now in seconds. */
+export interface ChainNow {
+  height: number;
+  blockSecs: number;
+  now: number;
+}
+
+/**
+ * What a forced close held back by its fee says, by the reserve of its
+ * contract (0: none, her own coins pay it; not known is as with one) and the
+ * time its claim has (`publish_by`). Told long before it is read, so it names
+ * a time of day, never a span (Watch.kt `feeCappedSays`).
+ */
+function feeCappedSays(reserve: number | null | undefined, publishBy: number | null | undefined, chain: ChainNow): string {
+  const lead = reserve === 0 ? "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins." : "A forced close needs a higher fee than its reserve pays to get its claim onchain.";
+  const window = publishWindow(publishBy, chain.height, chain.blockSecs);
+  switch (window.kind) {
+    case "left":
+      return `${lead} Open Licash and allow it now: it has until about ${dateOf(chain.now + window.blocks * chain.blockSecs)}.`;
+    case "unknown":
+      return `${lead} Open Licash and allow it now: how long it has left is not known.`;
+    case "passed":
+      return `${lead} Open Licash and allow it now: its time has run out, and the close fails if the hub takes back what it claimed first.`;
+  }
+}
 
 /** What happens to a contract nobody came back to in time (the hub's default close). */
 const ENDS_ON_ITS_OWN = "If you don't come back in time, it ends on its own: your balance stays at the hub, not protected, and the reserve comes back to you.";
@@ -157,10 +177,10 @@ export function unseen(all: Notice[], told: Set<string>): Notice[] {
  * What to tell, out of sight, of the vaults' `exits` and the forced closes
  * `recoveries`: those Android's Watch.kt `exitNotices` tells, in its words
  * where this app can differ only by being open instead of online. Amounts
- * only, never a hub's name.
+ * only, never a hub's name. `chain` is what a claim's time is told from.
  */
-export function closingNotices(exits: ContractExit[], recoveries: Recovery[], watching = false): Notice[] {
-  if (watching) return watchingNotices(exits, recoveries);
+export function closingNotices(exits: ContractExit[], recoveries: Recovery[], watching = false, chain: ChainNow = { height: 0, blockSecs: 600, now: 0 }): Notice[] {
+  if (watching) return watchingNotices(exits, recoveries, chain);
   const told: Notice[] = [];
   for (const e of exits) {
     const key = `exit ${e.id} ${e.step}`;
@@ -187,7 +207,7 @@ export function closingNotices(exits: ContractExit[], recoveries: Recovery[], wa
       told.push({ key: `dispute ${r.id}`, text: "A hub answered a forced close. Keep Licash open with a connection until it is done, so a false proof is challenged in time." });
     }
     if (r.fee_capped && r.stage !== "done" && r.stage !== "lost") {
-      told.push({ key: `fee ${r.id}`, text: feeCappedSays(r.reserve) });
+      told.push({ key: `fee ${r.id}`, text: feeCappedSays(r.reserve, r.publish_by, chain) });
     }
   }
   return told;
@@ -198,7 +218,7 @@ export function closingNotices(exits: ContractExit[], recoveries: Recovery[], wa
  * with its window hidden in the tray): Watch.kt's `exitNotices` word for word,
  * as there it is online, not open, that the app is kept.
  */
-function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[] {
+function watchingNotices(exits: ContractExit[], recoveries: Recovery[], chain: ChainNow): Notice[] {
   const told: Notice[] = [];
   for (const e of exits) {
     const key = `exit ${e.id} ${e.step}`;
@@ -228,7 +248,7 @@ function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[
   }
   for (const r of recoveries) {
     if (r.fee_capped && r.stage !== "done" && r.stage !== "lost") {
-      told.push({ key: `fee ${r.id}`, text: feeCappedSays(r.reserve) });
+      told.push({ key: `fee ${r.id}`, text: feeCappedSays(r.reserve, r.publish_by, chain) });
     }
   }
   return told;

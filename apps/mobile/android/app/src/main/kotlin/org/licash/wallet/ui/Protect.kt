@@ -557,18 +557,40 @@ internal fun allowFeeSays(reserve: ULong?): String = if (reserve == 0uL) {
         "Allow a total fee for it: what the reserve does not cover comes from your onchain coins."
 }
 
+/** What the fee sheet says of the time a claim has to be in a block. */
+internal fun publishWindowSays(window: PublishWindow): String = when (window) {
+    is PublishWindow.Left -> {
+        val blocks = if (window.blocks == 1L) "1 block" else "${digits(window.blocks.toULong())} blocks"
+        "It must be in a block within about ${window.span} ($blocks), or the close fails and what it claimed is lost."
+    }
+    PublishWindow.Unknown ->
+        "It must be in a block soon, or the close fails and what it claimed is lost. " +
+            "How long is left is not known: allow it now."
+    PublishWindow.Passed ->
+        "Its time has run out: the hub can now take back what it claimed, and the close fails if it does. " +
+            "It can still get in a block first: allow it now."
+}
+
 /**
  * Let a forced close's claim pay up to a total fee she types, past what
  * its reserve pays, the rest from her coins on Bitcoin. Her claim must be
- * in a block within its window, about an hour, or what it claimed is lost.
+ * in a block within its window, from the contract's terms, or what it
+ * claimed is lost: said at the chain's `height`, 0 while unknown.
  */
 @Composable
-internal fun AllowFeeSheet(recovery: Recovery?, busy: Boolean, allow: (ULong) -> Unit, dismiss: () -> Unit, reserve: ULong? = null) {
+internal fun AllowFeeSheet(
+    recovery: Recovery?,
+    busy: Boolean,
+    allow: (ULong) -> Unit,
+    dismiss: () -> Unit,
+    reserve: ULong? = null,
+    height: Int = 0,
+) {
     var amount by remember { mutableStateOf<Long?>(null) }
     Sheet("Allow a higher fee", dismiss) {
         if (recovery?.feeCapped == true) {
             Say(allowFeeSays(reserve))
-            Say("It must be in a block soon, within about an hour, or the close fails and what it claimed is lost.")
+            Say(publishWindowSays(publishWindow(recovery?.publishBy, height, LocalBlockSeconds.current)))
             AmountField(amount, { amount = it }, wholeSat = true)
             if (busy) Say("Waiting for the sync under way to finish first.")
             BigButton(

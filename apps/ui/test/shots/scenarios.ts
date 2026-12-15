@@ -663,7 +663,10 @@ Object.assign(scenarios, {
   "vault-consent": { state: { ...scanned, exits: [{ ...exits[0]!, step: "needs_consent" }] }, answers: vaulted, script: toVaults },
   "vault-consent-given": { state: scanned, answers: { ...vaulted, exit_consent: exitConsent }, script: toVaults },
   "vault-recovery": { state: scanned, answers: forced({ stage: "requested", next_at: HEIGHT + 300, request: "ab".repeat(32) }), script: unfold() },
-  "vault-recovery-fee": { state: scanned, answers: forced({ stage: "claimed", fee_capped: true, error: "fee rate too low for the reserve" }), script: unfold("allow-publication-fee") },
+  "vault-recovery-fee": { state: scanned, answers: forced({ stage: "claimed", fee_capped: true, publish_by: HEIGHT + 5, error: "fee rate too low for the reserve" }), script: unfold("allow-publication-fee") },
+  "vault-recovery-fee-unknown": { state: scanned, answers: forced({ stage: "claimed", fee_capped: true, publish_by: null, error: "fee rate too low for the reserve" }), script: unfold("allow-publication-fee") },
+  "vault-recovery-fee-passed": { state: scanned, answers: forced({ stage: "claimed", fee_capped: true, publish_by: HEIGHT - 2, error: "fee rate too low for the reserve" }), script: unfold("allow-publication-fee") },
+  "vault-recovery-fee-passed-card": { state: scanned, answers: forced({ stage: "claimed", fee_capped: true, publish_by: HEIGHT - 2, error: "fee rate too low for the reserve" }), script: unfold() },
   "vault-recovery-giveup": { state: scanned, answers: forced({ stage: "claimed", next_at: HEIGHT + 20 }), script: unfold("give-up-recovery") },
   "vault-recovery-done": { state: scanned, answers: forced({ stage: "done", received: 78_500 }), script: unfold() },
 } satisfies Record<string, Scenario>);

@@ -110,6 +110,22 @@ class RecoveryStepsTest {
     }
 
     @Test
+    fun a_request_or_a_claim_still_waiting_says_its_block_as_every_other_step_does() {
+        listOf(RecoveryStepKind.REQUEST, RecoveryStepKind.PUBLICATION).forEach { kind ->
+            listOf(StepMark.NOW, StepMark.NEXT).forEach { mark ->
+                val waiting = step(kind, mark, by = 912_864u)
+                assertEquals("Block 912,864", detail(waiting))
+                assertEquals("Block 912,864 · passed", detail(waiting, height = 912_864))
+                assertEquals(
+                    atBlock(912_864u, 912_000, 600u, 1_700_000_000L, ZoneOffset.UTC, Locale.US),
+                    detail(waiting, height = 912_000),
+                )
+            }
+            assertEquals("In block 912,345", detail(step(kind, height = 912_345u, by = 912_000u)))
+        }
+    }
+
+    @Test
     fun the_parts_of_a_detail_are_joined_by_a_middle_dot() {
         assertEquals(
             "800 sat · In block 100",

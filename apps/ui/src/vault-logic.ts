@@ -43,6 +43,28 @@ export function blocksSpan(blocks: number, blockSecs = 600): string {
   return `${Math.floor((seconds + 43_200) / 86_400)} days`;
 }
 
+/** How long a forced close's claim has to be in a block: `blocks` more (`span` of them), not known, or none left (Words.kt `PublishWindow`). */
+export type PublishWindow = { kind: "left"; blocks: number; span: string } | { kind: "unknown" } | { kind: "passed" };
+
+/** A claim's last safe block `publishBy` at the chain's `height` (0: not known); not known either where the wallet could not read the contract's terms (Words.kt `publishWindow`). */
+export function publishWindow(publishBy: number | null | undefined, height: number, blockSecs: number): PublishWindow {
+  if (publishBy == null || height <= 0) return { kind: "unknown" };
+  const blocks = publishBy - height;
+  return blocks <= 0 ? { kind: "passed" } : { kind: "left", blocks, span: blocksSpan(blocks, blockSecs) };
+}
+
+/** What the fee sheet says of the time a claim has to be in a block (Protect.kt `publishWindowSays`). */
+export function publishWindowSays(window: PublishWindow): string {
+  switch (window.kind) {
+    case "left":
+      return `It must be in a block within about ${window.span} (${window.blocks === 1 ? "1 block" : `${window.blocks.toLocaleString("en-US")} blocks`}), or the close fails and what it claimed is lost.`;
+    case "unknown":
+      return "It must be in a block soon, or the close fails and what it claimed is lost. How long is left is not known: allow it now.";
+    case "passed":
+      return "Its time has run out: the hub can now take back what it claimed, and the close fails if it does. It can still get in a block first: allow it now.";
+  }
+}
+
 /**
  * A timelock's block `height`, for advanced mode: the block, then, from the
  * `tip` the chain reached (0 if not yet known: the block alone), `blockSecs` a

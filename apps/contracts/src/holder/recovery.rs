@@ -16,7 +16,7 @@ use licash_contract::graph::{self, link_args, HubProves, PURSE_VOUT};
 use licash_contract::{
     dispute::{self, presign},
     keys::HolderKeys,
-    opening::{Context, Holder, Opening},
+    opening::{Context, Deadlines, Holder, Opening},
 };
 use licash_onchain::deadline;
 use licash_wallet::{
@@ -462,6 +462,13 @@ pub struct Recovery {
     /// Her publication held back by the fee it may pay: more allowed
     /// with [`allow_publication_fee`] gets it on.
     pub fee_capped: bool,
+    /// While her claim is put on Bitcoin and in no block, the last block
+    /// (inclusive) the transaction it waits on is safe in, before the other
+    /// party may act: her request's deadline until her request is in a
+    /// block, then the block before the hub may reclaim her claim's slot,
+    /// `publication_window` blocks after her request's. None when it does
+    /// not apply, or her contract's terms are not read.
+    pub publish_by: Option<u32>,
     /// Its steps, in order, along the path it takes ([`Step`]).
     pub steps: Vec<Step>,
 }
@@ -977,7 +984,9 @@ pub async fn force_close_with<T: Transport, C: Chain>(
         .await?
         .steps()
         .await?;
-    view(&store.recovery(id)?.context("given up")?)
+    view(&store.recovery(id)?.context("given up")?, || {
+        signed_deadlines(&store, id)
+    })
 }
 /// How much time forcing contract `id` closed now has, for the apps to
 /// tell her at the call: the request's deadline, which alone gates it
@@ -1304,11 +1313,51 @@ pub(super) fn fold_signed(store: &Store, id: &[u8; 32], fold: &Transaction) -> R
     Ok(())
 }
 
+/// The deadlines of contract `id` as she signed them, read from its stored
+/// state: none where they cannot be, which is no error here.
+fn signed_deadlines(store: &Store, id: &[u8; 32]) -> Option<Deadlines> {
+    store
+        .state(id)
+        .and_then(|(state, _)| Holder::deadlines(&state))
+        .inspect_err(|e| {
+            tracing::debug!(id = %crate::hex_id(id), "a contract's deadlines cannot be read: {e:#}");
+        })
+        .ok()
+}
+
+/// The last block (inclusive) the transaction her claim waits on is safe
+/// in, while it is put on Bitcoin and in no block ([`Recovery::publish_by`]).
+/// Her request R, until it is in a block: its deadline. Then her
+/// publication P: the block before the hub's reclaim of R's slot, which
+/// the slot's `csv(k)` opens `k` blocks after R's. None once P is in a
+/// block, before and after her claim is put on Bitcoin, and where `deadlines`,
+/// read only for a recovery that needs them, reads none.
+fn publish_by(
+    stage: Stage,
+    state: &State,
+    deadlines: impl FnOnce() -> Option<Deadlines>,
+) -> Option<u32> {
+    if !matches!(
+        stage,
+        Stage::Claimed | Stage::Irrevocable | Stage::Signing | Stage::Published
+    ) || state.p_height.is_some()
+    {
+        return None;
+    }
+    let terms = deadlines()?;
+    Some(match state.r_height {
+        None => terms.request_height,
+        Some(at) => at
+            .saturating_add(u32::from(terms.publication_window))
+            .saturating_sub(1),
+    })
+}
+
 fn list(store: &Store) -> Result<Vec<Recovery>> {
     Ok(store
         .recoveries()?
         .iter()
-        .filter_map(|r| match view(r) {
+        .filter_map(|r| match view(r, || signed_deadlines(store, &r.id)) {
             Ok(view) => Some(view),
             Err(e) => {
                 tracing::warn!(id = %crate::hex_id(&r.id), "a recovery not read: {e:#}");
@@ -1317,9 +1366,10 @@ fn list(store: &Store) -> Result<Vec<Recovery>> {
         })
         .collect())
 }
-fn view(row: &RecoveryRow) -> Result<Recovery> {
+fn view(row: &RecoveryRow, deadlines: impl FnOnce() -> Option<Deadlines>) -> Result<Recovery> {
     let state = State::decode(row)?;
     let stage = Stage::parse(&row.stage)?;
+    let publish_by = publish_by(stage, &state, deadlines);
     let txid = |tx: &Option<Transaction>| tx.as_ref().map(Transaction::compute_txid);
     let timed = state
         .payout_name
@@ -1363,7 +1413,8 @@ fn view(row: &RecoveryRow) -> Result<Recovery> {
         paid_at: state.payout_height,
         fold: txid(&state.fold),
         folded_at: state.fold_height,
-        steps: steps::of(stage, &state, received),
+        publish_by,
+        steps: steps::of(stage, &state, received, publish_by),
     })
 }
 
@@ -4868,6 +4919,7 @@ mod tests {
             created_at: 0,
         };
         let capped = format!("her publication would pay 9 in fees, more than the 8: allow more with `licash-wallet {ALLOW_FEE} 00 <sat>`");
+        let view = |row: &RecoveryRow| view(row, || None);
         assert!(
             view(&row(Stage::Published, Some(&capped)))
                 .unwrap()
@@ -4880,6 +4932,158 @@ mod tests {
         );
         assert!(!view(&row(Stage::Published, None)).unwrap().fee_capped);
         assert!(!view(&row(Stage::Lost, Some(&capped))).unwrap().fee_capped);
+    }
+    fn held(stage: Stage, state: &State) -> RecoveryRow {
+        RecoveryRow {
+            id: [1; 32],
+            format: FORMAT,
+            stage: stage.as_str().into(),
+            irrevocable: !matches!(stage, Stage::Claiming | Stage::Claimed),
+            error: Some(format!(
+                "allow more with `licash-wallet {ALLOW_FEE} 00 <sat>`"
+            )),
+            state: state.encode(),
+            created_at: 0,
+        }
+    }
+    fn at(request_height: u32, publication_window: u16) -> impl FnOnce() -> Option<Deadlines> {
+        move || {
+            Some(Deadlines {
+                request_height,
+                publication_window,
+            })
+        }
+    }
+    /// Her request not in a block: its deadline is the last block her claim
+    /// is safe in, whatever the deadline.
+    #[test]
+    fn a_request_in_no_block_is_safe_until_its_deadline() {
+        let state = State::default();
+        for deadline in [360, 1_234, 90_000] {
+            for stage in [
+                Stage::Claimed,
+                Stage::Irrevocable,
+                Stage::Signing,
+                Stage::Published,
+            ] {
+                let got = view(&held(stage, &state), at(deadline, 6)).unwrap();
+                assert_eq!(got.publish_by, Some(deadline), "{stage:?}");
+                assert!(got.fee_capped);
+            }
+        }
+    }
+    /// Her request in a block at `h`: the hub's reclaim of her slot can be
+    /// in block `h + k`, so her publication is safe until `h + k - 1`.
+    #[test]
+    fn a_publication_in_no_block_is_safe_until_the_block_before_the_hubs_reclaim() {
+        for (at_height, window, by) in [(100, 6, 105), (100, 144, 243), (4_000, 1_008, 5_007)] {
+            let state = State {
+                r_height: Some(at_height),
+                ..State::default()
+            };
+            for stage in [Stage::Irrevocable, Stage::Signing, Stage::Published] {
+                let got = view(&held(stage, &state), at(360, window)).unwrap();
+                assert_eq!(got.publish_by, Some(by), "{stage:?}");
+            }
+        }
+        let late = State {
+            r_height: Some(u32::MAX),
+            ..State::default()
+        };
+        let got = view(&held(Stage::Published, &late), at(360, 6)).unwrap();
+        assert_eq!(got.publish_by, Some(u32::MAX - 1));
+    }
+    #[test]
+    fn a_claim_not_waiting_on_bitcoin_has_no_deadline() {
+        let in_block = State {
+            r_height: Some(100),
+            p_height: Some(101),
+            ..State::default()
+        };
+        for stage in Stage::ALL {
+            for state in [&State::default(), &in_block] {
+                let got = view(&held(stage, state), at(360, 6)).unwrap();
+                let waiting = state.p_height.is_none()
+                    && matches!(
+                        stage,
+                        Stage::Claimed | Stage::Irrevocable | Stage::Signing | Stage::Published
+                    );
+                let read = std::cell::Cell::new(false);
+                let seen = view(&held(stage, state), || {
+                    read.set(true);
+                    None
+                })
+                .unwrap();
+                assert_eq!((read.get(), seen.publish_by), (waiting, None), "{stage:?}");
+                assert_eq!(got.publish_by.is_some(), waiting, "{stage:?}");
+            }
+        }
+        for stage in [Stage::Claiming, Stage::Folding, Stage::Done, Stage::Lost] {
+            let got = view(&held(stage, &State::default()), at(360, 6)).unwrap();
+            assert_eq!(got.publish_by, None, "{stage:?}");
+        }
+    }
+    #[test]
+    fn a_deadline_not_read_is_none_and_never_an_error() {
+        let unread = || None;
+        for state in [
+            State::default(),
+            State {
+                r_height: Some(100),
+                ..State::default()
+            },
+        ] {
+            let got = view(&held(Stage::Published, &state), unread).unwrap();
+            assert_eq!(got.publish_by, None);
+            assert!(got.fee_capped);
+            assert!(got.steps.iter().all(|s| s.by.is_none()));
+        }
+    }
+    /// A recovery from before its fields existed, its stored state lacking
+    /// all the newer ones, is listed all the same, its deadline read of the
+    /// contract it belongs to.
+    #[test]
+    fn a_recovery_an_older_release_kept_is_listed_with_its_contract_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, store) = folding_store(dir.path(), 3);
+        let unreadable = [2; 32];
+        store
+            .save(
+                &unreadable,
+                super::super::Phase::Funded,
+                None,
+                b"of a later version",
+            )
+            .unwrap();
+        for id in [[1; 32], unreadable] {
+            store
+                .start_recovery(&id, FORMAT, Stage::Published.as_str(), br#"{"amount":5}"#)
+                .unwrap();
+        }
+        let in_block = br#"{"amount":5,"r_height":100}"#;
+        store
+            .start_recovery(&[3; 32], FORMAT, Stage::Published.as_str(), in_block)
+            .unwrap();
+        let listed = list(&store).unwrap();
+        assert_eq!(listed.len(), 3);
+        let read = |id: [u8; 32]| listed.iter().find(|r| r.id == id).unwrap();
+        let signed = crate::testing::opened();
+        let ctx = licash_contract::opening::Context {
+            tip: 0,
+            trust: licash_contract::opening::Trust::mock(),
+        };
+        let opening = licash_contract::opening::Holder::load(&signed.holder, &signed.seed, &ctx)
+            .unwrap()
+            .signed()
+            .unwrap();
+        let graph = &opening.base.parts().graph;
+        assert_eq!(read([1; 32]).publish_by, Some(graph.request_height));
+        assert_eq!(
+            read([3; 32]).publish_by,
+            Some(99 + u32::from(graph.publication_window))
+        );
+        assert_eq!(read(unreadable).publish_by, None);
+        assert!(read(unreadable).error.is_none());
     }
     #[test]
     fn a_rewind_forgets_what_she_saw_above_the_block_that_stood_and_keeps_what_she_signed() {

@@ -315,6 +315,42 @@ fun span(blocks: Long, blockSecs: UInt = BITCOIN_BLOCK_SECONDS): String {
 fun minutes(blocks: Long, blockSecs: UInt = BITCOIN_BLOCK_SECONDS): Long =
     maxOf(1L, (blocks * blockSecs.toLong() + 30) / 60)
 
+/** How long a forced close's claim has to be in a block: `blocks` more (`span` of them), not known, or none left. */
+sealed interface PublishWindow {
+    data class Left(val blocks: Long, val span: String) : PublishWindow
+
+    object Unknown : PublishWindow
+
+    object Passed : PublishWindow
+}
+
+/**
+ * A claim's last safe block `publishBy` at the chain's `height` (0 while
+ * unknown); not known either where the wallet could not read the contract's
+ * terms (`publishBy` null, an older record).
+ */
+fun publishWindow(publishBy: UInt?, height: Int, blockSecs: UInt): PublishWindow {
+    if (publishBy == null || height <= 0) return PublishWindow.Unknown
+    val left = publishBy.toLong() - height
+    return if (left <= 0) PublishWindow.Passed else PublishWindow.Left(left, span(left, blockSecs))
+}
+
+/**
+ * When a block `left` blocks away, `blockSecs` each, is expected, as a
+ * clock says it: `Dec 3, 2:20 PM`.
+ */
+fun blockClock(
+    left: Long,
+    blockSecs: UInt,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String {
+    val at = blockMoment(left, blockSecs, now, zone)
+    val time = at.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
+    return "${dateOf(at, now, zone, locale)}, $time"
+}
+
 /**
  * A timelock's block `height`, for advanced mode: the block, then, from
  * the `tip` the light client reached (0 if not yet known: the block alone),

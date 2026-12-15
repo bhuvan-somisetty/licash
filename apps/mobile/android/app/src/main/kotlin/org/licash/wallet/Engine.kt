@@ -118,6 +118,7 @@ import org.licash.core.UpgradeSummary
 import org.licash.core.Wallet
 import org.licash.core.backupFileMost
 import org.licash.core.backupFolderName
+import org.licash.core.blockSeconds
 import org.licash.core.chainName
 import org.licash.core.defaultRelays
 import org.licash.core.explorer
@@ -1573,7 +1574,8 @@ class Engine(context: Context) {
         prefs.warned = warned
         // In sight or not: nothing else shows them. Each told once.
         var told = prefs.exitsTold
-        for (notice in exitNotices(ui.exits, ui.recoveries)) {
+        val at = System.currentTimeMillis() / 1000
+        for (notice in exitNotices(ui.exits, ui.recoveries, ui.chain.height, blockSeconds(ui.network), at)) {
             if (notice.key in told) continue
             if (notice.urgent) notifier.deadline(notice.key, notice.text) else notifier.payment(notice.key, notice.text)
             told = told + notice.key

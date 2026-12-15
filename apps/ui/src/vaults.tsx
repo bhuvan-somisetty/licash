@@ -64,6 +64,8 @@ import {
   exitSays,
   forceFeeWarnings,
   forcing,
+  publishWindow,
+  publishWindowSays,
   fundingStage,
   hasVault,
   heldSub,
@@ -499,7 +501,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
       ) : null}
       {sheet === "end" ? <EndSheet c={c} height={height} secs={secs} close={() => setSheet(null)} /> : null}
       {sheet === "force" ? <ForceSheet c={c} close={() => setSheet(null)} /> : null}
-      {sheet === "allow" && recovery ? <AllowFeeSheet r={recovery} reserve={c.reserve} close={() => setSheet(null)} /> : null}
+      {sheet === "allow" && recovery ? <AllowFeeSheet r={recovery} reserve={c.reserve} height={height} secs={secs} close={() => setSheet(null)} /> : null}
       {sheet === "giveup" && recovery ? <GiveUpSheet r={recovery} close={() => setSheet(null)} /> : null}
       {planning && plan ? (
         <Sheet title="Come back by" close={() => setPlanning(false)}>
@@ -845,7 +847,7 @@ function ForceSheet(props: { c: Contract; close: () => void }) {
 }
 
 /** Let a forced close's claim pay up to a total fee typed, past what its reserve pays. */
-function AllowFeeSheet(props: { r: Recovery; reserve: number | null; close: () => void }) {
+function AllowFeeSheet(props: { r: Recovery; reserve: number | null; height: number; secs: number; close: () => void }) {
   const core = useCore();
   const [amount, setAmount] = useState("");
   const { failure, run } = useAction();
@@ -869,7 +871,7 @@ function AllowFeeSheet(props: { r: Recovery; reserve: number | null; close: () =
             : "Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. Allow a total fee for it: what the reserve does not cover comes from your onchain coins."
         }
       />
-      <Say text="It must be in a block soon, within about an hour, or the close fails and what it claimed is lost." />
+      <Say text={publishWindowSays(publishWindow(props.r.publish_by, props.height, props.secs))} />
       <Field label="Total fee, in sat">
         <input inputMode="numeric" value={amount} onInput={(e) => setAmount(e.currentTarget.value)} autoComplete="off" data-testid="allow-fee-amount" />
       </Field>

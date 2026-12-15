@@ -509,6 +509,7 @@ internal fun HubPage(
         AllowFeeSheet(
             recovery = ui.recoveries.find { it.id == id },
             reserve = ui.contracts.find { it.id == id }?.reserve,
+            height = ui.chain.height,
             busy = allowingBusy,
             allow = { sats ->
                 allowingBusy = true

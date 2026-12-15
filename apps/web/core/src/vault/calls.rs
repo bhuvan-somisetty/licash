@@ -246,8 +246,9 @@ impl Vaults {
     /// As [`Vaults::hold`], for a call that must not wait behind an opening
     /// being resumed: that gives way ([`Vaults::unless_urgent`]) and is gone
     /// on with by the next round, from the step it was at. A forced close has
-    /// deadlines (the publication fee's window is about an hour) an opening's
-    /// retries (many minutes against a hub that is down) must not eat.
+    /// deadlines (the publication fee's window is a few blocks, from the
+    /// contract's signed terms) an opening's retries (many minutes against
+    /// a hub that is down) must not eat.
     async fn hold_urgent(&self) -> Result<MutexGuard<'_, ()>, Failure> {
         struct Waiting<'a>(&'a Cell<u32>);
         impl Drop for Waiting<'_> {

@@ -10,6 +10,10 @@ import org.licash.core.Kind
 import org.licash.core.Recovery
 import org.licash.core.RecoveryStage
 import org.licash.core.State
+import org.licash.wallet.ui.BITCOIN_BLOCK_SECONDS
+import org.licash.wallet.ui.PublishWindow
+import org.licash.wallet.ui.blockClock
+import org.licash.wallet.ui.publishWindow
 
 /*
  * What keeps the app at work out of sight, and what it tells of then. A
@@ -110,9 +114,16 @@ internal data class ExitNotice(val key: String, val urgent: Boolean, val text: S
  * What to tell of the contracts' `exits` this round and of the forced
  * closes `recoveries` disputed or held back by their claim's fee: what the
  * exit did, what she must do, and when to keep the app online. Amounts
- * only, never a hub's name.
+ * only, never a hub's name. A claim's time is told from the chain's `height`
+ * (0 while unknown), `blockSecs` a block and `now` in seconds.
  */
-internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>): List<ExitNotice> {
+internal fun exitNotices(
+    exits: List<ContractExit>,
+    recoveries: List<Recovery>,
+    height: Int = 0,
+    blockSecs: UInt = BITCOIN_BLOCK_SECONDS,
+    now: Long = 0L,
+): List<ExitNotice> {
     val told = exits.mapNotNull { e ->
         val key = "exit ${e.id} ${e.step}"
         val done = e.error == null
@@ -156,7 +167,7 @@ internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>):
         ExitNotice(
             "fee ${it.id}",
             true,
-            feeCappedSays(it.reserve),
+            feeCappedSays(it.reserve, it.publishBy, height, blockSecs, now),
         )
     }
     return told + disputed + capped
@@ -170,15 +181,26 @@ internal fun paidOutAndClosed(reserve: ULong?): String =
         "Contract paid out and closed: what was left and its reserve are on their way back onchain"
     }
 
-/** What a forced close held back by its claim's fee says pays it, by its contract's reserve (0: none, her own coins; not known: as with one). */
-internal fun feeCappedSays(reserve: ULong?): String =
-    if (reserve == 0uL) {
-        "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins. " +
-            "Open Licash and allow it within the hour."
+/**
+ * What a forced close held back by its claim's fee says pays it, by its
+ * contract's reserve (0: none, her own coins; not known: as with one), and
+ * the time its claim has (`publishBy`). Told long before it is read, so it
+ * names a time of day, never a span.
+ */
+internal fun feeCappedSays(reserve: ULong?, publishBy: UInt?, height: Int, blockSecs: UInt, now: Long): String {
+    val lead = if (reserve == 0uL) {
+        "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins. "
     } else {
-        "A forced close needs a higher fee than its reserve pays to get its claim onchain. " +
-            "Open Licash and allow it within the hour."
+        "A forced close needs a higher fee than its reserve pays to get its claim onchain. "
     }
+    return lead + when (val window = publishWindow(publishBy, height, blockSecs)) {
+        is PublishWindow.Left ->
+            "Open Licash and allow it now: it has until about ${blockClock(window.blocks, blockSecs, now)}."
+        PublishWindow.Unknown -> "Open Licash and allow it now: how long it has left is not known."
+        PublishWindow.Passed ->
+            "Open Licash and allow it now: its time has run out, and the close fails if the hub takes back what it claimed first."
+    }
+}
 
 /**
  * Whether `contract` still has steps to carry on: being opened or

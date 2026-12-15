@@ -209,8 +209,15 @@ fn upto(s: &State, reach: Reach) -> Vec<Step> {
 }
 
 /// The steps of the recovery at `stage` with `state`, `received` what its
-/// close paid her, once over.
-pub(super) fn of(stage: Stage, state: &State, received: Option<u64>) -> Vec<Step> {
+/// close paid her, once over, and `publish_by` the last block her claim,
+/// while put on Bitcoin, is safe in ([`super::Recovery::publish_by`]): the
+/// step it waits on is by then.
+pub(super) fn of(
+    stage: Stage,
+    state: &State,
+    received: Option<u64>,
+    publish_by: Option<u32>,
+) -> Vec<Step> {
     use Mark::{Done, Next, Now};
     use StepKind as K;
     let s = state;
@@ -231,13 +238,16 @@ pub(super) fn of(stage: Stage, state: &State, received: Option<u64>) -> Vec<Step
             request(s, Now).by(s.next_at),
             publication(s, Next),
         ],
-        Stage::Irrevocable | Stage::Signing => {
-            vec![claimed(s, Done), request(s, Now), publication(s, Next)]
-        }
-        Stage::Published if s.r_height.is_none() => {
-            vec![claimed(s, Done), request(s, Now), publication(s, Next)]
-        }
-        Stage::Published => vec![claimed(s, Done), request(s, Done), publication(s, Now)],
+        Stage::Irrevocable | Stage::Signing | Stage::Published if s.r_height.is_none() => vec![
+            claimed(s, Done),
+            request(s, Now).by(publish_by),
+            publication(s, Next),
+        ],
+        Stage::Irrevocable | Stage::Signing | Stage::Published => vec![
+            claimed(s, Done),
+            request(s, Done),
+            publication(s, Now).by(publish_by),
+        ],
         Stage::Requested => {
             let mut out = upto(s, Reach::Requested);
             out.push(Step::new(K::AnswerWindow, Now).by(s.next_at));
@@ -366,6 +376,7 @@ mod tests {
     use super::StepKind::*;
     use super::*;
     use bitcoin::{Amount, TxOut};
+    use licash_contract::opening::Deadlines;
 
     fn tx(n: u32) -> Transaction {
         Transaction {
@@ -389,6 +400,13 @@ mod tests {
         }
     }
     fn steps(stage: Stage, state: &State) -> Vec<Step> {
+        steps_read(stage, state, || None)
+    }
+    fn steps_read(
+        stage: Stage,
+        state: &State,
+        deadlines: impl FnOnce() -> Option<Deadlines>,
+    ) -> Vec<Step> {
         let row = RecoveryRow {
             id: [1; 32],
             format: FORMAT,
@@ -398,7 +416,7 @@ mod tests {
             state: state.encode(),
             created_at: 0,
         };
-        view(&row).unwrap().steps
+        view(&row, deadlines).unwrap().steps
     }
     fn shape(steps: &[Step]) -> Vec<(StepKind, Mark)> {
         steps.iter().map(|s| (s.kind, s.mark)).collect()
@@ -501,6 +519,82 @@ mod tests {
             ]
         );
         assert_eq!((got[1].height, got[2].txid), (Some(100), id(2)));
+    }
+
+    fn terms(request_height: u32, publication_window: u16) -> impl FnOnce() -> Option<Deadlines> {
+        move || {
+            Some(Deadlines {
+                request_height,
+                publication_window,
+            })
+        }
+    }
+
+    #[test]
+    fn the_request_or_publication_it_waits_on_is_by_the_last_block_her_claim_is_safe_in() {
+        let signed = State {
+            amount: 5_000,
+            r: Some(tx(1)),
+            p: Some(tx(2)),
+            ..State::default()
+        };
+        for stage in [Stage::Irrevocable, Stage::Signing, Stage::Published] {
+            for deadline in [360, 4_000] {
+                let got = steps_read(stage, &signed, terms(deadline, 6));
+                assert_eq!(
+                    shape(&got),
+                    [
+                        (Claimed, Done),
+                        (Request, Now),
+                        (Publication, Next),
+                        (Sweep, Next)
+                    ]
+                );
+                assert_eq!(
+                    got.iter().map(|s| s.by).collect::<Vec<_>>(),
+                    [None, Some(deadline), None, None],
+                    "{stage:?}"
+                );
+            }
+            for window in [6, 144] {
+                let in_block = State {
+                    r_height: Some(100),
+                    ..signed.clone()
+                };
+                let got = steps_read(stage, &in_block, terms(360, window));
+                assert_eq!(
+                    shape(&got),
+                    [
+                        (Claimed, Done),
+                        (Request, Done),
+                        (Publication, Now),
+                        (Sweep, Next)
+                    ]
+                );
+                assert_eq!(
+                    got.iter().map(|s| s.by).collect::<Vec<_>>(),
+                    [None, None, Some(99 + u32::from(window)), None],
+                    "{stage:?}"
+                );
+            }
+        }
+        let got = steps(Stage::Published, &signed);
+        assert!(got.iter().all(|s| s.by.is_none()));
+    }
+
+    #[test]
+    fn a_publication_in_a_block_or_a_claim_not_yet_put_on_bitcoin_has_no_deadline_by_it() {
+        for stage in Stage::ALL {
+            let got = steps_read(stage, &requested(), terms(360, 6));
+            assert!(got.iter().all(|s| s.by.is_none()), "{stage:?}: {got:?}");
+        }
+        let claimed = State {
+            amount: 5_000,
+            next_at: Some(110),
+            ..State::default()
+        };
+        let got = steps_read(Stage::Claimed, &claimed, terms(360, 6));
+        assert_eq!(got[1].by, Some(110));
     }
 
     #[test]

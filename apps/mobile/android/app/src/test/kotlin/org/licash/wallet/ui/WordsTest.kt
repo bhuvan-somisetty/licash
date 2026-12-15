@@ -528,4 +528,50 @@ class WordsTest {
         assertEquals("To alice@example.com", donatedTo(paid.copy(to = "alice@example.com")))
         assertNull(donatedTo(paid))
     }
+
+    @Test
+    fun a_claims_time_is_known_not_known_or_passed() {
+        assertEquals(PublishWindow.Left(6, "1 hour"), publishWindow(1_006u, 1_000, 600u))
+        assertEquals(PublishWindow.Left(6, "3 min"), publishWindow(1_006u, 1_000, 30u))
+        assertEquals(PublishWindow.Left(144, "24 hours"), publishWindow(1_144u, 1_000, 600u))
+        assertEquals(PublishWindow.Left(100, "50 min"), publishWindow(1_100u, 1_000, 30u))
+        assertEquals(PublishWindow.Left(1, "30 sec"), publishWindow(1_001u, 1_000, 30u))
+        assertEquals(PublishWindow.Left(1, "10 min"), publishWindow(1_001u, 1_000, 600u))
+        assertEquals(PublishWindow.Unknown, publishWindow(null, 1_000, 600u))
+        assertEquals(PublishWindow.Unknown, publishWindow(1_006u, 0, 600u))
+        assertEquals(PublishWindow.Unknown, publishWindow(null, 0, 30u))
+        assertEquals(PublishWindow.Passed, publishWindow(1_000u, 1_000, 600u))
+        assertEquals(PublishWindow.Passed, publishWindow(1_000u, 1_003, 30u))
+        assertEquals(PublishWindow.Passed, publishWindow(0u, 1_003, 30u))
+    }
+
+    @Test
+    fun the_fee_sheet_says_a_claims_time_as_the_web_view_does() {
+        fun says(by: UInt?, height: Int, blockSecs: UInt = 600u) = publishWindowSays(publishWindow(by, height, blockSecs))
+        assertEquals(
+            "It must be in a block within about 3 min (6 blocks), or the close fails and what it claimed is lost.",
+            says(1_006u, 1_000, 30u),
+        )
+        assertEquals(
+            "It must be in a block within about 1 hour (6 blocks), or the close fails and what it claimed is lost.",
+            says(1_006u, 1_000),
+        )
+        assertEquals(
+            "It must be in a block within about 30 sec (1 block), or the close fails and what it claimed is lost.",
+            says(1_001u, 1_000, 30u),
+        )
+        assertTrue(says(2_500u, 1_000).contains("(1,500 blocks)"))
+        assertEquals(
+            "It must be in a block soon, or the close fails and what it claimed is lost. " +
+                "How long is left is not known: allow it now.",
+            says(null, 1_000),
+        )
+        assertEquals(says(null, 1_000), says(1_006u, 0))
+        assertEquals(
+            "Its time has run out: the hub can now take back what it claimed, and the close fails if it does. " +
+                "It can still get in a block first: allow it now.",
+            says(1_000u, 1_000),
+        )
+        assertFalse(says(1_006u, 1_000, 30u).contains("hour"))
+    }
 }

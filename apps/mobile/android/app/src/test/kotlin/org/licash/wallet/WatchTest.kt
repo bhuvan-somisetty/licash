@@ -21,6 +21,7 @@ import org.licash.core.Recovery
 import org.licash.core.RecoveryStage
 import org.licash.core.Scan
 import org.licash.core.State
+import org.licash.wallet.ui.blockClock
 
 class WatchTest {
     private val now = 1_800_000_000L
@@ -219,6 +220,42 @@ class WatchTest {
         val told = exitNotices(emptyList(), listOf(forced(true)))
         assertEquals(listOf("fee c0"), told.map { it.key })
         assertTrue(told[0].urgent && told[0].text.contains("allow it"))
+    }
+
+    @Test
+    fun a_forced_close_held_back_by_its_fee_says_now_and_by_when_in_each_case() {
+        fun forced(publishBy: UInt?, reserve: ULong? = 25_000uL) = Recovery(
+            id = "c0", stage = RecoveryStage.REQUESTING, irrevocable = true, claimed = 3_000uL, notes = 7u, request = null,
+            publication = null, timeout = null, sweep = null, nextAt = null, error = null, feeCapped = true,
+            reserve = reserve, publishBy = publishBy,
+        )
+        fun told(publishBy: UInt?, height: Int, reserve: ULong? = 25_000uL, blockSecs: UInt = 600u) =
+            exitNotices(emptyList(), listOf(forced(publishBy, reserve)), height, blockSecs, now)[0]
+        for (reserve in listOf(25_000uL, null, 0uL)) {
+            val lead = if (reserve == 0uL) {
+                "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins. "
+            } else {
+                "A forced close needs a higher fee than its reserve pays to get its claim onchain. "
+            }
+            assertEquals(
+                lead + "Open Licash and allow it now: it has until about ${blockClock(6, 600u, now)}.",
+                told(1_006u, 1_000, reserve).text,
+            )
+            val unknown = lead + "Open Licash and allow it now: how long it has left is not known."
+            assertEquals(unknown, told(null, 1_000, reserve).text)
+            assertEquals(unknown, told(1_006u, 0, reserve).text)
+            val passed = lead + "Open Licash and allow it now: its time has run out, " +
+                "and the close fails if the hub takes back what it claimed first."
+            assertEquals(passed, told(1_006u, 1_006, reserve).text)
+            assertEquals(passed, told(1_006u, 1_007, reserve).text)
+        }
+        assertEquals("fee c0", told(1_006u, 1_000).key)
+        assertEquals("fee c0", told(null, 0).key)
+        assertTrue(told(1_006u, 1_000, blockSecs = 30u).text.contains(blockClock(6, 30u, now)))
+        listOf(1_006u, null, 990u).forEach {
+            val text = told(it, 1_000, blockSecs = 30u).text
+            assertFalse(text, text.contains("hour") || text.contains(" min") || text.contains(" sec"))
+        }
     }
 
     @Test

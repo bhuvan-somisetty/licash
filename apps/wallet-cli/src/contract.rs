@@ -1145,6 +1145,7 @@ fn recovery_json(r: &Recovery) -> serde_json::Value {
         "challenge": txid(r.challenge),
         "payout": txid(r.payout),
         "paid_at": r.paid_at,
+        "publish_by": r.publish_by,
         "steps": r.steps.iter().map(step_json).collect::<Vec<_>>(),
     })
 }
@@ -1429,8 +1430,17 @@ mod tests {
             fold: None,
             folded_at: None,
             fee_capped: false,
+            publish_by: None,
             steps: vec![],
         }
+    }
+
+    #[test]
+    fn the_json_of_a_recovery_has_the_last_block_its_claim_is_safe_in() {
+        let mut r = recovered(recovery::Stage::Published);
+        assert_eq!(recovery_json(&r)["publish_by"], json!(null));
+        r.publish_by = Some(105);
+        assert_eq!(recovery_json(&r)["publish_by"], json!(105));
     }
 
     /// A recovery the hub's response settled shows what the response said

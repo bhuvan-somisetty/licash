@@ -16,6 +16,8 @@ import {
   exitSays,
   forceFeeWarnings,
   forcing,
+  publishWindow,
+  publishWindowSays,
   fundingStage,
   hubCover,
   liveRoom,
@@ -559,5 +561,45 @@ describe("a preparation that stands still", () => {
   test("what is said of it", () => {
     expect(PREPARING_STALLED).toBe("This is taking longer than usual.");
     expect(PREPARING_RESTART).toBe("Nothing is lost: it starts the preparation over.");
+  });
+});
+
+describe("the time a forced close's claim has to be in a block", () => {
+  test("known, at either network's block time and for different windows, singular and plural", () => {
+    expect(publishWindow(1_006, 1_000, 600)).toEqual({ kind: "left", blocks: 6, span: "1 hour" });
+    expect(publishWindow(1_006, 1_000, 30)).toEqual({ kind: "left", blocks: 6, span: "3 min" });
+    expect(publishWindow(1_144, 1_000, 600)).toEqual({ kind: "left", blocks: 144, span: "24 hours" });
+    expect(publishWindow(1_100, 1_000, 30)).toEqual({ kind: "left", blocks: 100, span: "50 min" });
+    expect(publishWindow(1_001, 1_000, 30)).toEqual({ kind: "left", blocks: 1, span: "30 sec" });
+    expect(publishWindow(1_001, 1_000, 600)).toEqual({ kind: "left", blocks: 1, span: "10 min" });
+  });
+  test("not known without its last block or the chain's height, an older record's too", () => {
+    expect(publishWindow(null, 1_000, 600)).toEqual({ kind: "unknown" });
+    expect(publishWindow(undefined, 1_000, 30)).toEqual({ kind: "unknown" });
+    expect(publishWindow(1_006, 0, 600)).toEqual({ kind: "unknown" });
+    expect(publishWindow(null, 0, 600)).toEqual({ kind: "unknown" });
+  });
+  test("passed at none left and below", () => {
+    expect(publishWindow(1_000, 1_000, 600)).toEqual({ kind: "passed" });
+    expect(publishWindow(1_000, 1_003, 30)).toEqual({ kind: "passed" });
+  });
+  test("the fee sheet says it in each case", () => {
+    const says = (by: number | null | undefined, height: number, secs = 600) => publishWindowSays(publishWindow(by, height, secs));
+    expect(says(1_006, 1_000, 30)).toBe("It must be in a block within about 3 min (6 blocks), or the close fails and what it claimed is lost.");
+    expect(says(1_006, 1_000)).toBe("It must be in a block within about 1 hour (6 blocks), or the close fails and what it claimed is lost.");
+    expect(says(1_001, 1_000, 30)).toBe("It must be in a block within about 30 sec (1 block), or the close fails and what it claimed is lost.");
+    expect(says(2_500, 1_000, 600)).toContain("(1,500 blocks)");
+    expect(says(null, 1_000)).toBe("It must be in a block soon, or the close fails and what it claimed is lost. How long is left is not known: allow it now.");
+    expect(says(1_006, 0)).toBe(says(null, 1_000));
+    expect(says(1_000, 1_000)).toBe("Its time has run out: the hub can now take back what it claimed, and the close fails if it does. It can still get in a block first: allow it now.");
+  });
+  test("a recovery of an older record, without the field, is not known", () => {
+    const { publish_by: _, ...older } = { ...recovery, publish_by: null };
+    expect(publishWindow((older as typeof recovery).publish_by, 1_000, 30)).toEqual({ kind: "unknown" });
+  });
+  test("only a span in hours says an hour", () => {
+    expect(publishWindowSays(publishWindow(1_006, 1_000, 30))).not.toContain("hour");
+    expect(publishWindowSays(publishWindow(1_006, 1_000, 600))).toContain("about 1 hour");
+    for (const by of [null, 990]) expect(publishWindowSays(publishWindow(by, 1_000, 600))).not.toContain("hour");
   });
 });

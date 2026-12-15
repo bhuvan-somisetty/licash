@@ -67,6 +67,16 @@ describe("what a step says under its title", () => {
       expect(detail(step("payout", mark, { by: 912_000 }), false, 912_345)).toBe("Block 912,000 · passed");
     }
   });
+  test("a request or a claim still waiting says its block as every other step does", () => {
+    for (const kind of ["request", "publication"] as const) {
+      for (const mark of ["now", "next"] as const) {
+        expect(detail(step(kind, mark, { by: 912_864 }), false, 912_000)).toBe("Block 912,864 · about Dec 11, 12:00 PM · in 6 days");
+        expect(detail(step(kind, mark, { by: 912_864 }))).toBe("Block 912,864");
+        expect(detail(step(kind, mark, { by: 912_000 }), false, 912_345)).toBe("Block 912,000 · passed");
+      }
+      expect(detail(step(kind, "done", { height: 912_345, by: 912_000 }))).toBe("In block 912,345");
+    }
+  });
   test("a step not done does not say a block it is in", () => {
     expect(detail(step("payout", "next", { height: 7 }))).toBe("");
   });
