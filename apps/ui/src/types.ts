@@ -1002,7 +1002,7 @@ export interface ConnectedApp {
 
 export interface BridgeTopUp {
   url: string;
-  credits_msat: number;
+  credits_msat: number | null;
   error: string | null;
 }
 

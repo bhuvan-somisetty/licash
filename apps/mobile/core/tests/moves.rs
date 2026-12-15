@@ -1619,7 +1619,7 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
     // By hand, in notes at its hub: credited whole, the hub's fee on top.
     let before = held(&hubs, &alice, 1);
     let topped = alice.top_up_bridge(url.clone(), 300_000, None).unwrap();
-    assert_eq!((topped.credits_msat, topped.error), (300_000, None));
+    assert_eq!((topped.credits_msat, topped.error), (Some(300_000), None));
     let balance = |alice: &Wallet| alice.bridge_account(url.clone()).unwrap().balance_msat;
     assert_eq!(balance(&alice), 300_000);
     assert_eq!(held(&hubs, &alice, 1), before - 301_000);
@@ -1640,7 +1640,10 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
     assert_eq!(alice.bridges().unwrap()[0].rules, Some(rules));
     let done = alice.top_up_bridges().unwrap();
     assert_eq!(done.len(), 1, "{done:?}");
-    assert_eq!((done[0].credits_msat, &done[0].error), (200_000, &None));
+    assert_eq!(
+        (done[0].credits_msat, &done[0].error),
+        (Some(200_000), &None)
+    );
     assert_eq!(balance(&alice), 500_000);
     assert!(alice.top_up_bridges().unwrap().is_empty());
     alice.set_bridge_rules(url.clone(), None).unwrap();

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
-import { ADDRESS_AUTO, ADDRESS_RECEIVING, appBudget, appWords, coldAmountText, coldDelayText, coldPlanText, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, withdrawLimit, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
+import { ADDRESS_AUTO, ADDRESS_RECEIVING, appBudget, appWords, coldAmountText, coldDelayText, coldPlanText, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords, topUpSaid, withdrawLimit, withdrawOver, withdrawTooMuch, zapKeyWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torSwitch, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
@@ -94,6 +94,15 @@ describe("connected apps", () => {
     expect(rulesOf("1", "1.0005", "10", "")).toBeNull();
     expect(rulesWords(null)).toBe("Topped up by hand");
     expect(rulesWords({ below_msat: 1000, up_to_msat: 5000, daily_msat: 10000, max_fee_msat: null })).toBe("Below 1 sat, up to 5 sat, 10 sat a day at most");
+  });
+
+  test("words a top-up by what the bridge confirmed", () => {
+    const done = { url: "https://bridge.example", error: null };
+    expect(topUpSaid({ ...done, credits_msat: 300_000 })).toBe("Topped up: 300 sat");
+    expect(topUpSaid({ ...done, credits_msat: 297_000 })).toBe("Topped up: 297 sat");
+    const pending = topUpSaid({ ...done, credits_msat: null });
+    expect(pending).toBe("Credit pending: paid, the bridge has not confirmed it yet");
+    expect(pending).not.toContain("Topped up");
   });
 
   test("words what an app may do", () => {

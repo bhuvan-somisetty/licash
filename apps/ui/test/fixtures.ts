@@ -1021,6 +1021,11 @@ export const bridgeTopUps: BridgeTopUp[] = [
     "credits_msat": 1000,
     "error": null,
     "url": "https://bridge.example"
+  },
+  {
+    "credits_msat": null,
+    "error": null,
+    "url": "https://bridge.example"
   }
 ];
 export const exportedNotes: ExportedNotes = {

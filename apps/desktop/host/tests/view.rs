@@ -718,9 +718,14 @@ fn more() -> String {
     add(
         "bridgeTopUps",
         "BridgeTopUp[]",
-        json!([of::<licash_mobile::BridgeTopUp>(
-            json!({"url": "https://bridge.example", "credits_msat": 1_000, "error": null})
-        )]),
+        json!([
+            of::<licash_mobile::BridgeTopUp>(
+                json!({"url": "https://bridge.example", "credits_msat": 1_000, "error": null})
+            ),
+            of::<licash_mobile::BridgeTopUp>(
+                json!({"url": "https://bridge.example", "credits_msat": null, "error": null})
+            ),
+        ]),
     );
     add(
         "exportedNotes",

@@ -135,6 +135,13 @@ export function rulesWords(rules: TopUpRules | null): string {
   return rules ? `Below ${msat(rules.below_msat)}, up to ${msat(rules.up_to_msat)}, ${msat(rules.daily_msat)} a day at most` : "Topped up by hand";
 }
 
+export const TOP_UP_PENDING = "Credit pending: paid, the bridge has not confirmed it yet";
+
+/** A top-up said: what the bridge credited, or that it has not said yet (Android's `topUpSaid`). */
+export function topUpSaid(topUp: BridgeTopUp): string {
+  return topUp.credits_msat === null ? TOP_UP_PENDING : `Topped up: ${msat(topUp.credits_msat)}`;
+}
+
 /** Top-up rules from what is typed, in sats; null if not all there. */
 export function rulesOf(below: string, upTo: string, daily: string, maxFee: string): TopUpRules | null {
   const b = positiveMsat(below);
@@ -352,7 +359,7 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         <AmountAction
           action="Top up"
           testid="bridge-top-up"
-          run={async (amount) => `Topped up: ${msat((await core.call<BridgeTopUp>("top_up_bridge", { url: props.url, amount_msat: amount, max_fee_msat: null })).credits_msat)}`}
+          run={async (amount) => topUpSaid(await core.call<BridgeTopUp>("top_up_bridge", { url: props.url, amount_msat: amount, max_fee_msat: null }))}
           done={refresh}
         />
         <AmountAction

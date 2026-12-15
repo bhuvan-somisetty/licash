@@ -184,6 +184,14 @@ class BridgesTest {
     }
 
     @Test
+    fun a_top_up_says_what_the_bridge_credited_or_that_it_has_not_yet() {
+        assertEquals("Topped up: 300 sat", topUpSaid(300_000uL))
+        assertEquals("Topped up: 297 sat", topUpSaid(297_000uL))
+        assertEquals("Credit pending: paid, the bridge has not confirmed it yet", topUpSaid(null))
+        assertFalse(topUpSaid(null).contains("Topped up"))
+    }
+
+    @Test
     fun a_withdrawal_the_bridge_could_not_pay_is_a_failure_in_the_sheet() {
         assertEquals("Withdrawn", withdrawSaid(State.DONE).getOrNull())
         assertEquals("Withdrawing", withdrawSaid(State.PENDING).getOrNull())

@@ -112,6 +112,12 @@ internal fun rulesWords(rules: TopUpRules?): String = when (rules) {
     else -> "Below ${msat(rules.belowMsat)}, up to ${msat(rules.upToMsat)}, ${msat(rules.dailyMsat)} a day at most"
 }
 
+internal const val TOP_UP_PENDING = "Credit pending: paid, the bridge has not confirmed it yet"
+
+/** A top-up said: what the bridge credited, or that it has not said yet. */
+internal fun topUpSaid(credits: ULong?): String =
+    if (credits == null) TOP_UP_PENDING else "Topped up: ${msat(credits)}"
+
 internal const val ZAP_KEY_MEANS =
     "Zaps to your Lightning Address are receipted on Nostr for this key, your profile's npub. Without one, it takes no zaps."
 
@@ -532,7 +538,7 @@ private fun MoveSheet(
             failure = null
             scope.launch {
                 val done = when (move) {
-                    Move.TOP_UP -> engine.topUpBridge(bridge.url, asked, null).map { "Topped up: ${msat(it.creditsMsat)}" }
+                    Move.TOP_UP -> engine.topUpBridge(bridge.url, asked, null).map { topUpSaid(it.creditsMsat) }
                     Move.WITHDRAW -> engine.withdrawBridge(bridge.url, asked).fold({ withdrawSaid(it) }, { Result.failure<String>(it) })
                 }
                 done.onSuccess { said = it; typed = ""; feel.confirm() }

@@ -173,13 +173,14 @@ pub struct BridgeLine {
 }
 
 /// A top-up made, by hand or by the rules ([`Wallet::top_up_bridges`]):
-/// what the account is credited, once the bridge is told of its payment,
-/// or why it was not made.
+/// what the bridge said it credited the account, which may differ from
+/// what was paid; none while the bridge has not said, the payment made and
+/// the bridge told again later; or why it was not made, with no credit.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct BridgeTopUp {
     pub url: String,
-    pub credits_msat: u64,
+    pub credits_msat: Option<u64>,
     pub error: Option<String>,
 }
 
@@ -428,8 +429,8 @@ pub async fn zap_key<T: Transport>(
 }
 
 /// Top the account at the bridge at `url` up by `amount_msat`, in notes at
-/// its hub, the hub's fee at most `max_fee_msat` on top if given: credited
-/// whole.
+/// its hub, the hub's fee at most `max_fee_msat` on top if given: the credit
+/// is what the bridge said, none yet if it has not.
 pub async fn top_up<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     url: &str,
@@ -475,7 +476,7 @@ pub async fn top_up_all<T: Transport>(
             Ok(topped) => top_up_of(topped),
             Err(e) => BridgeTopUp {
                 url,
-                credits_msat: 0,
+                credits_msat: None,
                 error: Some(e.to_string()),
             },
         })
@@ -629,10 +630,12 @@ pub fn imported_of(imported: licash_wallet::Imported) -> ImportedNotes {
     }
 }
 
+/// A top-up paid, as the bridge answered it: what it credited, never what
+/// was paid.
 pub fn top_up_of(topped: licash_wallet::BridgeTopUp) -> BridgeTopUp {
     BridgeTopUp {
         url: topped.url,
-        credits_msat: topped.amount.msat(),
+        credits_msat: topped.credited.map(|credited| credited.msat()),
         error: None,
     }
 }
@@ -841,7 +844,46 @@ impl Wallet {
 
 #[cfg(all(test, feature = "native"))]
 mod tests {
-    use super::address_name;
+    use super::{address_name, top_up_of, BridgeTopUp};
+
+    fn paid(credited: Option<u64>) -> licash_wallet::BridgeTopUp {
+        licash_wallet::BridgeTopUp {
+            url: "https://bridge.example".into(),
+            id: "ab".into(),
+            amount: crate::msat(300_000),
+            fee: crate::msat(1_000),
+            credited: credited.map(crate::msat),
+        }
+    }
+
+    #[test]
+    fn a_top_up_reports_the_credit_the_bridge_confirmed_not_the_payment() {
+        for (credited, shown) in [
+            (Some(300_000), Some(300_000)),
+            (Some(297_000), Some(297_000)),
+            (None, None),
+        ] {
+            let done = top_up_of(paid(credited));
+            assert_eq!((done.credits_msat, done.error), (shown, None));
+        }
+    }
+
+    #[test]
+    fn a_top_up_is_serialized_with_a_null_credit_while_pending_or_failed() {
+        let pending = serde_json::to_value(top_up_of(paid(None))).unwrap();
+        assert_eq!(
+            pending,
+            serde_json::json!({"url": "https://bridge.example", "credits_msat": null, "error": null})
+        );
+        let failed = BridgeTopUp {
+            url: "https://bridge.example".into(),
+            credits_msat: None,
+            error: Some("no".into()),
+        };
+        let failed = serde_json::to_value(failed).unwrap();
+        assert_eq!(failed["credits_msat"], serde_json::Value::Null);
+        assert_eq!(failed["error"], "no");
+    }
 
     #[test]
     fn a_lightning_address_is_named_two_words_and_two_digits() {
