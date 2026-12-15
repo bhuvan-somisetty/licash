@@ -1,8 +1,8 @@
-// U35: a file or a shared text opened in the app (Handover.kt, MainActivity.kt).
+// U35: a file opened in the app (Handover.kt, MainActivity.kt), and what the page's address may carry.
 
 import { beforeEach, describe, expect, test } from "bun:test";
 import { ALREADY_RECEIVED, BACKUP_OPENED, MOST_READ, alreadyReceived, fileArrived, handed, headOf } from "../src/handed";
-import { captureLaunchLink, sharedIn, takeLink, takeNotice } from "../src/payment-link";
+import { SHARE_CLOSED, captureLaunchLink, takeLink, takeNotice } from "../src/payment-link";
 
 const PAYMENT = JSON.stringify({ hub: "https://hub.example", signed: "00", notes: [], unlock: "00" });
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -62,37 +62,66 @@ describe("a payment delivered before", () => {
   });
 });
 
-describe("a text shared to the page", () => {
-  test("its text, else its address, as Android's SEND takes its text", () => {
-    expect(sharedIn(`?text=${encodeURIComponent("lnbc1u1pabc")}&title=x`)).toBe("lnbc1u1pabc");
-    expect(sharedIn(`?url=${encodeURIComponent("bitcoin:bcrt1qabc")}`)).toBe("bitcoin:bcrt1qabc");
-    expect(sharedIn(`?text=&url=${encodeURIComponent("licash:licash1qabc")}`)).toBe("licash:licash1qabc");
-  });
-  test("none when empty, with control characters, or beyond what a payment is", () => {
-    expect(sharedIn("")).toBeNull();
-    expect(sharedIn("?text=%20%20")).toBeNull();
-    expect(sharedIn("?text=a%00b")).toBeNull();
-    expect(sharedIn(`?text=${"a".repeat(MOST_READ + 1)}`)).toBeNull();
-  });
-  test("opens Send and is taken out of the address, so a reload does not open it again", () => {
+describe("what the page is opened with", () => {
+  const launch = (search: string) => {
     const replaced: string[] = [];
     captureLaunchLink(
-      { search: `?vaults=test&title=Pay&text=${encodeURIComponent("lnbc1u1pabc")}`, href: "https://w.example/?x", pathname: "/" },
+      { search, href: "https://w.example/?x", pathname: "/" },
       { state: null, replaceState: (_s: unknown, _t: string, url?: string | URL | null) => void replaced.push(String(url)) },
     );
-    expect(replaced).toEqual(["/?vaults=test"]);
-    expect(takeLink()).toBe("lnbc1u1pabc");
+    return replaced;
+  };
+  const note = "licash:licash1qbearernotecode";
+  const q = encodeURIComponent;
+
+  test("a text shared to the page is never opened, and is taken out of the address", () => {
+    for (const search of [
+      `?text=${q(note)}`,
+      `?text=${q("lnbc1u1pabc")}&title=x`,
+      `?url=${q("bitcoin:bcrt1qabc")}`,
+      `?title=Pay&text=${q(note)}&url=${q("https://x.example")}`,
+    ]) {
+      expect(launch(search)).toEqual(["/"]);
+      expect(takeLink()).toBeNull();
+      expect(takeNotice()).toEqual({ text: SHARE_CLOSED, failed: false });
+    }
+  });
+  test("unrelated parameters stay in the address", () => {
+    expect(launch(`?vaults=test&title=Pay&text=${q(note)}`)).toEqual(["/?vaults=test"]);
+    expect(takeLink()).toBeNull();
+  });
+  test("the line says nothing of what was shared", () => {
+    launch(`?text=${q(note)}&url=${q("lnbc1u1pabc")}&title=secretword`);
+    const said = takeNotice()!.text;
+    for (const value of [note, "licash1qbearernotecode", "lnbc1u1pabc", "secretword"]) expect(said).not.toContain(value);
+    expect(said).not.toContain("\n");
+    expect(takeNotice()).toBeNull();
+  });
+  test("a link is opened and taken out of the address, as before", () => {
+    expect(launch(`?vaults=test&link=${q("web+licash:licash1qabc")}`)).toEqual(["/?vaults=test"]);
+    expect(takeLink()).toBe("licash:licash1qabc");
+    expect(takeNotice()).toBeNull();
+  });
+  test("a link beside shared text is the one opened, and the text is not said", () => {
+    expect(launch(`?link=${q("bitcoin:bcrt1qabc")}&text=${q(note)}`)).toEqual(["/"]);
+    expect(takeLink()).toBe("bitcoin:bcrt1qabc");
+    expect(takeNotice()).toBeNull();
   });
   test("a link param that is not ours is not replaced by a text beside it", () => {
-    captureLaunchLink({ search: `?link=javascript%3Aalert(1)&text=lnbc1`, href: "https://w.example/", pathname: "/" }, { state: null, replaceState: () => {} });
+    launch(`?link=javascript%3Aalert(1)&text=lnbc1`);
     expect(takeLink()).toBeNull();
+  });
+  test("an address with neither is left alone", () => {
+    expect(launch("?vaults=test")).toEqual([]);
+    expect(takeLink()).toBeNull();
+    expect(takeNotice()).toBeNull();
   });
 });
 
 describe("the manifest", () => {
-  test("takes shared text (a GET, as no service worker takes a POST) and opens .licash files", async () => {
+  test("has no share target and opens .licash files", async () => {
     const manifest = JSON.parse(await Bun.file("manifest.webmanifest").text());
-    expect(manifest.share_target).toEqual({ action: ".", method: "GET", params: { title: "title", text: "text", url: "url" } });
+    expect(manifest).not.toHaveProperty("share_target");
     const handler = manifest.file_handlers[0];
     expect(handler.action).toBe(".");
     expect(Object.values(handler.accept).flat()).toEqual([".licash", ".licash"]);

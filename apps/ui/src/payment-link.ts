@@ -92,33 +92,22 @@ export function onLink(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-/**
- * What a share to the page carries (the manifest's `share_target`, a GET):
- * its text, or else its address, as Android's SEND takes EXTRA_TEXT. What it
- * is, Send says as it does of a paste; none if empty or beyond what a payment is.
- */
-export function sharedIn(search: string): string | null {
-  const params = new URLSearchParams(search);
-  for (const name of ["text", "url"]) {
-    const text = (params.get(name) ?? "").trim();
-    if (text && text.length <= SHARED_MOST && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return text;
-  }
-  return null;
-}
+/** What an installed page's old share target said, a GET: the website had the text before the page did, so it is never opened, only taken out of the address. */
+export const SHARE_CLOSED = "Text shared to Licash is not opened anymore: sharing sent it to the website. Paste it instead.";
 
-/** The most characters of a shared text: as much as a payment file is read (handed.ts `MOST_READ`). */
-const SHARED_MOST = 1 << 20;
+const SHARE_PARAMS = ["text", "url", "title"];
 
-/** What the page was opened with, if a link or a share: read once, and out of the address so a reload does not open it again. */
+/** What the page was opened with, if a link: read once, and out of the address so a reload does not open it again. Shared text in the address is dropped unread, with a line saying so. */
 export function captureLaunchLink(location: Pick<Location, "search" | "href" | "pathname">, history: Pick<History, "replaceState" | "state">): void {
   const params = new URLSearchParams(location.search);
-  const shared = ["link", "text", "url", "title"].some((name) => params.has(name));
-  const link = linkInQuery(location.search) ?? (params.has("link") ? null : sharedIn(location.search));
-  if (shared) {
-    for (const name of ["link", "text", "url", "title"]) params.delete(name);
+  const link = linkInQuery(location.search);
+  const shared = SHARE_PARAMS.some((name) => params.has(name));
+  if (shared || params.has("link")) {
+    for (const name of ["link", ...SHARE_PARAMS]) params.delete(name);
     const rest = params.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}`);
   }
+  if (shared && !link) noticed(SHARE_CLOSED, false);
   arrived(link);
 }
 
