@@ -321,6 +321,8 @@ test("7. a note held against the second phone is read over NFC and taken", async
   // Without Web NFC (everywhere but Chrome on Android) there is no button.
   await openScanner();
   await expect(b.getByTestId("scan-nfc")).toHaveCount(0);
+  // The sheet listens for Escape once it has taken the focus, which a fast press can beat.
+  await expect(b.getByRole("dialog", { name: "Scan" })).toBeFocused();
   await b.keyboard.press("Escape");
   await expect(b.getByTestId("scan-image")).toHaveCount(0);
 
