@@ -1301,6 +1301,11 @@ textarea:focus {
   margin: 0;
 }
 
+.notice-body > .actions {
+  align-self: stretch;
+  padding-top: 8px;
+}
+
 .notice-title {
   display: flex;
   align-items: center;

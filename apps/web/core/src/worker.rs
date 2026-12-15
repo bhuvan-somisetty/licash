@@ -272,6 +272,10 @@ impl Worker {
             "connections": health.connections(&hubs, bitcoin), "checking": self.checking,
             "revision": self.revision, "stored": stored,
             "upgrade": self.upgrade.as_ref().map(|(summary, _)| summary),
+            "hub_backups_due": self
+                .wallet
+                .as_ref()
+                .is_some_and(|wallet| hubbackups::due(wallet.as_ref())),
         });
         // Each vault's exit as the last round left it, as the desktop host's.
         #[cfg(feature = "vaults")]
@@ -824,7 +828,18 @@ fn make_wallet(
             match existing {
                 Some(wallet) => wallet,
                 None => {
-                    Wallet::create_without_seed(Path::new(WALLET), &seed, network.profile(), Fetch)?
+                    let wallet = Wallet::create_without_seed(
+                        Path::new(WALLET),
+                        &seed,
+                        network.profile(),
+                        Fetch,
+                    )?;
+                    if words.is_none() {
+                        if let Err(e) = hubbackups::set_enabled(&wallet, true) {
+                            tracing::warn!("the choice of hub backups not recorded: {e}");
+                        }
+                    }
+                    wallet
                 }
             }
         }

@@ -11,6 +11,7 @@ import { FirstCatchUp } from "./catching-up";
 import { NotSaved } from "./browser-controls";
 import { KeepOpenBanner } from "./keep-open";
 import { StorageBanner } from "./storage-banner";
+import { HubBackupsAsk } from "./hub-backups";
 import { PullToLook } from "./pull";
 import { useSwipeUp } from "./swipe-up";
 import { failureOf } from "./core";
@@ -178,6 +179,7 @@ export function Home(props: { state: HostState }) {
       <Total balance={balance} opening={openingHub(contracts) !== null} />
       <KeepOpenBanner />
       <StorageBanner />
+      <HubBackupsAsk />
       {going ? <Going going={going} /> : null}
       {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
       {!core.caps.vaults && next ? (

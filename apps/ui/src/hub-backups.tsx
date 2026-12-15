@@ -1,28 +1,59 @@
 // Backups at the hubs (Backup.kt `AutoBackupSheet`'s "Hub backups"): the
-// wallet keeps a sealed copy of its notes at each hub that keeps them, on
-// unless turned off, and reads it back to check. Here, the switch and where
-// the backups stand at each hub; and the look for those of this wallet, which
-// a wallet restored from its words makes first, and Settings again.
+// wallet keeps a sealed copy of its notes at each hub that keeps them, once on
+// (a browser wallet's owner is asked first), and reads it back to check. Here,
+// the switch, the ask on Home and where the backups stand at each hub; and the
+// look for those of this wallet, which a wallet restored from its words makes
+// first, and Settings again.
 
 import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { pokeAnswers, useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { HUB_BACKUPS_SAYS, hubBackupLine, hubRestoreContractLines, hubRestoreSays } from "./backup-says";
-import { lookForHubBackups } from "./hub-backups-logic";
-import { Actions, Button, Line, Problem, Say, Sheet, Toggle, TopBar, Waited } from "./parts";
+import { HUB_BACKUPS_DUE, HUB_BACKUPS_SAYS, HUB_BACKUPS_UNSAVED, hubBackupLine, hubRestoreContractLines, hubRestoreSays } from "./backup-says";
+import { hubBackupsAsk, hubBackupsShown, lookForHubBackups, setHubBackups } from "./hub-backups-logic";
+import { Actions, Button, Line, Notice, Problem, Say, Sheet, Toggle, TopBar, Waited } from "./parts";
 import type { Failure, HubBackupStatus, HubRestore, Network } from "./types";
 
 /** A moment, in the person's own language and zone. */
 const when = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 
-/** How the backups at the hubs stand, in a line for the Backup page. */
-export const hubBackupsState = (on: boolean | null): string => (on === null ? "Sealed copy of your notes, at your hubs" : on ? "On, at your hubs" : "Off");
+/** How the backups at the hubs stand, in a line for the Backup page: `on` is what the wallet answered (null until it does), `due` that its owner has yet to choose, `status` each hub's standing (null until told). */
+export function hubBackupsState(on: boolean | null, due: boolean, status: HubBackupStatus[] | null): string {
+  if (due) return "Not on yet";
+  if (on === null || (on && status === null)) return "Sealed copy of your notes, at your hubs";
+  if (!on) return "Off";
+  return status!.some((s) => s.last_written_at !== null) ? "On, at your hubs" : "On, not saved yet";
+}
+
+/** On Home, while the wallet's owner has yet to say whether it backs up to its hubs: what is not on, what it would do, and the two answers. Either is recorded; ignoring it records nothing. */
+export function HubBackupsAsk() {
+  const core = useCore();
+  const asking = useAction();
+  const [busy, setBusy] = useState(false);
+  if (!hubBackupsAsk(useHostState())) return null;
+  const answer = async (on: boolean) => {
+    setBusy(true);
+    await asking.run(() => setHubBackups(core, on));
+    pokeAnswers();
+    setBusy(false);
+  };
+  return (
+    <Notice title={HUB_BACKUPS_DUE} text={HUB_BACKUPS_SAYS} status testid="hub-backups-ask">
+      <Actions row inline>
+        <Button label="Turn on" small disabled={busy} onClick={() => answer(true)} testid="hub-backups-on" />
+        <Button label="Keep off" kind="quiet" small disabled={busy} onClick={() => answer(false)} testid="hub-backups-off" />
+      </Actions>
+      {asking.failure ? <Problem title="Couldn't change it" failure={asking.failure} /> : null}
+    </Notice>
+  );
+}
 
 /** The backups at the hubs: the switch, each hub's standing, and the look for this wallet's backup again. */
 export function HubBackupsSheet(props: { close: () => void }) {
   const core = useCore();
-  const network = useHostState()?.network ?? null;
+  const host = useHostState();
+  const network = host?.network ?? null;
+  const due = host?.hub_backups_due === true;
   const on = useAnswer<boolean>("hub_backups");
   const status = useAnswer<HubBackupStatus[]>("hub_backup_status");
   const [wanted, setWanted] = useState<boolean | null>(null);
@@ -32,7 +63,7 @@ export function HubBackupsSheet(props: { close: () => void }) {
   const looking = useAction();
   const turn = async (to: boolean) => {
     setWanted(to);
-    await turning.run(() => core.call("set_hub_backups", { on: to }));
+    await turning.run(() => setHubBackups(core, to));
     pokeAnswers();
     setWanted(null);
   };
@@ -43,10 +74,11 @@ export function HubBackupsSheet(props: { close: () => void }) {
     if (answer) setFound(answer);
     pokeAnswers();
   };
-  const shown = wanted ?? on ?? true;
+  const shown = hubBackupsShown(wanted, on);
   return (
     <Sheet title="Hub backups" close={props.close} busy={stage !== null}>
       <Toggle title="Hub backups" sub={HUB_BACKUPS_SAYS} on={shown} disabled={on === null || wanted !== null} set={(to) => void turn(to)} testid="hub-backups" />
+      {due ? <Say text={HUB_BACKUPS_UNSAVED} /> : null}
       {turning.failure ? <Problem title="Couldn't change it" failure={turning.failure} /> : null}
       {shown ? (
         (status ?? []).length ? (

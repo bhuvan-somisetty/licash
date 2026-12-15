@@ -11,7 +11,7 @@ import { BACKUP_BOTH, ONE_COPY, WORDS_NOT_VAULT, WRITE_DOWN, phraseCopy } from "
 import { canShare, saveFile, shareFile } from "./files";
 import { COPY_ADVICE, COPY_WARNING, WORDS_COPIED, copySecret } from "./secret-copy";
 import { Button, Entry, Group, Notice, Problem, Say, Sheet } from "./parts";
-import type { Contract, PreparedBackup, StateBundle } from "./types";
+import type { Contract, HubBackupStatus, PreparedBackup, StateBundle } from "./types";
 
 /** A moment, in the person's own language and zone. */
 export const when = (seconds: number) => new Date(seconds * 1000).toLocaleString();
@@ -22,6 +22,8 @@ export function Backup() {
   const backup = useHostState()?.backup;
   const contracts = useAnswer<Contract[]>("contracts");
   const hubBackups = useAnswer<boolean>("hub_backups");
+  const hubStatus = useAnswer<HubBackupStatus[]>("hub_backup_status");
+  const due = useHostState()?.hub_backups_due === true;
   // A vault is not in the words: the page says so while the wallet holds one.
   const vault = core.caps.vaults && (contracts ?? []).length > 0;
   return (
@@ -32,7 +34,7 @@ export function Backup() {
       <Group>
         {/* As Android's page: words, the backup kept by itself (here, the encrypted one), the file as of now; no glyphs. */}
         <Entry title="Recovery words" sub="Your keys, on paper" onClick={() => setSheet("words")} testid="backup-words" />
-        <Entry title="Hub backups" sub={hubBackupsState(hubBackups)} onClick={() => setSheet("hubs")} testid="backup-hubs" />
+        <Entry title="Hub backups" sub={hubBackupsState(hubBackups, due, hubStatus)} onClick={() => setSheet("hubs")} testid="backup-hubs" />
         {core.caps.backupFolder ? <Entry title="Automatic backup" sub={autoBackupState(backup)} onClick={() => setSheet("auto")} testid="backup-auto" /> : null}
         {core.caps.backupFiles ? (
           <>

@@ -27,6 +27,12 @@ export const ONE_COPY = "Use it on one phone only: a wallet live on two phones c
 /** What the hub backups switch says it does (Backup.kt `HUB_BACKUPS_SAYS`). */
 export const HUB_BACKUPS_SAYS = "Keeps a sealed copy of your notes at your hubs, for about 2 sats a day for each. It can be read only with your 24 words.";
 
+/** Said on Home while a wallet's owner has yet to choose: what is not on, and what it would do (`HUB_BACKUPS_SAYS`). */
+export const HUB_BACKUPS_DUE = "Hub backups are not on for this wallet.";
+
+/** Said under the switch while it is not yet chosen. */
+export const HUB_BACKUPS_UNSAVED = "Nothing is saved until it is turned on.";
+
 /** Where the backups at one hub stand, in a line: when last saved and how the last check went (Backup.kt `hubBackupLine`); `at` words a moment in Unix seconds. */
 export function hubBackupLine(status: HubBackupStatus, at: (seconds: number) => string): string {
   const saved = status.last_written_at !== null ? `Saved ${at(status.last_written_at)}` : status.last_reason ? `Not saved: ${status.last_reason}` : "Not saved yet";

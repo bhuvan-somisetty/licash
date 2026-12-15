@@ -1,8 +1,9 @@
 // Backups at the hubs: how each hub's standing and a look's outcome are worded, which hubs are asked, and the host's calls.
 
 import { describe, expect, test } from "bun:test";
-import { CONTRACTS_HELD_SAYS, HUB_BACKUPS_SAYS, candidateHubs, hubBackupLine, hubRestoreContractLines, hubRestoreSays } from "../src/backup-says";
-import { NO_HUBS_TO_ASK, lookForHubBackups } from "../src/hub-backups-logic";
+import { CONTRACTS_HELD_SAYS, HUB_BACKUPS_DUE, HUB_BACKUPS_SAYS, HUB_BACKUPS_UNSAVED, candidateHubs, hubBackupLine, hubRestoreContractLines, hubRestoreSays } from "../src/backup-says";
+import type { Core } from "../src/core";
+import { NO_HUBS_TO_ASK, hubBackupsAsk, hubBackupsShown, lookForHubBackups, setHubBackups } from "../src/hub-backups-logic";
 import { hubBackupsState } from "../src/hub-backups";
 import type { HubBackupStatus, HubRestore } from "../src/types";
 
@@ -22,12 +23,67 @@ describe("what a hub's backups say", () => {
     expect(hubBackupLine({ ...saved, audit_ok: false, audit_reason: "object gone" }, at)).toBe("Saved at 100, last check failed: object gone");
     expect(hubBackupLine({ ...saved, audit_ok: false }, at)).toBe("Saved at 100, last check failed");
   });
-  test("the switch says what it does, and where the page stands", () => {
+  test("the switch says what it does", () => {
     expect(HUB_BACKUPS_SAYS).toContain("sealed copy of your notes at your hubs");
     expect(HUB_BACKUPS_SAYS).toContain("24 words");
-    expect(hubBackupsState(true)).toBe("On, at your hubs");
-    expect(hubBackupsState(false)).toBe("Off");
-    expect(hubBackupsState(null)).toContain("hubs");
+  });
+});
+
+describe("where the Backup page says hub backups stand", () => {
+  const saved = { ...status, last_written_at: 100 };
+  test("unknown is the loading line, never on or off", () => {
+    expect(hubBackupsState(null, false, null)).toBe("Sealed copy of your notes, at your hubs");
+    expect(hubBackupsState(null, false, [saved])).toBe("Sealed copy of your notes, at your hubs");
+    expect(hubBackupsState(true, false, null)).toBe("Sealed copy of your notes, at your hubs");
+  });
+  test("due: not on yet, whatever else is known", () => {
+    expect(hubBackupsState(false, true, [])).toBe("Not on yet");
+    expect(hubBackupsState(null, true, null)).toBe("Not on yet");
+  });
+  test("off is off", () => {
+    expect(hubBackupsState(false, false, [saved])).toBe("Off");
+  });
+  test("on says whether a hub keeps anything", () => {
+    expect(hubBackupsState(true, false, [])).toBe("On, not saved yet");
+    expect(hubBackupsState(true, false, [status, { ...status, last_reason: "it asks 5 sat" }])).toBe("On, not saved yet");
+    expect(hubBackupsState(true, false, [status, saved])).toBe("On, at your hubs");
+  });
+});
+
+describe("the ask on Home", () => {
+  test("shown only while a wallet is open and its owner has yet to choose", () => {
+    expect(hubBackupsAsk({ open: true, hub_backups_due: true })).toBe(true);
+    expect(hubBackupsAsk({ open: true, hub_backups_due: false })).toBe(false);
+    expect(hubBackupsAsk({ open: true })).toBe(false);
+    expect(hubBackupsAsk({ open: false, hub_backups_due: true })).toBe(false);
+    expect(hubBackupsAsk(null)).toBe(false);
+  });
+  test("its two answers are the one call, with true and with false", async () => {
+    const calls: [string, unknown][] = [];
+    const core = { call: async (name: string, args?: unknown) => void calls.push([name, args]) } as unknown as Pick<Core, "call">;
+    await setHubBackups(core, true);
+    await setHubBackups(core, false);
+    expect(calls).toEqual([
+      ["set_hub_backups", { on: true }],
+      ["set_hub_backups", { on: false }],
+    ]);
+  });
+  test("it says what is not on, what it does, and the two answers", () => {
+    expect(HUB_BACKUPS_DUE).toBe("Hub backups are not on for this wallet.");
+    expect(HUB_BACKUPS_UNSAVED).toContain("Nothing is saved");
+  });
+});
+
+describe("the switch in the sheet", () => {
+  test("is never on before the answer is in", () => {
+    expect(hubBackupsShown(null, null)).toBe(false);
+    expect(hubBackupsShown(null, true)).toBe(true);
+    expect(hubBackupsShown(null, false)).toBe(false);
+  });
+  test("shows the choice being made until it is answered", () => {
+    expect(hubBackupsShown(true, false)).toBe(true);
+    expect(hubBackupsShown(false, true)).toBe(false);
+    expect(hubBackupsShown(true, null)).toBe(true);
   });
 });
 

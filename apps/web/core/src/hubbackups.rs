@@ -1,12 +1,14 @@
 //! Backups at the wallet's hubs, as the Android core serves them
 //! (`licash_mobile::Wallet::hub_backup_round`, `hub_backup_status`,
 //! `restore_from_hubs`), over the SDK's wallet on any transport: on unless
-//! turned off, written and read back by the page's rounds, each hub having
-//! a time of day of its own, so a round is cheap whenever it is called.
+//! turned off, or unless the wallet's file stores no seed and its owner never
+//! chose ([`due`]), written and read back by the page's rounds, each hub
+//! having a time of day of its own, so a round is cheap whenever it is
+//! called.
 
 #[cfg(feature = "vaults")]
 use licash_contracts::holder::backup::Brought;
-use licash_wallet::{AuditOutcome, BackupOutcome, RestoredRecord, Transport, Wallet};
+use licash_wallet::{AuditOutcome, BackupOutcome, BackupRound, RestoredRecord, Transport, Wallet};
 use serde::Serialize;
 
 use crate::views::*;
@@ -61,9 +63,19 @@ pub struct Restored {
     pub contract_problems: Vec<String>,
 }
 
-/// Whether the wallet writes backups to its hubs: on unless turned off.
+/// Whether the wallet writes backups to its hubs: what its owner chose, else
+/// on for a wallet whose file stores its seed and off for one that does not.
 pub fn enabled<T: Transport>(wallet: &Wallet<T>) -> Result<bool, Failure> {
     Ok(wallet.hub_backups()?)
+}
+
+/// Whether the wallet's owner is yet to be asked: they never chose, so the
+/// wallet writes no backups. False if it cannot be read.
+pub fn due<T: Transport>(wallet: &Wallet<T>) -> bool {
+    matches!(
+        (wallet.hub_backups_chosen(), wallet.hub_backups()),
+        (Ok(None), Ok(false))
+    )
 }
 
 /// Turn the writes on or off. What was written stays at the hubs until they
@@ -145,12 +157,10 @@ fn bring_back<T: Transport>(_: &Wallet<T>, records: &[RestoredRecord]) -> Brough
     }
 }
 
-/// Write a backup at each hub whose time of day, as of `now` in Unix
-/// seconds, has come and that needs one, then read one back at each whose
-/// audit is due. Nothing is done while the backups are off.
-pub async fn round<T: Transport>(wallet: &Wallet<T>, now: u64) -> Result<Round, Failure> {
-    let mut done = Round::default();
-    for (_, outcome) in wallet.backup_round(now).await?.hubs {
+/// Count what a round of writes did into `done`: its warnings are reasons,
+/// not failed writes.
+fn count_writes(done: &mut Round, round: BackupRound) {
+    for (_, outcome) in round.hubs {
         match outcome {
             BackupOutcome::NotDue => {}
             BackupOutcome::Wrote { .. } => done.written += 1,
@@ -160,6 +170,15 @@ pub async fn round<T: Transport>(wallet: &Wallet<T>, now: u64) -> Result<Round, 
             }
         }
     }
+    done.reasons.extend(round.warnings);
+}
+
+/// Write a backup at each hub whose time of day, as of `now` in Unix
+/// seconds, has come and that needs one, then read one back at each whose
+/// audit is due. Nothing is done while the backups are off.
+pub async fn round<T: Transport>(wallet: &Wallet<T>, now: u64) -> Result<Round, Failure> {
+    let mut done = Round::default();
+    count_writes(&mut done, wallet.backup_round(now).await?);
     for (_, outcome) in wallet.backup_audit(now).await? {
         match outcome {
             AuditOutcome::NotDue | AuditOutcome::Nothing => {}
@@ -229,6 +248,78 @@ mod tests {
         assert_eq!(round(&wallet, 86_400 * 3).await.unwrap(), Round::default());
         set_enabled(&wallet, true).unwrap();
         assert!(enabled(&wallet).unwrap());
+    }
+
+    fn seedless(dir: &tempfile::TempDir, name: &str, seed: u8) -> Wallet<Fake> {
+        Wallet::create_without_seed(
+            &dir.path().join(name),
+            &[seed; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Fake::new(Chain::new(3)),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_wallet_that_stores_no_seed_is_due_a_question_until_its_owner_chooses() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = wallet(&dir, "kept.sqlite", 7);
+        assert!(enabled(&kept).unwrap());
+        assert!(!due(&kept));
+
+        let wallet = seedless(&dir, "seedless.sqlite", 7);
+        assert!(!enabled(&wallet).unwrap());
+        assert!(due(&wallet));
+        assert_eq!(round(&wallet, 86_400 * 3).await.unwrap(), Round::default());
+        assert!(due(&wallet));
+
+        set_enabled(&wallet, true).unwrap();
+        assert!(enabled(&wallet).unwrap());
+        assert!(!due(&wallet));
+        drop(wallet);
+        let wallet = Wallet::open_with_seed(
+            &dir.path().join("seedless.sqlite"),
+            &[7; 32],
+            Fake::new(Chain::new(3)),
+        )
+        .unwrap();
+        assert!(enabled(&wallet).unwrap());
+        assert!(!due(&wallet));
+        set_enabled(&wallet, false).unwrap();
+        assert!(!enabled(&wallet).unwrap());
+        assert!(!due(&wallet));
+    }
+
+    #[tokio::test]
+    async fn a_seedless_wallet_turned_on_runs_its_round_without_warning_of_a_missing_seed() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = seedless(&dir, "seedless.sqlite", 7);
+        set_enabled(&wallet, true).unwrap();
+        assert_eq!(round(&wallet, 86_400 * 3).await.unwrap(), Round::default());
+    }
+
+    #[test]
+    fn the_warnings_of_a_round_are_reasons_and_not_failed_writes() {
+        let mut done = Round::default();
+        count_writes(
+            &mut done,
+            BackupRound {
+                hubs: vec![
+                    (
+                        "http://a.test".into(),
+                        BackupOutcome::Wrote {
+                            parts: 1,
+                            kept_until: 9,
+                        },
+                    ),
+                    ("http://b.test".into(), BackupOutcome::Failed("down".into())),
+                    ("http://c.test".into(), BackupOutcome::NotDue),
+                ],
+                warnings: vec!["a slot was taken".into()],
+            },
+        );
+        assert_eq!((done.written, done.failed), (1, 1));
+        assert_eq!(done.reasons, ["down", "a slot was taken"]);
     }
 
     #[tokio::test]

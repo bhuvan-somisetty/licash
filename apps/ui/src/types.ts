@@ -143,6 +143,8 @@ export interface HostState {
   exits?: ContractExit[];
   /** Automatic backups to a folder the person chose (the desktop host only); none while off. */
   backup?: FolderBackup | null;
+  /** Its owner has yet to say whether it backs up to its hubs, so it does not (the web page only; absent is false). */
+  hub_backups_due?: boolean;
   /** Only what the person must act on: a connection not answering is in `connections`. */
   problem: string | null;
   /** The wallet did not open because it is of a build before value notes: what its owner may keep of it (`give_up_notes`). */
