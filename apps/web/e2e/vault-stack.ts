@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 /** Hub 1, which opens vaults on the regtest stack. */
 export const HUB = "http://127.0.0.1:38338";
@@ -99,6 +99,17 @@ export async function workerCall(page: Page, method: string, args: object = {}):
     },
     [method, args] as [string, object],
   );
+}
+
+/**
+ * A wallet just made in `page`, which backs up to its hubs as one made new in the browser records when it is made,
+ * turned off before it holds anything: each backup costs a few sats at a time of the day of its own, which the balances
+ * these tests check to the sat do not allow for.
+ */
+export async function hubBackupsOff(page: Page): Promise<void> {
+  expect(await workerCall(page, "hub_backups"), "a wallet made new backs up to its hubs").toEqual({ ok: true });
+  expect(await workerCall(page, "set_hub_backups", { on: false })).not.toHaveProperty("failed");
+  expect(await workerCall(page, "hub_backups")).toEqual({ ok: false });
 }
 
 export function probeWorker(page: Page): { stop: () => Promise<Responsiveness> } {

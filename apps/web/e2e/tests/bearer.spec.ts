@@ -6,6 +6,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { OUTSIDE, pay } from "../stack";
+import { hubBackupsOff } from "../vault-stack";
 
 const HUB = "http://127.0.0.1:38338";
 const PASSWORD = "correct horse battery";
@@ -77,6 +78,7 @@ async function makeWallet(page: Page) {
   await expect(page.getByTestId("words")).toBeVisible({ timeout: MINUTE });
   await page.getByTestId("words-done").click();
   await page.getByTestId("backup-later").click();
+  await hubBackupsOff(page);
   await page.getByTestId("hub-url").fill(HUB);
   await page.getByTestId("add-hub-button").click();
   await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338");

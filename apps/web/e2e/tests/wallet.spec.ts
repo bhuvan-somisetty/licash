@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { blockDnAsked, calmFees, ESPLORA, redirectFollowed, serveEsplora } from "../esplora";
 import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo, startDevice } from "../stack";
-import { workerCall } from "../vault-stack";
+import { hubBackupsOff, workerCall } from "../vault-stack";
 
 const HUB = "http://127.0.0.1:38338";
 const HUB2 = "http://127.0.0.1:38339";
@@ -83,6 +83,7 @@ async function createWallet(page: Page) {
   // The words seen: Continue, not Later.
   await expect(page.getByTestId("backup-later")).toHaveText("Continue");
   await page.getByTestId("backup-later").click();
+  await hubBackupsOff(page);
 }
 
 /** A wallet made on regtest in `page`, with hub 1 added, on Home. */

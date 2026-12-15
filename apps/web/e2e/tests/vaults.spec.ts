@@ -15,7 +15,7 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { calmFees, ESPLORA, serveEsplora, type FeeSchedule } from "../esplora";
 import { confirmations, mine } from "../stack";
-import { hubLends, persistentContext, probeWorker, sats, vaultHelper, workerCall } from "../vault-stack";
+import { hubBackupsOff, hubLends, persistentContext, probeWorker, sats, vaultHelper, workerCall } from "../vault-stack";
 
 const PASSWORD = "correct horse battery";
 const HUB = "http://127.0.0.1:38338";
@@ -44,6 +44,7 @@ async function makeWallet(page: Page) {
   await expect(page.getByTestId("words")).toBeVisible({ timeout: MINUTE });
   await page.getByTestId("words-done").click();
   await page.getByTestId("backup-later").click();
+  await hubBackupsOff(page);
   await page.getByTestId("hub-url").fill(HUB);
   await page.getByTestId("add-hub-button").click();
   await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338");
