@@ -2035,8 +2035,8 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;
             Err::<(), _>(offers::no_swap(&provider))?
         };
-        "pay" true (code: String, amount_msat: Option<u64>, note: Option<String>, share: Option<u32>) =>
-            ops::pay(w()?.as_ref(), &code, amount_msat, note, share).await?;
+        "pay" true (code: String, amount_msat: Option<u64>, note: Option<String>, share: Option<u32>, max_fee_msat: u64) =>
+            ops::pay(w()?.as_ref(), &code, amount_msat, note, share, max_fee_msat).await?;
         "receive" true (payment: String, trust: bool) => ops::receive(w()?.as_ref(), &payment, trust).await?;
         "collect" true () => {
             let (received, errors, looked) = ops::collect(w()?.as_ref(), &nostr()).await?;

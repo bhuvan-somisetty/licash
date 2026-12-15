@@ -2243,15 +2243,17 @@ class Engine(context: Context) {
      * payment, sent to the payee's mailbox right after, in the background.
      * With `note` for the payee, and a code of this wallet's if `share` says
      * which (0 its own, else that extra code's number): refused at a hub
-     * that would not keep them ([LicashException.NoteUnkept]).
+     * that would not keep them ([LicashException.NoteUnkept]). Its fees at
+     * most `maxFeeMsat`, the fee its review showed: refused, nothing paid, as
+     * [LicashException.FeeRose] when they would be more.
      */
-    suspend fun pay(code: String, amountMsat: ULong?, note: String? = null, share: UInt? = null): Result<Paid> = io {
+    suspend fun pay(code: String, amountMsat: ULong?, maxFeeMsat: ULong, note: String? = null, share: UInt? = null): Result<Paid> = io {
         val asked = System.nanoTime()
         val paid = locked {
             val waited = (System.nanoTime() - asked) / 1_000_000
             // What a payment waits for before it starts: a round under way.
             if (waited >= 500) AppLog.info("paying waited $waited ms for the wallet")
-            it.payNow(code, amountMsat, note, share)
+            it.payNow(code, amountMsat, note, share, maxFeeMsat)
         }
         AppLog.info("paid in ${(System.nanoTime() - asked) / 1_000_000} ms")
         refresh()

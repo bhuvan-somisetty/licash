@@ -244,6 +244,7 @@ pub async fn pay(
     amount_msat: Option<u64>,
     note: Option<String>,
     share: Option<u32>,
+    max_fee_msat: u64,
 ) -> Result<Paid, Failure> {
     if share.is_some_and(|share| share != 0) {
         return Err(Failure::invalid(
@@ -255,7 +256,10 @@ pub async fn pay(
     let code = code
         .licash
         .ok_or_else(|| Failure::invalid("not a Licash code"))?;
-    let paid = wallet.pay_code_saying(&hub, &code, amount, &note).await?;
+    let max_fee = Some(Msat::from_msat(max_fee_msat));
+    let paid = wallet
+        .pay_code_within(&hub, &code, amount, &note, max_fee)
+        .await?;
     // A payment its hub does not keep is mailed to its payee's mailbox at
     // once, if the code names one; else, or if no relay takes it, mailed
     // again by the rounds, and handed over meanwhile.

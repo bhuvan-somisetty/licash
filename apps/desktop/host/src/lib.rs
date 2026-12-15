@@ -988,8 +988,9 @@ impl Host {
                 code: String,
                 amount_msat: Option<u64>,
                 note: Option<String>,
-                share: Option<u32>
-            ) => w.clone().pay_now(code, amount_msat, note, share);
+                share: Option<u32>,
+                max_fee_msat: u64
+            ) => w.clone().pay_now(code, amount_msat, note, share, max_fee_msat);
             "receive" true (payment: String, trust: bool) => w.receive(payment, trust);
             "quote_bearer" false (hub: Option<String>, amount_msat: u64) =>
                 w.quote_bearer(hub, amount_msat);

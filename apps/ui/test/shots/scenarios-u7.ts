@@ -58,6 +58,12 @@ const quoted = (wait: string) =>
     await p.getByTestId("review").click();
     await p.getByTestId(wait).waitFor();
   });
+const quoteAt = (amount_msat: number, fee_msat: number) => ({ hub: HUB, amount_msat, fee_msat, swap_from: null, swapped_msat: 0, swap_fee_msat: 0, trusted: true });
+/** A payment answered only when it carries the fee of the quote reviewed as its limit. */
+const paysWithin = (fee: number) => (args: Record<string, unknown>) => {
+  if (args.max_fee_msat !== fee) throw { kind: "invalid", message: `paid with a limit of ${String(args.max_fee_msat)}, not ${fee}` };
+  return { id: "p1", amount_msat: 5_000_000, hub: HUB, kept: true, delivered: false, handover: null, undelivered: null };
+};
 const quoteFails = (balanceNow: Record<string, number>, extra: Record<string, unknown> = {}) =>
   over(
     "details-sent",
@@ -84,6 +90,33 @@ export const scenariosU7: Record<string, Scenario> = {
     typed("5000", async (p) => {
       await p.getByTestId("all").click();
       await p.getByTestId("send-review").waitFor();
+    }),
+  ),
+  "send-pay-fee-limit": over(
+    "details-sent",
+    () => ({ scanned: code, pay_fee: null, pay_quote: quoteAt(5_000_000, 20_000), pay: paysWithin(20_000) }),
+    typed("5000", async (p) => {
+      await p.getByTestId("review").click();
+      await p.getByTestId("pay").click();
+      await p.getByTestId("send-done").waitFor();
+    }),
+  ),
+  "send-pay-fee-limit-zero": over(
+    "details-sent",
+    () => ({ scanned: code, pay_fee: null, pay_quote: quoteAt(5_000_000, 0), pay: paysWithin(0) }),
+    typed("5000", async (p) => {
+      await p.getByTestId("review").click();
+      await p.getByTestId("pay").click();
+      await p.getByTestId("send-done").waitFor();
+    }),
+  ),
+  "send-pay-all-fee-limit": over(
+    "details-sent",
+    () => ({ scanned: code, pay_fee: null, pay_all_quote: quoteAt(4_998_000, 2_000), pay: paysWithin(2_000) }),
+    typed("5000", async (p) => {
+      await p.getByTestId("all").click();
+      await p.getByTestId("pay").click();
+      await p.getByTestId("send-done").waitFor();
     }),
   ),
   "send-paying-fee-sheet": over("details-sent", () => ({ scanned: code, pay_fee: null }), typed("5000", async (p) => {

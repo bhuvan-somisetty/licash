@@ -630,6 +630,42 @@ fn unknown_calls_and_arguments_are_refused() {
     );
 }
 
+/// A payment is made within the fee its review showed: a call without
+/// that limit is refused as invalid, one a fee passes is refused as a fee
+/// that rose with nothing paid, and one it fits goes through.
+#[test]
+fn a_payment_is_made_within_the_fee_its_review_showed() {
+    let net = Net::new();
+    let alice = funded(&net, "alice");
+    let bob = wallet_at(&net, "bob");
+    let notes = |host: &Host| {
+        call(host, "balance", json!({}))["notes_msat"]
+            .as_u64()
+            .unwrap()
+    };
+    let held = notes(&alice);
+    let code = call(&bob, "payment_code", json!({"amount_msat": 500_000}));
+    let qr = code["qr"].as_str().unwrap();
+
+    let unlimited = refused(&alice, "pay", json!({"code": qr}));
+    assert_eq!(unlimited["kind"], "invalid", "{unlimited}");
+    assert_eq!(notes(&alice), held);
+
+    let quote = call(&alice, "pay_quote", json!({"code": qr}));
+    let fee = quote["fee_msat"].as_u64().unwrap();
+    assert!(fee > 0, "{quote}");
+    for limit in [fee - 1, 0] {
+        let rose = refused(&alice, "pay", json!({"code": qr, "max_fee_msat": limit}));
+        assert_eq!(rose["kind"], "fee_rose", "{rose}");
+        assert_eq!(rose["asked_msat"], fee, "{rose}");
+        assert_eq!(notes(&alice), held, "limit {limit}");
+    }
+
+    let paid = call(&alice, "pay", json!({"code": qr, "max_fee_msat": fee}));
+    assert_eq!(paid["amount_msat"], 500_000, "{paid}");
+    assert_eq!(notes(&alice), held - 500_000 - fee);
+}
+
 /// Settings the host cannot read are said, never overwritten: the
 /// wallet stays closed until they are mended.
 #[test]

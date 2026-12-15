@@ -1041,7 +1041,7 @@ impl Wallet {
     ) -> Result<Paid, LicashError> {
         let _timed = crate::log::timed("pay");
         let note = self.outgoing_note(note, share)?;
-        self.paying(code, amount_msat.map(msat), &note, true)
+        self.paying(code, amount_msat.map(msat), &note, true, None)
     }
 
     /// [`Wallet::pay`], answered once its hub released the payment, kept
@@ -1050,16 +1050,20 @@ impl Wallet {
     /// in the background. Neither delivered nor to hand over then, on its way
     /// to the mailbox: sent there again later ([`Wallet::resume`]) if no
     /// relay took it. Payments wait for it, as for a payment under way.
+    /// Its fees at most `max_fee_msat`, the fee its review showed: refused as
+    /// [`LicashError::FeeRose`], nothing paid, when they would be more.
     pub fn pay_now(
         self: Arc<Self>,
         code: String,
         amount_msat: Option<u64>,
         note: Option<String>,
         share: Option<u32>,
+        max_fee_msat: u64,
     ) -> Result<Paid, LicashError> {
         let _timed = crate::log::timed("pay_now");
         let note = self.outgoing_note(note, share)?;
-        let paid = self.paying(code, amount_msat.map(msat), &note, false)?;
+        let max_fee = Some(msat(max_fee_msat));
+        let paid = self.paying(code, amount_msat.map(msat), &note, false, max_fee)?;
         let mail = (!paid.kept && paid.handover.is_none()).then(|| paid.id.clone());
         let after = std::thread::Builder::new()
             .name("licash-paid".into())
@@ -1222,6 +1226,7 @@ impl Wallet {
         amount: Option<Msat>,
         note: &PaymentNote,
         now: bool,
+        max_fee: Option<Msat>,
     ) -> Result<Paid, LicashError> {
         let text = code.trim().to_owned();
         let code: PaymentCode = text.parse().map_err(LicashError::invalid)?;
@@ -1233,6 +1238,20 @@ impl Wallet {
         let planned = planned
             .filter(|(quoted, plan)| *quoted == text && Some(plan.amount) == amount.or(code.amount))
             .map(|(_, plan)| plan);
+        if let Some((plan, agreed)) = planned.as_ref().zip(max_fee) {
+            let asked = plan.fees();
+            if asked > agreed {
+                return Err(LicashError::FeeRose {
+                    who: plan.hub.clone(),
+                    agreed_msat: agreed.msat(),
+                    asked_msat: asked.msat(),
+                    reason: format!(
+                        "hub {} asks {asked} to pay {}, more than {agreed}",
+                        plan.hub, plan.amount
+                    ),
+                });
+            }
+        }
         if planned.is_none() {
             self.enough(&code, amount)?;
         }
@@ -1244,7 +1263,13 @@ impl Wallet {
                 plan,
                 note,
             )),
-            None => self.operation(licash_nostr::wallet::pay(&self.wallet, &code, amount, note)),
+            None => self.operation(licash_nostr::wallet::pay_within(
+                &self.wallet,
+                &code,
+                amount,
+                note,
+                max_fee,
+            )),
         };
         let paid =
             paid.map_err(|e| LicashError::from_any(e, |reason| LicashError::Invalid { reason }))?;

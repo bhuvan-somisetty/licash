@@ -178,7 +178,7 @@ private sealed interface Step {
     /** The contract at `hub` ends too soon for the payout: renewed first. */
     data class ContractEnds(val hub: String) : Step
     /** A note the hub of a payment would not carry: paid without it if the user says. */
-    data class NoNote(val code: String, val amount: ULong?, val hub: String) : Step
+    data class NoNote(val code: String, val amount: ULong?, val hub: String, val maxFee: ULong) : Step
 
     /**
      * Too little to pay with, but bitcoin held or on its way, not in the
@@ -439,25 +439,25 @@ fun Send(
         return if (raised == null) Step.Failed(explain(e)) else Step.Approve(raised, again)
     }
 
-    suspend fun paying(code: String, amount: ULong?, reference: String? = null, memo: String? = null): Step =
-        engine.pay(code, amount, noteSent(reference, note), shareAs.takeIf { shareCode }).fold(
+    suspend fun paying(code: String, amount: ULong?, maxFee: ULong, reference: String? = null, memo: String? = null): Step =
+        engine.pay(code, amount, maxFee, noteSent(reference, note), shareAs.takeIf { shareCode }).fold(
             { Step.Sent(it.amountMsat, it.handover, code, it.kept) },
             { e ->
                 when (e) {
                     is LicashException.Pending -> Step.Later()
                     is LicashException.NoteUnkept ->
-                        if (reference == null) Step.NoNote(code, amount, e.hub) else Step.Failed(explain(e))
+                        if (reference == null) Step.NoNote(code, amount, e.hub, maxFee) else Step.Failed(explain(e))
                     else -> unpaid(e, { step = Step.Paying(code, amount, reference = reference, memo = memo) }) {
                         step = Step.Busy(PAYING)
-                        scope.launch(stages.begin()) { step = paying(code, amount, reference, memo) }
+                        scope.launch(stages.begin()) { step = paying(code, amount, maxFee, reference, memo) }
                     }
                 }
             },
         )
 
-    fun pay(code: String, amount: ULong?, reference: String? = null, memo: String? = null) {
+    fun pay(code: String, amount: ULong?, maxFee: ULong, reference: String? = null, memo: String? = null) {
         step = Step.Busy(PAYING)
-        scope.launch(stages.begin()) { step = paying(code, amount, reference, memo) }
+        scope.launch(stages.begin()) { step = paying(code, amount, maxFee, reference, memo) }
     }
 
     // Quoted first: paid at once at a hub trusted holding enough for no
@@ -470,7 +470,7 @@ fun Send(
                 { quote ->
                     if (quote.trusted && quote.swapFrom == null && shown != null && quote.feeMsat <= shown) {
                         step = Step.Busy(PAYING)
-                        paying(s.code, amount, quote.reference, quote.memo)
+                        paying(s.code, amount, shown, quote.reference, quote.memo)
                     } else {
                         Step.Review(s.code, amount, quote)
                     }
@@ -665,7 +665,7 @@ fun Send(
                                 payee(engine, s.code),
                                 s.through.takeIf { ui.developer },
                                 if (s.all) allScope(s.quote, known(engine, ui.balance, s), ui.hubs.size > 1) else null,
-                                { pay(s.code, s.amount, s.quote.reference, s.quote.memo) },
+                                { pay(s.code, s.amount, s.quote.feeMsat, s.quote.reference, s.quote.memo) },
                             ) {
                                 // A swap first: any provider that could, to choose.
                                 if (ui.developer && s.quote.swapFrom != null) {
@@ -796,7 +796,7 @@ fun Send(
                                 {
                                     note = ""
                                     shareCode = false
-                                    pay(s.code, s.amount)
+                                    pay(s.code, s.amount, s.maxFee)
                                 },
                                 back,
                             )

@@ -35,6 +35,13 @@ describe("what the review of a code with a reference shows", () => {
     expect(source).toContain("note: noteSent(q, note)");
   });
 
+  test("a payment is limited to the fee of the quote on screen, zero included", async () => {
+    const source = await send;
+    expect(source).toContain('core.call<Paid>("pay", {');
+    expect(source).toContain("max_fee_msat: q.fee_msat });");
+    expect(source.match(/"pay", \{/g)).toHaveLength(1);
+  });
+
   test("a hub that keeps no notes is not offered to be paid without the note when the note is the reference", async () => {
     const source = await send;
     expect(source).toContain('const referenced = step.at === "code" && Boolean(step.quote.reference);');

@@ -552,7 +552,7 @@ export function Send() {
       const pay = (): Promise<void> =>
         attempt(
           async () => {
-            const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: noteSent(q, note), share: share ? shareAs : null });
+            const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: noteSent(q, note), share: share ? shareAs : null, max_fee_msat: q.fee_msat });
             setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat), handover: paid.handover, kept: paid.kept, id: paid.id, code: pasted });
           },
           pay,

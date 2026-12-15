@@ -1700,7 +1700,10 @@ fn a_phone_paying_now_answers_once_paid_and_mails_it_after() {
     let asked = bob.payment_code(Some(500_000)).unwrap();
 
     // Answered once paid: neither delivered yet nor to hand over.
-    let paid = alice.clone().pay_now(asked.qr, None, None, None).unwrap();
+    let paid = alice
+        .clone()
+        .pay_now(asked.qr, None, None, None, 1_000)
+        .unwrap();
     assert_eq!((paid.amount_msat, &paid.hub), (500_000, &hub));
     assert!(!paid.delivered, "{paid:?}");
     assert_eq!((&paid.handover, &paid.undelivered), (&None, &None));
@@ -1727,6 +1730,63 @@ fn a_phone_paying_now_answers_once_paid_and_mails_it_after() {
         (history[0].kind, history[0].state),
         (Kind::Sent, State::Done)
     );
+}
+
+#[test]
+fn a_phone_paying_now_pays_within_the_fee_its_review_showed_and_no_more() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let held = notes(&alice);
+    let before = alice.history().unwrap().len();
+    let bob = net.wallet("bob", net.height());
+    let asked = bob.payment_code(Some(500_000)).unwrap();
+    let rose = |refused: LicashError, agreed: u64| match refused {
+        LicashError::FeeRose {
+            agreed_msat,
+            asked_msat,
+            ..
+        } => assert_eq!((agreed_msat, asked_msat), (agreed, 1_000)),
+        other => panic!("not a fee that rose: {other:?}"),
+    };
+    let quote = alice.pay_quote(asked.qr.clone(), None).unwrap();
+    assert_eq!(quote.fee_msat, 1_000);
+
+    // The plan quoted costs more than the review showed: nothing paid.
+    let refused = alice
+        .clone()
+        .pay_now(asked.qr.clone(), None, None, None, 999)
+        .unwrap_err();
+    rose(refused, 999);
+    assert_eq!(notes(&alice), held);
+
+    // The plan is gone: no tap after it pays any dearer, a free review included.
+    let refused = alice
+        .clone()
+        .pay_now(asked.qr.clone(), None, None, None, 999)
+        .unwrap_err();
+    rose(refused, 999);
+    let refused = alice
+        .clone()
+        .pay_now(asked.qr.clone(), None, None, None, 0)
+        .unwrap_err();
+    rose(refused, 0);
+    assert_eq!(alice.history().unwrap().len(), before);
+
+    // The fee shown, with the plan or without it: paid.
+    alice.pay_quote(asked.qr.clone(), None).unwrap();
+    let paid = alice
+        .clone()
+        .pay_now(asked.qr.clone(), None, None, None, 1_000)
+        .unwrap();
+    assert_eq!(paid.amount_msat, 500_000);
+    assert_eq!(notes(&alice), held - 501_000);
+    let again = bob.payment_code(Some(100_000)).unwrap();
+    alice
+        .clone()
+        .pay_now(again.qr, None, None, None, 2_000)
+        .unwrap();
+    assert_eq!(notes(&alice), held - 501_000 - 101_000);
 }
 
 #[test]
@@ -1994,7 +2054,10 @@ fn a_phone_paying_a_code_at_a_hub_keeping_it_is_done_once_released_and_collected
     assert_eq!(alice.on_their_way().unwrap(), 0);
 
     // Paying now: answered once released, collected as soon.
-    let paid = alice.clone().pay_now(asked.qr, None, None, None).unwrap();
+    let paid = alice
+        .clone()
+        .pay_now(asked.qr, None, None, None, 1_000)
+        .unwrap();
     assert!(paid.kept && paid.handover.is_none(), "{paid:?}");
     let got = bob.clone().collect_now().unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
@@ -2163,7 +2226,10 @@ fn a_phone_paying_a_code_with_a_mailbox_can_hand_the_payment_over_too_at_once() 
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
     let asked = bob.payment_code(Some(500_000)).unwrap();
-    let paid = alice.clone().pay_now(asked.qr, None, None, None).unwrap();
+    let paid = alice
+        .clone()
+        .pay_now(asked.qr, None, None, None, 1_000)
+        .unwrap();
     // Handed over another way as well (phones tapped), as soon as paid: taken once.
     let payment = alice.handover(paid.id.clone()).unwrap();
     let taken = bob.receive(payment.clone(), false).unwrap();

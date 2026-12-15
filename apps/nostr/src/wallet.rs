@@ -366,6 +366,19 @@ pub async fn pay<T: Transport>(
     amount: Option<Msat>,
     note: &PaymentNote,
 ) -> anyhow::Result<CodePaid> {
+    pay_within(wallet, code, amount, note, None).await
+}
+
+/// [`pay`], its fee at most `max_fee` if given: refused as
+/// [`Error::FeeRose`], nothing paid, when the hub would ask more
+/// ([`Wallet::pay_code_within`]).
+pub async fn pay_within<T: Transport>(
+    wallet: &Wallet<T>,
+    code: &PaymentCode,
+    amount: Option<Msat>,
+    note: &PaymentNote,
+    max_fee: Option<Msat>,
+) -> anyhow::Result<CodePaid> {
     let amount = asked(wallet, code, amount)?;
     let note = code.note(note)?;
     let hub = match &code.licash {
@@ -375,7 +388,7 @@ pub async fn pay<T: Transport>(
     let Some(hub) = hub else {
         return Err(unpayable(code, amount));
     };
-    send(wallet, code, hub, amount, &note, None).await
+    send(wallet, code, hub, amount, &note, max_fee).await
 }
 
 /// How [`pay_planned`] pays a payment code in notes.
