@@ -93,7 +93,8 @@ struct Reader<'a> {
 impl<T: Transport> Wallet<T> {
     /// Restore from the checkpoints the hubs at `urls` keep of this wallet,
     /// as of `now`, in unix seconds: for a wallet made of the seed alone
-    /// ([`Wallet::create`]). The newest checkpoint of all that is whole is
+    /// ([`Wallet::create`], [`Wallet::create_without_seed`]), whatever its
+    /// setting of backups. The newest checkpoint of all that is whole is
     /// taken, its hubs added again, its notes kept and its counters raised,
     /// then the notes are checked against their hubs until they say no
     /// more, and the inboxes looked through from where the checkpoint was:
@@ -105,9 +106,7 @@ impl<T: Transport> Wallet<T> {
     /// of no hub asked is not an error: [`Restored::made_at`] is none.
     /// A hub is asked at most 128 objects, one after another.
     pub async fn restore_from_hubs(&self, urls: &[String], now: u64) -> Result<Restored, Error> {
-        let keys = self.checkpoint_keys()?.ok_or_else(|| {
-            Error::Invalid("this wallet stores no seed, so it restores nothing".into())
-        })?;
+        let keys = &self.backup_keys;
         let mut restored = Restored::default();
         let mut reached: Vec<(HubId, String)> = Vec::new();
         let mut found: Vec<(String, Checkpoint)> = Vec::new();
@@ -141,7 +140,7 @@ impl<T: Transport> Wallet<T> {
             let mut scan = Scan::default();
             let mut reader = Reader {
                 kind: Kind::Checkpoint,
-                keys: &keys,
+                keys,
                 url: &url,
                 hub,
                 reads: 0,
@@ -154,7 +153,7 @@ impl<T: Transport> Wallet<T> {
             if let Err(e) = read {
                 restored.problems.push(format!("{url}: {e}"));
             }
-            self.keep_slots_taken(&keys, &hub, now, &scan.today)?;
+            self.keep_slots_taken(keys, &hub, now, &scan.today)?;
             if let Some(checkpoint) = scan.found {
                 found.push((url, checkpoint));
             }
@@ -167,7 +166,7 @@ impl<T: Transport> Wallet<T> {
         restored.from = Some(from);
         self.take_checkpoint(&checkpoint, &reached, &mut restored)
             .await?;
-        self.take_records(&keys, &checkpoint, (&reached, now), &mut restored)
+        self.take_records(keys, &checkpoint, (&reached, now), &mut restored)
             .await?;
         self.bring_up_to_date(&mut restored).await;
         restored.balance = self

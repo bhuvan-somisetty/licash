@@ -689,6 +689,9 @@ pub struct Wallet<T> {
     store: Store,
     owner: OwnerKeys,
     keys: code::CodeKeys,
+    /// The keys of its hub backups, from the seed it was made or opened
+    /// with, whether or not its file stores that seed.
+    backup_keys: checkpoint::Keys,
     network: ChainProfile,
     transport: T,
     /// The hubs reached over plain HTTP asked over HTTPS since opened.
@@ -844,7 +847,10 @@ impl<T: Transport> Wallet<T> {
 
     /// A new wallet file at `path` for the owner of `seed`, which the
     /// application keeps, as in a phone's keystore: it opens the wallet
-    /// with [`Wallet::open_with_seed`].
+    /// with [`Wallet::open_with_seed`]. Its hub backups use the seed it is
+    /// opened with, but are off until its owner turns them on
+    /// ([`Wallet::set_hub_backups`]), the file holding no word that they
+    /// agreed to pay.
     pub fn create_without_seed(
         path: &Path,
         seed: &[u8; 32],
@@ -869,6 +875,7 @@ impl<T: Transport> Wallet<T> {
             store,
             owner,
             keys,
+            backup_keys: checkpoint::Keys::new(seed, network.name()),
             network,
             transport,
             asked_secure: Mutex::default(),
@@ -922,6 +929,7 @@ impl<T: Transport> Wallet<T> {
         Ok(Self {
             store,
             keys: code::CodeKeys::from_seed(seed, network)?,
+            backup_keys: checkpoint::Keys::new(seed, network.name()),
             owner,
             network,
             transport,

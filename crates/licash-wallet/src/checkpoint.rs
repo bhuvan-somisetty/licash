@@ -43,7 +43,8 @@
 //! [`Wallet::backup_round_now`] and [`Wallet::backup_audit_now`] do the same
 //! without waiting for a hub's time of the day.
 //!
-//! The writes are on unless [`Wallet::set_hub_backups`] turns them off.
+//! The writes are on unless [`Wallet::set_hub_backups`] turns them off; a
+//! wallet whose file stores no seed writes only once it turned them on.
 //! A hub asking more than [`MOST_PRICE`] an object, or a wallet holding less
 //! than [`BALANCE_PER_PRICE`] prices there, is passed over.
 //!
@@ -216,7 +217,8 @@ CREATE TABLE record_hubs (
 ";
 
 const SCHEMA: &str = "
--- Whether the wallet writes backups to its hubs: absent, it does.
+-- What its owner chose of the writes of backups to hubs. Absent, the wallet
+-- writes them if its file stores its seed, and does not if it stores none.
 CREATE TABLE settings (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
@@ -1196,21 +1198,36 @@ fn secs(now: u64) -> i64 {
 }
 
 impl<T: Transport> Wallet<T> {
-    /// Whether the wallet writes backups to its hubs: on, unless turned off.
-    pub fn hub_backups(&self) -> Result<bool, Error> {
+    /// What its owner chose of the writes of backups to hubs: none while
+    /// never set ([`Wallet::set_hub_backups`]).
+    pub fn hub_backups_chosen(&self) -> Result<Option<bool>, Error> {
         self.store.read(|c| {
             if !made(c)? {
-                return Ok(true);
+                return Ok(None);
             }
-            let enabled: Option<bool> = c
-                .query_row("SELECT enabled FROM settings", [], |r| r.get(0))
-                .optional()?;
-            Ok(enabled.unwrap_or(true))
+            Ok(
+                c.query_row("SELECT enabled FROM settings", [], |r| r.get(0))
+                    .optional()?,
+            )
         })
     }
 
-    /// Turn the writes of backups to hubs on or off. Objects written stay
-    /// where they are until their hubs forget them.
+    /// Whether the wallet writes backups to its hubs: what its owner chose
+    /// if they did, else on for a wallet whose file stores its seed and off
+    /// for one whose file does not ([`Wallet::create_without_seed`]), which
+    /// never wrote any before, so that nothing says its owner agreed to pay.
+    pub fn hub_backups(&self) -> Result<bool, Error> {
+        match self.hub_backups_chosen()? {
+            Some(chosen) => Ok(chosen),
+            None => self
+                .store
+                .read(|c| Ok(c.query_row("SELECT seed IS NOT NULL FROM meta", [], |r| r.get(0))?)),
+        }
+    }
+
+    /// Turn the writes of backups to hubs on or off, for good: a choice is
+    /// kept as it is. Objects written stay where they are until their hubs
+    /// forget them.
     pub fn set_hub_backups(&self, on: bool) -> Result<(), Error> {
         self.store.write(|tx| {
             writable(tx)?;
@@ -1312,15 +1329,6 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// The keys of the wallet's checkpoints: none for a wallet that stores
-    /// no seed.
-    fn checkpoint_keys(&self) -> Result<Option<Keys>, Error> {
-        let seed: Option<[u8; 32]> = self
-            .store
-            .read(|c| Ok(c.query_row("SELECT seed FROM meta", [], |r| r.get(0))?))?;
-        Ok(seed.map(|seed| Keys::new(&seed, self.network.name())))
-    }
-
     fn checkpoint(&self, made_at: u64, logical: bool) -> Result<Checkpoint, Error> {
         self.store
             .read(|c| Checkpoint::of(c, self.network.name(), made_at, logical))
@@ -1381,19 +1389,13 @@ impl<T: Transport> Wallet<T> {
         if !self.hub_backups()? {
             return Ok(round);
         }
-        let Some(keys) = self.checkpoint_keys()? else {
-            round
-                .warnings
-                .push("this wallet stores no seed, so it writes no backups".into());
-            return Ok(round);
-        };
         self.prune_backups(now)?;
         let hubs = shuffled(self.backup_hubs()?);
         let mut early = Vec::new();
         for hub in &hubs {
             let bodies = in_lane(
                 Lane::Fresh,
-                self.bodies_at(&keys, hub, (now, turn), &mut round.warnings),
+                self.bodies_at(&self.backup_keys, hub, (now, turn), &mut round.warnings),
             )
             .await;
             early.push(match bodies {
@@ -1415,7 +1417,7 @@ impl<T: Transport> Wallet<T> {
                 None => {
                     let written = in_lane(
                         Lane::Fresh,
-                        self.backup_at(&keys, &hub, (now, turn), &mut round.warnings),
+                        self.backup_at(&self.backup_keys, &hub, (now, turn), &mut round.warnings),
                     )
                     .await;
                     self.settled(&hub, now, written)?
@@ -2253,11 +2255,12 @@ impl<T: Transport> Wallet<T> {
         if !self.hub_backups()? {
             return Ok(audited);
         }
-        let Some(keys) = self.checkpoint_keys()? else {
-            return Ok(audited);
-        };
         for hub in shuffled(self.backup_hubs()?) {
-            let outcome = in_lane(Lane::Fresh, self.audit_at(&keys, &hub, now, turn)).await?;
+            let outcome = in_lane(
+                Lane::Fresh,
+                self.audit_at(&self.backup_keys, &hub, now, turn),
+            )
+            .await?;
             audited.push((hub.url, outcome));
         }
         Ok(audited)

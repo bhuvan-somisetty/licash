@@ -1284,3 +1284,263 @@ async fn a_restore_writes_the_body_only_where_it_was_not_found() {
         }
     }
 }
+
+fn file_of(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    dir.path().join("w.sqlite")
+}
+
+async fn seedless_with(
+    net: &Arc<Net>,
+    hubs: &[&str],
+    notes: usize,
+) -> (tempfile::TempDir, Wallet<Link>) {
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create_without_seed(
+        &file_of(&dir),
+        &SEED,
+        ChainProfile::Core30DefaultRegtest,
+        Link(net.clone()),
+    )
+    .unwrap();
+    for hub in hubs {
+        wallet.add_hub(hub).await.unwrap();
+        for i in 0..notes {
+            let payment = net.pay(hub, &wallet.address(), 3000 + i as u64);
+            wallet.receive(&payment).unwrap();
+        }
+    }
+    (dir, wallet)
+}
+
+fn reopened(dir: &tempfile::TempDir, net: &Arc<Net>) -> Wallet<Link> {
+    Wallet::open_with_seed(&file_of(dir), &SEED, Link(net.clone())).unwrap()
+}
+
+fn file_stores_seed(dir: &tempfile::TempDir) -> bool {
+    rusqlite::Connection::open(file_of(dir))
+        .unwrap()
+        .query_row("SELECT seed IS NOT NULL FROM meta", [], |r| r.get(0))
+        .unwrap()
+}
+
+fn settings_rows(dir: &tempfile::TempDir) -> i64 {
+    let file = rusqlite::Connection::open(file_of(dir)).unwrap();
+    let made: i64 = file
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'settings'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    match made {
+        0 => 0,
+        _ => file
+            .query_row("SELECT count(*) FROM settings", [], |r| r.get(0))
+            .unwrap(),
+    }
+}
+
+fn hub_net(price: u64) -> Arc<Net> {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    net.keep_backups(HUB, terms(price), (D * DAY) as i64);
+    net
+}
+
+/// A wallet whose file stores no seed, opened with it, writes its backups
+/// paid as any wallet's, audits them after reopening, and a fresh one of the
+/// same seed restores its notes; its file stores no seed throughout.
+#[tokio::test]
+async fn a_seedless_wallet_writes_audits_and_restores_with_its_seed() {
+    let net = hub_net(2);
+    let (dir, a) = seedless_with(&net, &[HUB], 3).await;
+    a.set_hub_backups(true).unwrap();
+    let round = a.backup_round(late(D)).await.unwrap();
+    assert!(
+        matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }),
+        "{round:?}"
+    );
+    assert!(round.warnings.is_empty(), "{round:?}");
+    assert_eq!(payments(&a), 1);
+    let objects = kept(&net, HUB);
+    assert_eq!(objects.len(), 1);
+    assert!(net
+        .backups(HUB)
+        .lock()
+        .unwrap()
+        .objects
+        .values()
+        .all(|o| o.paid == Msat::sats(2)));
+    assert!(has(&net, HUB, &id_at(&a, HUB, D, 0)));
+    drop(a);
+
+    let a = reopened(&dir, &net);
+    assert!(a.hub_backups().unwrap());
+    let audits = a.backup_audit(late(D)).await.unwrap();
+    assert_eq!(audits[0].1, AuditOutcome::Passed);
+
+    let (dir_b, b) = seedless_with(&net, &[], 0).await;
+    let restored = b.restore_from_hubs(&[HUB.into()], late(D)).await.unwrap();
+    assert!(restored.problems.is_empty(), "{restored:?}");
+    assert_eq!((restored.hubs, restored.notes), (1, 3));
+    assert_eq!(held(&b), held(&a));
+    assert!(!file_stores_seed(&dir));
+    assert!(!file_stores_seed(&dir_b));
+}
+
+/// The two kinds of wallet of one seed write under the same ids and read
+/// each other's checkpoints.
+#[tokio::test]
+async fn checkpoints_of_either_kind_of_wallet_restore_into_the_other() {
+    let net = hub_net(2);
+    let (_dir_a, stored) = wallet_with(&net, &[HUB], 3).await;
+    stored.backup_round(late(D)).await.unwrap();
+    let (_dir_b, seedless) = seedless_with(&net, &[], 0).await;
+    let restored = seedless
+        .restore_from_hubs(&[HUB.into()], late(D))
+        .await
+        .unwrap();
+    assert!(restored.problems.is_empty(), "{restored:?}");
+    assert_eq!(restored.notes, 3);
+    assert_eq!(held(&seedless), held(&stored));
+
+    let other = hub_net(2);
+    let (_dir_c, writer) = seedless_with(&other, &[HUB], 3).await;
+    writer.set_hub_backups(true).unwrap();
+    writer.backup_round(late(D)).await.unwrap();
+    let (_dir_d, reader) = from_seed(&other).await;
+    let restored = reader
+        .restore_from_hubs(&[HUB.into()], late(D))
+        .await
+        .unwrap();
+    assert!(restored.problems.is_empty(), "{restored:?}");
+    assert_eq!(restored.notes, 3);
+    assert_eq!(held(&reader), held(&writer));
+
+    let net = hub_net(2);
+    let ids = |net: &Net| {
+        (kept(net, HUB).into_iter())
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    let (_dir_e, stored) = wallet_with(&net, &[HUB], 3).await;
+    stored.backup_round(late(D)).await.unwrap();
+    let by_stored = ids(&net);
+    assert_eq!(by_stored, [id_at(&stored, HUB, D, 0)]);
+    net.backups(HUB).lock().unwrap().objects.clear();
+    let (_dir_f, seedless) = seedless_with(&net, &[HUB], 3).await;
+    seedless.set_hub_backups(true).unwrap();
+    seedless.backup_round(late(D)).await.unwrap();
+    assert_eq!(ids(&net), by_stored);
+}
+
+/// With no choice made, a wallet storing its seed writes and one that does
+/// not neither writes, pays nor warns; a choice, either way, is honored by
+/// both and survives reopening.
+#[tokio::test]
+async fn the_setting_is_the_choice_else_whether_the_file_stores_the_seed() {
+    for stores in [true, false] {
+        let net = hub_net(2);
+        let (dir, wallet) = match stores {
+            true => wallet_with(&net, &[HUB], 3).await,
+            false => seedless_with(&net, &[HUB], 3).await,
+        };
+        assert_eq!(file_stores_seed(&dir), stores);
+        assert_eq!(wallet.hub_backups_chosen().unwrap(), None);
+        assert_eq!(wallet.hub_backups().unwrap(), stores);
+
+        if !stores {
+            let before = wallet.balance().unwrap()[0].available;
+            let round = wallet.backup_round(late(D)).await.unwrap();
+            assert!(
+                round.hubs.is_empty() && round.warnings.is_empty(),
+                "{round:?}"
+            );
+            let round = wallet.backup_round_now(late(D)).await.unwrap();
+            assert!(
+                round.hubs.is_empty() && round.warnings.is_empty(),
+                "{round:?}"
+            );
+            assert!(wallet.backup_audit(late(D)).await.unwrap().is_empty());
+            assert!(wallet.backup_audit_now(late(D)).await.unwrap().is_empty());
+            assert_eq!(writes(&net, HUB), 0);
+            assert_eq!(payments(&wallet), 0);
+            assert_eq!(wallet.balance().unwrap()[0].available, before);
+            assert_eq!(settings_rows(&dir), 0);
+        }
+
+        let mut wallet = wallet;
+        for on in [false, true, false] {
+            wallet.set_hub_backups(on).unwrap();
+            assert_eq!(wallet.hub_backups_chosen().unwrap(), Some(on));
+            assert_eq!(wallet.hub_backups().unwrap(), on);
+            drop(wallet);
+            wallet = reopened(&dir, &net);
+            assert_eq!(wallet.hub_backups_chosen().unwrap(), Some(on));
+            assert_eq!(wallet.hub_backups().unwrap(), on);
+            let round = wallet.backup_round_now(late(D)).await.unwrap();
+            assert_eq!(!round.hubs.is_empty(), on, "{round:?}");
+        }
+        assert_eq!(settings_rows(&dir), 1);
+    }
+}
+
+/// A restore works while backups are off, and neither turns them on nor
+/// writes the choice.
+#[tokio::test]
+async fn a_restore_leaves_the_setting_of_a_seedless_wallet_as_it_was() {
+    let net = hub_net(2);
+    let (_dir_a, a) = wallet_with(&net, &[HUB], 3).await;
+    a.backup_round(late(D)).await.unwrap();
+
+    let (dir, b) = seedless_with(&net, &[], 0).await;
+    assert!(!b.hub_backups().unwrap());
+    let restored = b.restore_from_hubs(&[HUB.into()], late(D)).await.unwrap();
+    assert!(restored.problems.is_empty(), "{restored:?}");
+    assert_eq!(restored.notes, 3);
+    assert_eq!(held(&b), held(&a));
+    assert_eq!(b.hub_backups_chosen().unwrap(), None);
+    assert!(!b.hub_backups().unwrap());
+    assert_eq!(settings_rows(&dir), 0);
+    assert_eq!(payments(&b), 0);
+
+    let (dir, c) = seedless_with(&net, &[], 0).await;
+    c.set_hub_backups(false).unwrap();
+    c.restore_from_hubs(&[HUB.into()], late(D)).await.unwrap();
+    assert_eq!(c.hub_backups_chosen().unwrap(), Some(false));
+    assert_eq!(held(&c), held(&a));
+    assert_eq!(settings_rows(&dir), 1);
+}
+
+/// A seedless wallet's records are written, listed and restored as a
+/// seed-storing wallet's are.
+#[tokio::test]
+async fn a_seedless_wallets_records_are_restored_into_another_of_its_seed() {
+    let net = hub_net(2);
+    let (_dir_a, a) = seedless_with(&net, &[HUB], 3).await;
+    a.set_hub_backups(true).unwrap();
+    let content = body(100_000, 3);
+    a.set_backup_records(vec![record(content.clone(), b"open", false)])
+        .unwrap();
+    let round = a.backup_round(late(D)).await.unwrap();
+    assert!(
+        matches!(outcome(&round, HUB), BackupOutcome::Wrote { .. }),
+        "{round:?}"
+    );
+    for part in 0..4 {
+        assert!(has(&net, HUB, &record_id(&a, HUB, D, 0, part)));
+    }
+
+    let (_dir_b, b) = seedless_with(&net, &[], 0).await;
+    let restored = b.restore_from_hubs(&[HUB.into()], late(D)).await.unwrap();
+    assert!(restored.problems.is_empty(), "{restored:?}");
+    assert_eq!(
+        restored.records,
+        [RestoredRecord {
+            key: KEY,
+            status: b"open".to_vec(),
+            body: Some(content),
+        }]
+    );
+    assert_eq!(held(&b), held(&a));
+}
