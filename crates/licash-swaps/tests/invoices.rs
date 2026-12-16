@@ -1519,6 +1519,82 @@ async fn an_invoice_no_single_hub_covers_is_paid_from_two_hubs_with_one_payment(
 }
 
 #[tokio::test]
+async fn an_invoice_paid_from_two_hubs_keeps_the_hubs_fees_within_the_limit() {
+    let (_net, _dir, node, provider, client, _) = reach_two().await;
+    let preimage = [8; 32];
+    let request = node.invoice(
+        1_000_000,
+        lock_hash(&preimage),
+        DELTA,
+        Outcome::Pay(preimage),
+    );
+    let held = |client: &Wallet<Reach>| {
+        (client.balance().unwrap().iter()).fold(Msat::ZERO, |sum, b| sum + b.available + b.pending)
+    };
+    let before = held(&client);
+    // The provider's fee alone: with the hubs' it is more, refused, nothing paid.
+    let alone = terms(&node).pays(Msat::sats(1_000)) - Msat::sats(1_000);
+    let e = client
+        .pay_invoice_via_any(PROVIDER, &request, alone)
+        .await
+        .unwrap_err();
+    let Error::FeeRose { agreed, asked, .. } = e else {
+        panic!("{e}");
+    };
+    assert_eq!(agreed, alone);
+    assert!(asked > alone, "{asked}");
+    assert!(client.locks().unwrap().is_empty());
+    assert!(client.sends().unwrap().is_empty());
+    assert!(node.sent().is_empty());
+    assert_eq!(held(&client), before);
+
+    // Agreed to what it asks, as on a terminal, until it is paid.
+    let mut agreed = asked;
+    let mut paid = None;
+    for _ in 0..3 {
+        match client.pay_invoice_via_any(PROVIDER, &request, agreed).await {
+            Err(Error::FeeRose { asked, .. }) => {
+                assert!(asked > agreed, "{asked}");
+                agreed = asked;
+            }
+            lock => {
+                paid = Some(lock.unwrap());
+                break;
+            }
+        }
+    }
+    assert_eq!(paid.unwrap().state, LockState::Locked);
+    assert_eq!(paying(&client, &provider).len(), 2);
+    provider.follow_invoices().await.unwrap();
+    provider.step().await.unwrap();
+    for lock in paying(&client, &provider) {
+        let lock = client.follow_lock(&lock.id).await.unwrap();
+        assert_eq!(lock.state, LockState::Paid(preimage));
+    }
+    let fees = before - held(&client) - Msat::sats(1_000);
+    assert!(fees > alone, "{fees}");
+    assert!(fees <= agreed, "{fees} paid of {agreed} agreed");
+}
+
+#[tokio::test]
+async fn an_invoice_one_hub_covers_keeps_its_hubs_fee_within_the_limit() {
+    let (_net, _dir, node, _provider, client, _) = reach_two().await;
+    let request = node.invoice(300_000, lock_hash(&[9; 32]), DELTA, Outcome::Hang);
+    let alone = terms(&node).pays(Msat::sats(300)) - Msat::sats(300);
+    let e = client
+        .pay_invoice_via_any(PROVIDER, &request, alone)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(e, Error::FeeRose { agreed, asked, .. } if agreed == alone && asked > alone),
+        "{e}"
+    );
+    assert!(client.locks().unwrap().is_empty());
+    assert!(client.sends().unwrap().is_empty());
+    assert!(node.sent().is_empty());
+}
+
+#[tokio::test]
 async fn a_recent_lightning_offer_needs_only_the_live_quote_even_if_the_fee_fell() {
     let (_net, _dir, node, _provider, client, reach) = reach_two().await;
     let invoice = node.invoice(300_000, lock_hash(&[1; 32]), DELTA, Outcome::Hang);

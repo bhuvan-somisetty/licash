@@ -538,7 +538,9 @@ paid from it as before. The output lists each lock by hub and amount (a
 at once. An invoice paid from several hubs needs `--via`: the providers
 announced are found for one hub, which holds more than the invoice, and its
 fees are known only once the locks are made, so `--max-fee` bounds them
-(asked about on a terminal, as for one hub).
+all, the provider's, each hub's on its lock and on a note split for it
+(asked about on a terminal, as for one hub). A payment that comes to more
+is refused before any lock is made.
 
 Choosing among swap providers (`Wallet::rank_offers` in the wallet library,
 for swaps, payouts, invoices paid, payments received over Lightning and

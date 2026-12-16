@@ -750,6 +750,9 @@ impl<T: Transport> Wallet<T> {
     /// pays once and claims every lock or none. The first lock's: where
     /// that stands; a provider naming no parts, and hubs that together
     /// cannot pay, leave it as a payment from the hub holding most.
+    /// `max_fee` bounds all its fees: the provider's, each hub's on its lock
+    /// and on a split made for it. Refused as [`Error::FeeRose`] past it,
+    /// nothing locked, a split already made kept as the wallet's note.
     pub async fn pay_invoice_via_any(
         &self,
         provider: &str,
@@ -771,7 +774,7 @@ impl<T: Transport> Wallet<T> {
         let hash: [u8; 32] = *invoice.payment_hash().as_ref();
         // Asked before: followed at the hub of its first lock, as it was.
         if let Some(url) = self.routed_hub(&hash, &provider)? {
-            let first = (None, None);
+            let first = (Some(max_fee), None);
             return self
                 .paying_via(&provider, &url, request, max_fee, first, None, false)
                 .await;
@@ -796,7 +799,7 @@ impl<T: Transport> Wallet<T> {
                 &invoice,
                 msat,
                 max_fee,
-                (None, None),
+                (Some(max_fee), None),
                 None,
                 false,
                 (only.hub, only.info),
@@ -814,6 +817,24 @@ impl<T: Transport> Wallet<T> {
             fee = fee_at;
             expiries.push(expiry);
         }
+        let above = |asked: Msat| Error::FeeRose {
+            who: provider.clone(),
+            agreed: max_fee,
+            asked,
+            reason: format!(
+                "provider {provider} and the hubs paying it ask {asked} to pay the invoice, \
+                 more than {max_fee}"
+            ),
+        };
+        // Each lock costs its hub its fee on one note at least: refused,
+        // nothing paid, if those and the provider's come to more than agreed.
+        let least: Vec<Msat> = (sources.iter())
+            .map(|source| source.info.fees.locking().due(1))
+            .collect();
+        let mut asked = (least.iter()).fold(fee, |all, least| all.saturating_add(*least));
+        if asked > max_fee {
+            return Err(above(asked));
+        }
         let first = &sources[0];
         self.quote_provider(&provider, &offer, (&first.info, asks), &invoice, &request)
             .await?;
@@ -829,6 +850,10 @@ impl<T: Transport> Wallet<T> {
                 _ => Pays::Nothing,
             };
             let at = (source.url.as_str(), source.hub, &source.info);
+            // What is left for this lock and a split before it, the locks
+            // after it at their least.
+            let others = asked.saturating_sub(least[i]);
+            let most = max_fee.saturating_sub(others);
             let lock = self
                 .prepare_lock(
                     at,
@@ -837,9 +862,13 @@ impl<T: Transport> Wallet<T> {
                     hash,
                     Some(expiries[i]),
                     pays,
-                    None,
+                    Some(most),
                 )
                 .await?;
+            asked = others.saturating_add(lock.fee).saturating_add(lock.split);
+            if asked > max_fee {
+                return Err(above(asked));
+            }
             prepared.push(lock);
         }
         self.store.write(|tx| {

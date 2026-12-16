@@ -362,6 +362,8 @@ pub(crate) struct PreparedLock {
     expiry: u32,
     amount: Msat,
     pub(crate) fee: Msat,
+    /// The hub's fee on the split made for it, at most: none if none was.
+    pub(crate) split: Msat,
     request: String,
     via: Option<Via>,
     inputs: Vec<[u8; 64]>,
@@ -573,10 +575,11 @@ impl<T: Transport> Wallet<T> {
         // recovered as one: if the lock fails after it, the note is
         // there for the retry.
         let want = amount.saturating_add(fees.locking().due(1));
-        let (keyset, selection) = match self.exact(hub, want)? {
+        let (keyset, selection, split) = match self.exact(hub, want)? {
             Some((keyset, id)) => (
                 keyset,
                 exact_selection(id, amount, want, fees.locking().due(1)),
+                Msat::ZERO,
             ),
             None => {
                 let selected = match *payee == info.address {
@@ -588,7 +591,7 @@ impl<T: Transport> Wallet<T> {
                     most.is_some_and(|most| fees.locking().due(1).saturating_add(split_fee) > most);
                 match selected {
                     Some((keyset, selected)) if selected.change() <= split_fee || unaffordable => {
-                        (keyset, selected)
+                        (keyset, selected, Msat::ZERO)
                     }
                     _ => {
                         crate::progress::stage("Separating the payment from your change");
@@ -602,6 +605,7 @@ impl<T: Transport> Wallet<T> {
                         (
                             keyset,
                             exact_selection(id, amount, want, fees.locking().due(1)),
+                            split_fee,
                         )
                     }
                 }
@@ -669,6 +673,7 @@ impl<T: Transport> Wallet<T> {
             expiry,
             amount,
             fee,
+            split,
             request,
             via: match pays {
                 Pays::Via {
@@ -1782,6 +1787,7 @@ mod tests {
             expiry: 100,
             amount: Msat::sats(1),
             fee: Msat::ZERO,
+            split: Msat::ZERO,
             request: String::new(),
             via,
             inputs: Vec::new(),
