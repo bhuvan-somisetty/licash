@@ -6,6 +6,10 @@ import type { Network } from "./types";
 
 export const recommendedHubs = (network: Network | null, config: Recommended = configured()): Known[] => (network ? (config[network] ?? []) : []);
 
+/** Said where no hub was found for a wallet without one, naming its network as Android's (Hubs.kt `noHubsOn`): mainnet as "mainnet". */
+export const noHubsOn = (network: Network | null): string =>
+  network ? `No hubs found on ${network === "bitcoin" ? "mainnet" : network[0]!.toUpperCase() + network.slice(1)}` : "No hubs found";
+
 /** Whether a hub has room for a new vault, as it says (the core's `contract_room`). */
 export type Room = "open" | "full" | "unfunded";
 

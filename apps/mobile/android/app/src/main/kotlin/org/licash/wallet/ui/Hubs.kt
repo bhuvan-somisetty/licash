@@ -378,7 +378,7 @@ internal fun FoundHubs(engine: Engine, ui: Ui, auto: Boolean) {
     }
     if (shown?.isEmpty() == true) {
         // For a first hub, none to start with: said plainly, and the way left.
-        Entry(if (ui.hubs.isEmpty()) "No hubs available" else "None found", tag = "none-found")
+        Entry(if (ui.hubs.isEmpty()) noHubsOn(ui.network) else "None found", tag = "none-found")
         noneFound(ui.hubs.isEmpty())?.let { Problem(it, error = false) }
     }
     found?.let { unanswered(it, ui.tor) }?.let { Problem(it, error = false) }
@@ -441,6 +441,14 @@ internal fun noneFound(none: Boolean): String? = if (none) NONE_AVAILABLE else n
 
 /** No hub found for a wallet without one: what to do instead. */
 internal const val NONE_AVAILABLE = "Ask a hub's operator for its address and enter it below."
+
+/**
+ * Said where no hub was found for a wallet without one, naming its
+ * `network`, so that one on the wrong network sees it: mainnet as
+ * "mainnet", as "Use mainnet" does.
+ */
+internal fun noHubsOn(network: Network): String =
+    "No hubs found on ${if (network == Network.BITCOIN) "mainnet" else named(network)}"
 
 /** Said while the hubs recommended are added to the wallet just made. */
 internal const val ADDING_RECOMMENDED = "Adding the recommended hub…"

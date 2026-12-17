@@ -50,6 +50,14 @@ class OnboardingTest {
         assertFalse(NONE_AVAILABLE.contains("test network"))
     }
 
+    @Test
+    fun no_hub_found_for_a_first_one_names_the_wallets_network() {
+        assertEquals("No hubs found on mainnet", noHubsOn(Network.BITCOIN))
+        assertEquals("No hubs found on Signet", noHubsOn(Network.SIGNET))
+        assertEquals("No hubs found on Mutinynet", noHubsOn(Network.MUTINYNET))
+        assertEquals("No hubs found on Regtest", noHubsOn(Network.REGTEST))
+    }
+
     private fun reached(url: String) = Hub(
         url = url, feeBaseMsat = 0uL, feeOutputMsat = 0uL, silent = false, mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), contracts = null,

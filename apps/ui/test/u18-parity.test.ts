@@ -1,9 +1,9 @@
-// U18: the first hub (Hubs.kt `recommendedHubs`, `noRoom`, `pick`) and a line
+// U18: the first hub (Hubs.kt `recommendedHubs`, `noRoom`, `pick`, `noHubsOn`) and a line
 // of the history exported as JSON (Details.kt `exportName`, the core's `activity_json`).
 
 import { describe, expect, test } from "bun:test";
 import { activityJson, exportName } from "../src/details-export";
-import { addRecommended, recommendedHubs } from "../src/first-hub-logic";
+import { addRecommended, noHubsOn, recommendedHubs } from "../src/first-hub-logic";
 import { parseRecommended } from "../src/recommended-hubs";
 import type { NotesOf } from "../src/types";
 import { history } from "./fixtures";
@@ -34,6 +34,18 @@ describe("the hubs recommended to start with", () => {
     expect(tried).toEqual([`add_hub ${EXAMPLE.url}`, "add_hub https://b"]);
     expect(failed).toHaveLength(1);
     expect(failed[0]).toContain(EXAMPLE.name);
+  });
+});
+
+describe("no hub found for a first one", () => {
+  test("names the wallet's network, mainnet as mainnet, as Android's (Hubs.kt `noHubsOn`)", async () => {
+    expect(noHubsOn("bitcoin")).toBe("No hubs found on mainnet");
+    expect(noHubsOn("signet")).toBe("No hubs found on Signet");
+    expect(noHubsOn("mutinynet")).toBe("No hubs found on Mutinynet");
+    expect(noHubsOn("regtest")).toBe("No hubs found on Regtest");
+    expect(noHubsOn(null)).toBe("No hubs found");
+    const kotlin = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Hubs.kt").text();
+    expect(kotlin).toContain('"No hubs found on ${if (network == Network.BITCOIN) "mainnet" else named(network)}"');
   });
 });
 

@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { pokeAnswers, useCore, useHostState } from "./app";
-import { addRecommended, recommendedHubs } from "./first-hub-logic";
+import { addRecommended, noHubsOn, recommendedHubs } from "./first-hub-logic";
 import { failureOf } from "./core";
 import { host, shortHost } from "./format";
 import { called, pageStore, writeHubName } from "./prefs";
@@ -327,7 +327,7 @@ export function AddHub(props: { onDone: () => void; back?: () => void; problem?:
         {shown?.map((f) => (
           <Entry key={f.hub.url} title={f.name ?? shortHost(f.hub.url)} tooltip={host(f.hub.url)} sub={aboutHub(f.hub)} onClick={() => add(f.hub.url, f.name)} testid="add-found" />
         ))}
-        {shown && shown.length === 0 ? <Entry title={added.length ? "None more" : "No hubs available"} testid="none-found" /> : null}
+        {shown && shown.length === 0 ? <Entry title={added.length ? "None more" : noHubsOn(network)} testid="none-found" /> : null}
         <div class="stack">
           <Button label={looking ? "Looking for hubs…" : found ? "Look again" : "Find hubs"} disabled={looking} kind="text" onClick={find} testid="find-hubs" />
         </div>

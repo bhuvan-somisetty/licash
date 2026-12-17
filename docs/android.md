@@ -38,7 +38,8 @@ screen (`ui/Setup.kt`), in Home's place:
    existing reminder state.
 2. **Hubs.** A new wallet adds the recommended hubs for its network
    (Mutinynet only for now) while you back it up. If none are available,
-   find one on Nostr, enter its address or choose Later. In Settings,
+   find one on Nostr, enter its address or choose Later. None found on
+   Nostr says so for the wallet's network ("No hubs found on mainnet"). In Settings,
    Hubs, you can add more or remove an unused hub. Payments sent to a
    removed hub are no longer collected there. Share a new Licash address
    after removing a hub. Reopening, restoring or upgrading a wallet
